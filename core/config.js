@@ -1,4 +1,6 @@
-export const API_BASE = "https://post4ex-app.hf.space";
+import { API_BASE } from '../config/api';
+
+export { API_BASE };
 
 // Web parity (GENIE_WEB/sw.js sheetKeys + indexeddb.js): NOTIFICATIONS added so
 // SSE notification events have a home; sync-layer flags tracked as meta keys.
