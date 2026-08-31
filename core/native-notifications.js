@@ -89,3 +89,62 @@ export async function presentNativeNotification(notification) {
     return false;
   }
 }
+
+/**
+ * Register device's Expo Push Token with FastAPI backend
+ */
+export async function registerPushTokenWithServer(sessionToken) {
+  if (Platform.OS === 'web' || !sessionToken) return;
+  try {
+    const Notifications = getNotificationsModule();
+    if (!Notifications) return;
+
+    const allowed = await configureNativeNotifications();
+    if (!allowed) return;
+
+    const tokenData = await Notifications.getExpoPushTokenAsync().catch(() => null);
+    if (!tokenData?.data) return;
+
+    const { API_BASE } = require('./config');
+    await fetch(`${API_BASE}/api/registerPushToken`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'Authorization': `Bearer ${sessionToken}`,
+      },
+      body: JSON.stringify({
+        push_token: tokenData.data,
+        platform: Platform.OS,
+      }),
+    });
+    console.log('[Notifications] Push token registered with backend:', tokenData.data.slice(0, 25) + '...');
+  } catch (e) {
+    console.warn('[Notifications] Push token register error:', e?.message || e);
+  }
+}
+
+/**
+ * Listen for incoming silent push wake notifications and sync delta to SQLite
+ */
+export function setupPushWakeListener(onWakeCallback) {
+  if (Platform.OS === 'web') return () => {};
+  try {
+    const Notifications = getNotificationsModule();
+    if (!Notifications) return () => {};
+
+    const subscription = Notifications.addNotificationReceivedListener(async (notification) => {
+      const data = notification?.request?.content?.data;
+      if (data?.type === 'event_wake' && typeof onWakeCallback === 'function') {
+        console.log('[Notifications] Received silent event_wake push, syncing since:', data.since_ms);
+        onWakeCallback(data.since_ms, data.collections);
+      }
+    });
+
+    return () => {
+      subscription.remove();
+    };
+  } catch (_) {
+    return () => {};
+  }
+}
+

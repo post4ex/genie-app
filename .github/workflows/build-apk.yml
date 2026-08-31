@@ -39,8 +39,23 @@ jobs:
       - name: Install Dependencies
         run: npm ci
 
-      - name: Export JS Bundle for GitHub OTA Updates
-        run: npx expo export --platform android
+      - name: Extract Release Version
+        id: get_version
+        run: |
+          VERSION=$(node -p "require('./package.json').version")
+          if [[ "${{ github.ref }}" == refs/tags/* ]]; then
+            TAG_NAME="${{ github.ref_name }}"
+          else
+            TAG_NAME="v$VERSION"
+          fi
+          echo "TAG_NAME=$TAG_NAME" >> $GITHUB_OUTPUT
+          echo "VERSION=v$VERSION" >> $GITHUB_OUTPUT
+          echo "Building Genie release $TAG_NAME"
+
+      - name: Export JS Bundle & Generate OTA Manifest
+        run: |
+          npx expo export --platform android
+          python3 generate_ota_manifest.py
 
       - name: Prebuild Native Android Project
         run: npx expo prebuild --platform android --no-install
@@ -65,8 +80,8 @@ jobs:
       - name: Create GitHub Release & Attach APK
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ github.ref_name }}
-          name: Release ${{ github.ref_name }}
+          tag_name: ${{ steps.get_version.outputs.TAG_NAME }}
+          name: Release ${{ steps.get_version.outputs.TAG_NAME }}
           files: android/app/build/outputs/apk/release/*.apk
           generate_release_notes: true
           make_latest: true

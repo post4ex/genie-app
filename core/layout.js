@@ -454,8 +454,11 @@ async function _handleSSEMessage(payload) {
         console.log('[SSE] delta applying:', payload.collection, payload.action, payload.key);
         await _applyDelta(payload);
         if (payload.ts) await window.appDB.setMetadata('lastEventStamp', payload.ts).catch(() => {});
-        // Always write to IDB. Only skip UI refresh if tab is hidden.
-        if (document.hidden) return;
+        // Always write to IDB. If tab is hidden, flag pending so UI updates instantly when resumed
+        if (document.hidden) {
+            window._pendingHiddenUpdates = true;
+            return;
+        }
         _scheduleRefresh();
     }
 }
@@ -539,7 +542,7 @@ function openSSE() {
             }
         }
         _sseWorker.port.postMessage({ type: 'init', token: getSessionId(), url: CONSTANTS.OPERATIONS_URL });
-        console.log('[SSE] init sent to worker, url:', CONSTANTS.OPERATIONS_URL);
+        console.log('[SSE] init sent to worker');
         if (_sseConnectedOnce && !window._sseConnected)
             window._sseGapStart = window._sseGapStart || Date.now();
     } else {
@@ -557,22 +560,33 @@ window.addEventListener('pagehide', () => {
 });
 
 // online / visibilitychange recovery
-window.addEventListener('online', () => {
+window.addEventListener('online', async () => {
     if (!isLoggedIn()) return;
-    const since = window._lastEventTime ?? window._idbLastStamp;
-    console.log('[online] pullDeltaSince:', since, 'openSSE');
-    if (since !== null && since !== undefined) pullDeltaSince(since).catch(() => {});
+    const lastStamp = window.appDB ? await window.appDB.getLastEventStamp().catch(() => 0) : 0;
+    console.log('[online] pullDeltaSince:', lastStamp, 'openSSE');
+    if (lastStamp && lastStamp > 0) pullDeltaSince(lastStamp).catch(() => {});
     openSSE();
 });
 
-document.addEventListener('visibilitychange', () => {
+document.addEventListener('visibilitychange', async () => {
     if (document.visibilityState !== 'visible' || !isLoggedIn()) return;
-    const since = window._lastEventTime ?? window._idbLastStamp;
-    // skip delta pull if SSE is live and recent (< 60s)
-    const sseRecent = window._sseConnected && window._lastEventTime && (Date.now() - window._lastEventTime) < 60000;
-    if (!sseRecent && since !== null && since !== undefined) pullDeltaSince(since).catch(() => {});
-    console.log('[visibilitychange] visible, since:', since, '_sseConnected:', window._sseConnected, '_lastHeartbeat age:', Date.now() - (window._lastHeartbeat||0), 'ms');
-    if (!_sseConnectedOnce || (Date.now() - (window._lastHeartbeat || 0)) > 45000) openSSE();
+
+    // 1. If updates landed in IDB while tab was in background, re-render UI instantly
+    if (window._pendingHiddenUpdates) {
+        window._pendingHiddenUpdates = false;
+        _scheduleRefresh();
+    }
+
+    // 2. Fetch actual last recorded mutation timestamp from IndexedDB to catch up any missed sleep events
+    const lastStamp = window.appDB ? await window.appDB.getLastEventStamp().catch(() => 0) : 0;
+    const sseStale = !_sseConnectedOnce || !window._sseConnected || (Date.now() - (window._lastHeartbeat || 0)) > 30000;
+    
+    if (lastStamp && lastStamp > 0) {
+        pullDeltaSince(lastStamp).catch(() => {});
+    }
+    if (sseStale) {
+        openSSE();
+    }
 });
 
 // 5-min safety net tick
@@ -630,7 +644,6 @@ document.addEventListener('DOMContentLoaded', async () => {
         CONSTANTS.OPERATIONS_URL = window.location.origin;
 
     createNotificationModal();
-    fetchClientIP();
 
     // Loading overlay — CSS-driven (html.needs-sync), removed on syncComplete
     if (isLoggedIn()) {

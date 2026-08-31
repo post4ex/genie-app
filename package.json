@@ -16,7 +16,12 @@
     "android": "expo run:android",
     "ios": "expo run:ios",
     "web": "expo start --web --port 8080",
-    "web:8081": "expo start --web --port 8081"
+    "web:8081": "expo start --web --port 8081",
+    "release": "node scripts/release.js",
+    "release:patch": "node scripts/release.js",
+    "release:minor": "node scripts/release.js --minor",
+    "release:ota": "node scripts/release.js --ota-only",
+    "ota": "node scripts/release.js --ota-only"
   },
   "dependencies": {
     "@expo-google-fonts/comfortaa": "^0.4.2",
@@ -28,6 +33,7 @@
     "@react-native-masked-view/masked-view": "0.3.2",
     "expo": "~54.0.0",
     "expo-asset": "~12.0.13",
+    "expo-background-fetch": "~14.0.9",
     "expo-camera": "~17.0.10",
     "expo-document-picker": "~14.0.8",
     "expo-file-system": "~19.0.24",
@@ -45,6 +51,7 @@
     "expo-sqlite": "~16.0.10",
     "expo-status-bar": "~3.0.9",
     "expo-system-ui": "~6.0.9",
+    "expo-task-manager": "~14.0.8",
     "expo-updates": "~29.0.20",
     "react": "19.1.0",
     "react-dom": "19.1.0",

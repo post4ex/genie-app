@@ -34,7 +34,13 @@ import {
 import { fullSync, pullDeltaSince, fetchAllBusinessLayers } from './core/sync';
 import { SSEListener } from './core/sse';
 import { auditAndReconcile } from './core/reconcile';
-import { configureNativeNotifications, presentNativeNotification } from './core/native-notifications';
+import {
+  configureNativeNotifications,
+  presentNativeNotification,
+  registerPushTokenWithServer,
+  setupPushWakeListener,
+} from './core/native-notifications';
+import { registerBackgroundSync, unregisterBackgroundSync } from './core/background-sync';
 
 import Header from './components/Header';
 import BottomMenuSheet from './components/BottomMenuSheet';
@@ -224,12 +230,20 @@ function MainApp() {
         await reloadLocalState();
         startSyncAndSSE(saved.token);
         configureNativeNotifications().catch(() => {});
+        registerPushTokenWithServer(saved.token).catch(() => {});
+        registerBackgroundSync().catch(() => {});
         loadNotifications(true);
       }
     })();
+    const cleanupWake = setupPushWakeListener((sinceMs) => {
+      if (tokenRef.current) {
+        runDeltaCatchup(tokenRef.current, sinceMs);
+      }
+    });
     return () => {
       if (sseRef.current) sseRef.current.stop();
       if (reloadTimerRef.current) clearTimeout(reloadTimerRef.current);
+      cleanupWake();
     };
   }, []);
 
@@ -570,6 +584,11 @@ function MainApp() {
         });
         const json = await res.json();
         if (json.status === 'success' && json.data) {
+          const existing = await getSheet('NOTIFICATIONS');
+          const existingKeys = Object.keys(existing || {});
+          const incomingKeys = new Set(Object.keys(json.data));
+          const toDelete = existingKeys.filter(k => !incomingKeys.has(k));
+          if (toDelete.length) await deleteFromSheet('NOTIFICATIONS', toDelete);
           await putSheetNewer('NOTIFICATIONS', json.data);
         }
       }
@@ -583,12 +602,12 @@ function MainApp() {
     }
   };
 
-  const _postNotif = (endpoint, ids) => {
-    if (!tokenRef.current || !ids.length) return;
+  const _postNotif = (endpoint, ids, isAll = false) => {
+    if (!tokenRef.current) return;
     fetch(`${API_BASE}${endpoint}`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${tokenRef.current}` },
-      body: JSON.stringify({ notif_ids: ids })
+      body: JSON.stringify({ notif_ids: ids || [], all: isAll })
     }).catch(() => {});
   };
 
@@ -598,7 +617,7 @@ function MainApp() {
       const rec = raw[id];
       if (!rec) return;
       await putSheet('NOTIFICATIONS', { [id]: { ...rec, IS_READ: true } });
-      _postNotif('/api/notifread', [id]);
+      _postNotif('/api/notifread', [id], false);
       await loadNotifications(false);
     } catch (error) {
       console.warn('[Notif] mark read failed:', error.message);
@@ -610,8 +629,10 @@ function MainApp() {
       const raw = await getSheet('NOTIFICATIONS');
       const ids = Object.keys(raw || {}).filter(k => !raw[k]?.IS_READ);
       if (!ids.length) return;
-      for (const id of ids) await putSheet('NOTIFICATIONS', { [id]: { ...raw[id], IS_READ: true } });
-      _postNotif('/api/notifread', ids);
+      const updates = {};
+      ids.forEach(id => { updates[id] = { ...raw[id], IS_READ: true }; });
+      await putSheet('NOTIFICATIONS', updates);
+      _postNotif('/api/notifread', ids, true);
       await loadNotifications(false);
     } catch (error) {
       console.warn('[Notif] mark all read failed:', error.message);
@@ -621,7 +642,7 @@ function MainApp() {
   const clearNotif = async (id) => {
     try {
       await deleteFromSheet('NOTIFICATIONS', id);
-      _postNotif('/api/notifclear', [id]);
+      _postNotif('/api/notifclear', [id], false);
       await loadNotifications(false);
     } catch (error) {
       console.warn('[Notif] clear failed:', error.message);
@@ -634,7 +655,7 @@ function MainApp() {
       const ids = Object.keys(raw || {}).filter(k => raw[k]?.LEVEL !== 'CRITICAL');
       if (ids.length) {
         await deleteFromSheet('NOTIFICATIONS', ids);
-        _postNotif('/api/notifclear', ids);
+        _postNotif('/api/notifclear', ids, true);
       }
       await loadNotifications(false);
     } catch (error) {
@@ -800,9 +821,12 @@ function MainApp() {
     await reloadLocalState();
     startSyncAndSSE(jwtToken);
     configureNativeNotifications().catch(() => {});
+    registerPushTokenWithServer(jwtToken).catch(() => {});
+    registerBackgroundSync().catch(() => {});
   };
 
   const handleLogout = async () => {
+    unregisterBackgroundSync().catch(() => {});
     if (sseRef.current) sseRef.current.stop();
     // Drop any pending coalesced reload — a debounced reload firing after logout
     // would flash empty state (web has no equivalent post-logout refresh).

@@ -10,26 +10,27 @@ const _FETCHABLE_SHEETS = new Set([
   'UPLOADS', 'NOTIFICATIONS', 'HOLIDAYS', 'LEDGER', 'SHIPMENTS', 'HEADER'
 ]);
 
-async function fetchClientIP() {
-    // IP detection removed — was calling external api.ipify.org but value was never used
+function getClientSourceHeaders() {
+    const headers = {
+        'X-Client-Source': 'GENIE_APP_ANDROID',
+        'X-App-Version': 'v2.4.1',
+    };
+    try {
+        if (navigator.hardwareConcurrency) headers['X-Device-CPU'] = String(navigator.hardwareConcurrency);
+        if (navigator.deviceMemory) headers['X-Device-RAM'] = `${navigator.deviceMemory}GB`;
+        const arch = navigator.userAgentData?.platform || navigator.platform;
+        if (arch) headers['X-Device-Arch'] = String(arch);
+    } catch (_) {}
+    return headers;
 }
-
-const MUTATING_ENDPOINTS = [
-    // kept for reference only — SSE broadcasts replace post-write sync
-    '/api/bookOrder', '/api/updateOrder',
-    '/api/writeB2B', '/api/deleteB2B', '/api/writeRateList', '/api/deleteRateList',
-    '/api/writeB2B2C', '/api/updateB2B2C', '/api/deleteB2B2C',
-    '/api/writeStaff', '/api/deleteStaff',
-    '/api/writeBranch', '/api/deleteBranch',
-    '/api/writeCarrier', '/api/deleteCarrier',
-    '/api/writeMode', '/api/deleteMode',
-    '/api/uploadOrders', '/api/editUpload', '/api/deleteOrder', '/api/closeInvoice',
-];
 
 async function callApi(endpoint, payload = {}, method = 'POST', timeoutMs = 30000) {
     const token = getSessionId();
 
-    const headers = { 'Content-Type': 'application/json' };
+    const headers = {
+        'Content-Type': 'application/json',
+        ...getClientSourceHeaders()
+    };
     if (token) headers['Authorization'] = `Bearer ${token}`;
 
     const controller = new AbortController();
