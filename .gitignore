@@ -1,0 +1,21 @@
+# Node & npm
+node_modules/
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+.expo/
+web-build/
+dist/
+
+# Environment & Secrets
+.env
+.env.local
+.env*.local
+
+# Build & System
+*.apk
+*.aab
+*.keystore
+!android/app/debug.keystore
+.DS_Store
+*.log

@@ -1,0 +1,67 @@
+{
+  "expo": {
+    "name": "Genie",
+    "slug": "genie",
+    "version": "1.2.1",
+    "orientation": "portrait",
+    "icon": "./assets/icon.png",
+    "userInterfaceStyle": "dark",  "splash": {
+   "image": "./assets/splash.png",
+   "resizeMode": "cover",
+   "backgroundColor": "#ffffff"
+  },
+    "ios": {
+      "supportsTablet": true
+    },
+    "android": {   "adaptiveIcon": {
+    "foregroundImage": "./assets/adaptive-icon.png",
+    "backgroundColor": "#ffffff"
+   },
+      "package": "com.post4ex.geniereact",
+      "versionCode": 18,
+      "permissions": ["android.permission.POST_NOTIFICATIONS"],
+      "softwareKeyboardLayoutMode": "resize"
+    },
+    "web": {
+      "favicon": "./assets/favicon.png"
+    },
+    "plugins": [
+      "expo-asset",
+      "expo-font",
+      "expo-splash-screen",
+      "expo-sqlite",
+      [
+        "expo-camera",
+        {
+          "cameraPermission": "Allow Genie to use your camera to scan barcodes and QR codes and capture shipment documents."
+        }
+      ],
+      "expo-ocr-kit",
+      [
+        "expo-location",
+        {
+          "locationAlwaysAndWhenInUsePermission": "Allow Genie to capture branch and attendance GPS locations."
+        }
+      ],
+      [
+        "expo-notifications",
+        {
+          "icon": "./assets/icon.png",
+          "color": "#9C2007"
+        }
+      ]
+    ],
+    "updates": {
+      "enabled": true,
+      "checkAutomatically": "ON_LOAD",
+      "fallbackToCacheTimeout": 0,
+      "url": "https://raw.githubusercontent.com/post4ex/genie-app/main/dist/android-index.json"
+    },
+    "extra": {
+      "eas": {
+        "projectId": "87ffdf1c-f236-4171-aa31-e40df5f73966"
+      }
+    },
+    "runtimeVersion": "1.1.1"
+  }
+}
