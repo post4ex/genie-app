@@ -6,9 +6,10 @@
 
 import React, { useState } from 'react';
 import {
-  StyleSheet, Modal, View, Text, TouchableOpacity,
+  StyleSheet, Modal, View, Text, TouchableOpacity, Alert,
   ScrollView, Platform, Keyboard, KeyboardAvoidingView, Pressable
 } from 'react-native';
+import { ROLE_LEVELS } from '../core/config';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { COLORS } from '../styles/theme';
 import { fmtDate } from '../utils/formatIST';
@@ -63,7 +64,7 @@ function normaliseTracking(data) {
   };
 }
 
-export default function TrackModal({ visible, onClose, token, apiBase, orders = [], shipmentsMap = {} }) {
+export default function TrackModal({ visible, onClose, token, apiBase, orders = [], shipmentsMap = {}, role = 'STAFF', otpOpen }) {
   const insets = useSafeAreaInsets();
   const [activeTab, setActiveTab] = useState('default');
   const [trackRef, setTrackRef] = useState('');
@@ -187,6 +188,57 @@ export default function TrackModal({ visible, onClose, token, apiBase, orders = 
       setError('Network error. Please check your connection.');
     }
     setLoading(false);
+  };
+
+  const userRoleKey = String(role || '').toUpperCase();
+  const canReset     = (ROLE_LEVELS[userRoleKey] || 0) >= (ROLE_LEVELS.ADMIN || 90);
+  const shipmentRef  = String(shipment?.reference || '').trim();
+
+  // Admin+ only: wipe ALL movements of this shipment + revert state to pickup
+  // (OTP gate via App-level otpOpen — 'movements_write', scope = REFERENCE).
+  const doReset = () => {
+    if (!shipmentRef) return;
+    Alert.alert(
+      'Reset tracking?',
+      `Delete ALL tracking movements of ${shipmentRef} and reset the shipment to 'Pickup'?\n\nOrder / AWB / Carrier records will NOT be touched. This cannot be undone.`,
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Delete Movements',
+          style: 'destructive',
+          onPress: async () => {
+            try {
+              let writeToken = '';
+              if (otpOpen) writeToken = await otpOpen('movements_write', shipmentRef, 'Reset shipment tracking');
+              if (!writeToken) return;
+              const res = await fetch(`${apiBase}/api/deleteShipmentMovements`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+                body: JSON.stringify({ reference: shipmentRef, write_token: writeToken }),
+              });
+              const json = await res.json().catch(() => ({}));
+              if (!res.ok || json.status === 'error')
+                throw new Error(json.message || json.detail || `Request failed (${res.status})`);
+              Alert.alert('Tracking reset', `${json.deleted} movements deleted — shipment is back to Pickup.`);
+              // Refresh from the movements cache only (never a live carrier
+              // scrape — that could re-add scans from the carrier side).
+              try {
+                const fres = await fetch(`${apiBase}/api/movements?ref=${encodeURIComponent(shipmentRef)}`, {
+                  headers: { 'Authorization': `Bearer ${token}` },
+                });
+                const fdata = await fres.json();
+                if (fres.ok) setTrackResult(normaliseTracking(fdata));
+                else setTrackResult({ shipment: { ...shipment, state: 'pickup' }, movements: [] });
+              } catch (_) {
+                setTrackResult({ shipment: { ...shipment, state: 'pickup' }, movements: [] });
+              }
+            } catch (e) {
+              if (!e || e.message !== 'cancelled') Alert.alert('Reset failed', (e && e.message) || 'Something went wrong');
+            }
+          },
+        },
+      ],
+    );
   };
 
   // Same lenient resolution as the Track screen's TrackResult — the pane shows
@@ -361,6 +413,13 @@ export default function TrackModal({ visible, onClose, token, apiBase, orders = 
                 />
               )}
 
+              {/* Admin-only: reset tracking — delete all movements, back to Pickup */}
+              {result && canReset && !!shipmentRef && (
+                <TouchableOpacity style={styles.resetRow} onPress={doReset} activeOpacity={0.7}>
+                  <Text style={styles.resetText}>🗑  Reset Tracking — delete all movements (Admin only)</Text>
+                </TouchableOpacity>
+              )}
+
               {/* Pincode result */}
               {pincodeResult && <PincodeResult data={pincodeResult} />}
             </ScrollView>
@@ -450,4 +509,18 @@ const styles = StyleSheet.create({
     borderColor: '#fecaca',
   },
   errorText: { color: '#b91c1c', fontSize: 12, fontWeight: '700' },
+
+  // Admin-only reset tracking row
+  resetRow: {
+    marginTop: 10,
+    marginHorizontal: 2,
+    paddingVertical: 12,
+    paddingHorizontal: 14,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: '#fecaca',
+    backgroundColor: '#fef2f2',
+    alignItems: 'center',
+  },
+  resetText: { color: '#b91c1c', fontSize: 12, fontWeight: '700' },
 });

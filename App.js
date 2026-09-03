@@ -1129,6 +1129,8 @@ function MainApp() {
         apiBase={API_BASE}
         orders={orders}
         shipmentsMap={shipmentsMap}
+        role={user?.ROLE || 'STAFF'}
+        otpOpen={(t, i, title) => otpGate.open(t, i, title)}
       />
       {otpGate.gate}
 
