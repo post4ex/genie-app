@@ -418,10 +418,13 @@ export default function AdminScreen({
       if (activeTile === 'staff') writeToken = await getStaffWriteToken(record.STAFF_CODE || selected?.STAFF_CODE, selected ? 'update_staff' : 'new_staff');
       if (activeTile === 'clients') writeToken = await getB2bWriteToken(record.CODE || selected?.CODE, selected ? 'update_client' : 'new_client');
       if (OTP_GATE_TYPES[activeTile]) {
+        // Identifier must equal the backend scope: for branch/mode/carrier the
+        // write endpoint consumes record_id (mutate sends record.id || key).
         const key = keyFor(activeTile, record);
+        const scopeId = selected ? (record.id || key) : 'new';
         writeToken = await getGenericWriteToken(
-          activeTile, selected ? key : 'new',
-          selected ? `Update ${TILES.find(t => t[0] === activeTile)?.[2] || key} ${key}` : `Create ${TILES.find(t => t[0] === activeTile)?.[2] || 'record'}`
+          activeTile, scopeId,
+          selected ? `Update ${TILES.find(t => t[0] === activeTile)?.[2] || key} ${scopeId}` : `Create ${TILES.find(t => t[0] === activeTile)?.[2] || 'record'}`
         );
         if (!writeToken) throw new Error('cancelled');
       }
@@ -461,11 +464,17 @@ export default function AdminScreen({
           else if (activeTile === 'staff') { const writeToken = await getStaffWriteToken(key, 'delete_staff'); endpoint = '/api/deleteStaff'; payload = { record_id: record.id, STAFF_CODE: key, write_token: writeToken }; }
           else {
             const spec = { branches: '/api/deleteBranch', modes: '/api/deleteMode', carriers: '/api/deleteCarrier' }[activeTile];
-            const writeToken = OTP_GATE_TYPES[activeTile] ? await getGenericWriteToken(activeTile, key, `Delete ${key}`) : null;
+            // Backend delete scope: deleteMode→MODE, deleteCarrier→COMPANY_CODE,
+            // deleteBranch→record_id (db id). Identifier must match payload.
+            let scopeId;
+            if (activeTile === 'modes') scopeId = record.MODE || key;
+            else if (activeTile === 'carriers') scopeId = record.COMPANY_CODE || key;
+            else scopeId = record.id || key;
+            const writeToken = OTP_GATE_TYPES[activeTile] ? await getGenericWriteToken(activeTile, scopeId, `Delete ${scopeId}`) : null;
             if (OTP_GATE_TYPES[activeTile] && !writeToken) throw new Error('cancelled');
             endpoint = spec;
             payload = activeTile === 'modes' ? { MODE: record.MODE || key, ...(writeToken ? { write_token: writeToken } : {}) }
-                    : activeTile === 'carriers' ? { COMPANY_CODE: key, ...(writeToken ? { write_token: writeToken } : {}) }
+                    : activeTile === 'carriers' ? { COMPANY_CODE: record.COMPANY_CODE || key, ...(writeToken ? { write_token: writeToken } : {}) }
                     : { record_id: record.id || key, ...(writeToken ? { write_token: writeToken } : {}) };
           }
           await apiCall(endpoint, payload, method); setMessage('Deleted successfully.'); await onRefresh?.(); await reload(); setSelected(null); setMobileDetailVisible(false);
