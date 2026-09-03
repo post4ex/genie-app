@@ -471,11 +471,13 @@ let _sseWatchdog = null;
 
 function _resetWatchdog() {
     clearTimeout(_sseWatchdog);
+    // Server heartbeats every 15s — 90s = 6 missed heartbeats; reduces
+    // reconnect churn on backgrounded/throttled clients (was 45s).
     _sseWatchdog = setTimeout(() => {
         _sseAbort?.abort();
         _sseDirect = false;
         _openSSEDirect();
-    }, 45000);
+    }, 90000);
 }
 
 async function _openSSEDirect() {

@@ -26,11 +26,13 @@ if (Platform.OS !== 'web') {
 // The server sends `: keep-alive` comments every 60s, which the lib discards
 // (no message event), so the native watchdog must be longer than that cadence
 // or a healthy-but-quiet connection would be falsely killed. On the web path
-// every byte (including keep-alives) resets the watchdog — so 45s is safe there.
+// every byte (including keep-alives) resets the watchdog — so 90s is safe here
+// (server heartbeats every 15s = 6 missed before reconnect; was 45s, which
+// caused "stream canceled by remote" churn on throttled/backgrounded clients).
 const DEFAULT_BACKOFF = 3000;
 const MAX_BACKOFF = 30000;
-const WATCHDOG_MS = 45000;         // web fetch path — bytes reset it, incl. keep-alives
-const WATCHDOG_NATIVE_MS = 70000;  // native — keep-alives are invisible to the lib
+const WATCHDOG_MS = 90000;         // web fetch path — bytes reset it, incl. keep-alives
+const WATCHDOG_NATIVE_MS = 120000; // native — keep-alives are invisible to the lib
 // While SSE is known-down, poll for missed events every 15s so users never
 // wait the full 5-min safety net for a delivery that SSE dropped.
 const GAP_FILL_INTERVAL_MS = 15000;

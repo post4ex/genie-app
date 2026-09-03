@@ -15,7 +15,10 @@ let _running  = false;
 
 function _resetWatchdog() {
     clearTimeout(_watchdog);
-    _watchdog = setTimeout(() => { _abort?.abort(); _open(); }, 45000);
+    // Server heartbeats every 15s — healthy connection resets this constantly.
+    // 90s = 6 missed heartbeats; reduces reconnect churn when the app is
+    // backgrounded/throttled (was 45s → "stream canceled by remote" every ~45s).
+    _watchdog = setTimeout(() => { _abort?.abort(); _open(); }, 90000);
 }
 
 function _broadcast(payload) {
