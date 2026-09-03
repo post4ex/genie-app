@@ -13,6 +13,7 @@ import PdfPageImageModule from 'expo-pdf-page-image';
 import { FilterImage } from 'react-native-svg/filter-image';
 import { COLORS } from '../styles/theme';
 import Dropdown from '../components/Dropdown';
+import { useOtpGate } from '../components/OtpGate';
 import { ROLE_LEVELS } from '../core/config';
 import { UploadViewer, resolveUploadUri, isPdfUpload } from '../utils/upload-viewer';
 import {
@@ -107,6 +108,7 @@ export default function UploaderScreen({
   // The web uploader switches to its stacked mobile layout below 1024px.
   const isCompactMobile = windowWidth < 1024;
   const normalized = useMemo(() => normalizeUploaderData({ orders, b2b2c: b2b2cMap, products: productsMap, uploads: uploadsMap }), [orders, b2b2cMap, productsMap, uploadsMap]);
+  const otpGate = useOtpGate({ apiBase, token });
   const [search, setSearch] = useState('');
   const [displayDays, setDisplayDays] = useState(90);
   const [mobileOrderListCollapsed, setMobileOrderListCollapsed] = useState(false);
@@ -1410,8 +1412,12 @@ export default function UploaderScreen({
       { text: 'Delete', style: 'destructive', onPress: async () => {
         setDeletingUpload(true);
         try {
+          // Upload delete is OTP-gated (web deleteUploadRecord parity)
+          const writeToken = await otpGate.open('upload_delete', upload.UPLOAD_UID, 'Delete upload');
+          if (!writeToken) { setDeletingUpload(false); return; }
           const response = await fetch(`${apiBase}/api/upload/${encodeURIComponent(upload.UPLOAD_UID)}`, {
             method: 'DELETE', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+            body: JSON.stringify({ write_token: writeToken }),
           });
           const json = await response.json().catch(() => ({}));
           if (!response.ok || json.status === 'error') throw new Error(json.message || json.detail || `Delete failed (${response.status})`);
@@ -2119,6 +2125,7 @@ export default function UploaderScreen({
           <Text style={styles.scanHint}>Point the camera at a barcode or QR code. It auto-detects and fills the selected task row, matches an order, or filters the list.</Text>
         </View>
       </Modal>
+      {otpGate.gate}
 
     </View>
   );

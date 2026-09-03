@@ -12,6 +12,7 @@ import Button from '../components/Button';
 import Dropdown from '../components/Dropdown';
 import DatePickerModal from '../components/DatePickerModal';
 import SegmentedToggle from '../components/SegmentedToggle';
+import { useOtpGate } from '../components/OtpGate';
 import StyledTable from '../components/StyledTable';
 import SearchBar from '../components/SearchBar';
 import Icon, { GradientGlyph } from '../components/icons';
@@ -133,6 +134,7 @@ export default function BookOrderScreen({
   onOpenUploader = null
 }) {
   const insets = useSafeAreaInsets();
+  const otpGate = useOtpGate({ apiBase, token });
 
   // --- 1. Top Section Local States ---
   const [orderDate, setOrderDate] = useState(new Date().toISOString().split('T')[0]);
@@ -1546,10 +1548,13 @@ export default function BookOrderScreen({
         text: 'Delete', style: 'destructive',
         onPress: async () => {
           try {
+            // Order delete is OTP-gated (web boDeleteOrder parity)
+            const writeToken = await otpGate.open('order_write', ref, `Delete order ${ref}`);
+            if (!writeToken) return;
             const res = await fetch(`${apiBase}/api/deleteOrder`, {
               method: 'DELETE',
               headers: { 'Authorization': `Bearer ${token}`, 'Content-Type': 'application/json' },
-              body: JSON.stringify({ reference: ref })
+              body: JSON.stringify({ reference: ref, write_token: writeToken })
             });
             const json = await res.json();
             if (json.status === 'error') throw new Error(json.message);
@@ -2792,6 +2797,7 @@ export default function BookOrderScreen({
         </View>
       </Modal>
       </ScrollView>
+      {otpGate.gate}
     </KeyboardAvoidingView>
   );
 }

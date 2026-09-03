@@ -15,6 +15,7 @@ import Button from './Button';
 import Dropdown from './Dropdown';
 import GradientText from './GradientText';
 import { GradientGlyph } from './icons';
+import OtpCodeModal from './OtpGate';
 
 const BRAND = ['#9C2007', '#f59e0b'];   // brand maroon → amber
 
@@ -219,6 +220,8 @@ export default function UpdateStatusModal({
   const [customRemark, setCustomRemark] = useState('');
   const [isRemarkFocused, setIsRemarkFocused] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
+  const [otpPromptVisible, setOtpPromptVisible] = useState(false);
+  const [otpCode, setOtpCode] = useState('');
   const [loading, setLoading] = useState(false);
 
   const reference = order?.REFERENCE || order?.AWB_NUMBER || '';
@@ -275,7 +278,7 @@ export default function UpdateStatusModal({
   const showPayFields = primaryStatus === 'Delivered' && isCodTopay;
   const showUtrField = ['UPI - Self', 'UPI - Company', 'Cheque', 'UTR'].includes(payMode);
 
-  const handleSubmit = async () => {
+  const handleSubmit = async (overrideOtpCode) => {
     if (!subStatus) {
       setErrorMsg('Please select a Sub-Status Reason.');
       return;
@@ -330,8 +333,10 @@ export default function UpdateStatusModal({
         reference: reference,
         status_raw: primaryStatus,
         status_remark: finalRemark,
-        status_time: Date.now()
+        status_time: Date.now(),
+        ...(((overrideOtpCode ?? otpCode) || '').trim() ? { delivery_otp: ((overrideOtpCode ?? otpCode) || '').trim() } : {})
       };
+      setOtpCode('');
 
       const res = await fetch(`${apiBase}/api/updateShipmentStatus`, {
         method: 'POST',
@@ -344,8 +349,16 @@ export default function UpdateStatusModal({
 
       if (!res.ok) {
         const errData = await res.json().catch(() => ({}));
+        // Delivery OTP required (non-manager marking Delivered) — prompt and retry
+        if (/Delivery OTP required/i.test(errData.detail || errData.message || '')) {
+          setOtpPromptVisible(true);
+          setLoading(false);
+          setErrorMsg('');
+          return;
+        }
         throw new Error(errData.detail || errData.message || 'Failed to update shipment status');
       }
+      setOtpPromptVisible(false);
 
       setLoading(false);
       Keyboard.dismiss();
@@ -356,6 +369,13 @@ export default function UpdateStatusModal({
       setErrorMsg(err.message || 'Network error updating shipment status');
     }
   };
+
+  useEffect(() => {
+    if (!visible) {
+      setOtpPromptVisible(false);
+      setOtpCode('');
+    }
+  }, [visible]);
 
   if (!visible) return null;
 
@@ -582,6 +602,15 @@ export default function UpdateStatusModal({
           </View>
         </KeyboardAvoidingView>
       </View>
+
+      {/* Delivery OTP prompt (non-manager marking Delivered) */}
+      <OtpCodeModal
+        visible={otpPromptVisible}
+        title="Delivery confirmation"
+        hint="Consignee ke WhatsApp par bheja gaya delivery OTP enter karein."
+        onClose={() => { setOtpPromptVisible(false); setOtpCode(''); setLoading(false); }}
+        onSubmit={(code) => { setOtpCode(code); setOtpPromptVisible(false); handleSubmit(code); }}
+      />
     </Modal>
   );
 }

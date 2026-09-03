@@ -22,6 +22,7 @@ import { accentSparkle } from '../components/Tile';
 import Icon, { GradientGlyph, GradientIcon } from '../components/icons';
 import GradientText from '../components/GradientText';
 import Tray from '../components/Tray';
+import { useOtpGate } from '../components/OtpGate';
 import DocCenterPane from '../components/DocCenterPane';
 import ShipmentDetailsPane from '../components/ShipmentDetailsPane';
 import TrackingPane from '../components/TrackingPane';
@@ -744,7 +745,10 @@ export default function OrdersScreen({
       {
         text: 'Delete', style: 'destructive', onPress: async () => {
           try {
-            await apiCall('/api/deleteOrder', { reference: o.REFERENCE }, 'DELETE');
+            // Order delete is OTP-gated (web boDeleteOrder parity)
+            const writeToken = await otpGate.open('order_write', o.REFERENCE, `Delete order ${o.REFERENCE}`);
+            if (!writeToken) return;
+            await apiCall('/api/deleteOrder', { reference: o.REFERENCE, write_token: writeToken }, 'DELETE');
             // Do not wait for the next SSE/full-sync cycle to remove the row:
             // the web removes it from its current replica immediately too.
             try {
@@ -770,7 +774,10 @@ export default function OrdersScreen({
       {
         text: 'Delete', style: 'destructive', onPress: async () => {
           try {
-            await apiCall(`/api/upload/${up.UPLOAD_UID}`, {}, 'DELETE');
+            // Upload delete is OTP-gated
+            const writeToken = await otpGate.open('upload_delete', up.UPLOAD_UID, 'Delete upload');
+            if (!writeToken) return;
+            await apiCall(`/api/upload/${up.UPLOAD_UID}`, { write_token: writeToken }, 'DELETE');
             toast('✅ Deleted', 'Upload record removed');
             if (onRefresh) onRefresh();
           } catch (e) { toast('❌ Delete failed', e.message); }
@@ -782,6 +789,7 @@ export default function OrdersScreen({
   // ── Document Center actions (web printSelectedShipment*/download*/mail* parity) ──
   const [labelLayout, setLabelLayout] = useState('2up-landscape'); // '2up-landscape' | '4up-portrait' (web window._labelLayout)
   const showToast = useToast(); // global auto-dismissing in-app notification
+  const otpGate = useOtpGate({ apiBase, token });
   const [uploadVisible, setUploadVisible] = useState(false);
   // Capture area for the Packagings & Uploads share-image button — wraps the
   // Shipment Details → Packagings region of the detail view (utils/capture.js).
@@ -1495,6 +1503,7 @@ return (
         if (onRefresh) onRefresh();
       }}
     />
+    {otpGate.gate}
 
     {/* ── Filter Modal — mounted for every view (tiles + list) ── */}
     <FilterModal

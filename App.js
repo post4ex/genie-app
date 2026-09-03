@@ -62,6 +62,7 @@ import AdminScreen from './screens/AdminScreen';
 import StatusUpdateScreen from './screens/StatusUpdateScreen';
 import ScanScreen from './screens/ScanScreen';
 import NotificationsPanel from './components/NotificationsPanel';
+import { useOtpGate } from './components/OtpGate';
 
 function MainApp() {
   const [user, setUser] = useState(null);
@@ -1019,15 +1020,31 @@ function MainApp() {
     setBookUploadTarget(null);
   };
 
+  const otpGate = useOtpGate({ apiBase: API_BASE, token });
+
   const handleBookOrder = async (payload) => {
     const order = payload.order || payload;
     const isEdit = !!order.REFERENCE;
     setBookingLoading(true);
     try {
+      let writeToken = '';
+      if (isEdit) {
+        // Order edit is OTP-gated (web edit-order.js parity)
+        try {
+          writeToken = await otpGate.open('order_write', order.REFERENCE, `Edit order ${order.REFERENCE}`);
+        } catch (gateErr) {
+          setBookingLoading(false);
+          return { ok: false, message: gateErr.message === 'cancelled' ? 'Edit cancelled — OTP confirmation needed.' : gateErr.message };
+        }
+        if (!writeToken) {
+          setBookingLoading(false);
+          return { ok: false, message: 'Edit cancelled — OTP confirmation needed.' };
+        }
+      }
       const res = await fetch(`${API_BASE}${isEdit ? '/api/editOrder' : '/api/bookOrder'}`, {
         method: isEdit ? 'PUT' : 'POST',
         headers: { 'Authorization': `Bearer ${token}`, 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload)
+        body: JSON.stringify({ ...payload, write_token: writeToken })
       });
       if (!res.ok) {
         let detail = '';
@@ -1113,6 +1130,7 @@ function MainApp() {
         orders={orders}
         shipmentsMap={shipmentsMap}
       />
+      {otpGate.gate}
 
       <View style={styles.mainContent}>
         {activeTab === 'dashboard' && (

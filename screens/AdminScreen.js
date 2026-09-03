@@ -22,6 +22,7 @@ import { getPincodeCount, searchPin } from '../utils/searchpin';
 import * as Location from 'expo-location';
 import Tile from '../components/Tile';
 import ListItem from '../components/ListItem';
+import { useOtpGate } from '../components/OtpGate';
 
 const TILE_MIN_ROLE = {
   users: 'ADMIN', registrations: 'ADMIN', services: 'ADMIN', branches: 'CLIENT',
@@ -149,6 +150,7 @@ export default function AdminScreen({
   token = '', apiBase = '', user = {}, onRefresh,
 }) {
   const role = user?.ROLE || 'CLIENT';
+  const otpGate = useOtpGate({ apiBase, token });
   const { width: windowWidth } = useWindowDimensions();
   const isMobile = windowWidth < 768;
   const [localData, setLocalData] = useState({});
@@ -340,7 +342,9 @@ export default function AdminScreen({
     if (!endpoints) throw new Error('This tile has no write action.');
     let payload;
     if (tile === 'b2b2c') {
-      payload = isUpdate ? { UID: key, MOBILE: record.MOBILE, EMAIL: record.EMAIL, ADDRESS: record.ADDRESS, CARRIER: record.CARRIER } : { ...record, EXPRESS_TAT: Number(record.EXPRESS_TAT) || 0, AIRLINE_TAT: Number(record.AIRLINE_TAT) || 0, SURFACE_TAT: Number(record.SURFACE_TAT) || 0, PREMIUM_TAT: Number(record.PREMIUM_TAT) || 0 };
+      payload = isUpdate
+        ? { UID: key, MOBILE: record.MOBILE, EMAIL: record.EMAIL, ADDRESS: record.ADDRESS, CARRIER: record.CARRIER, write_token: writeToken || '' }
+        : { ...record, EXPRESS_TAT: Number(record.EXPRESS_TAT) || 0, AIRLINE_TAT: Number(record.AIRLINE_TAT) || 0, SURFACE_TAT: Number(record.SURFACE_TAT) || 0, PREMIUM_TAT: Number(record.PREMIUM_TAT) || 0 };
     } else if (tile === 'clients') {
       const { CODE, BRANCH, STATUS, RATE_LIST, ...extra } = record;
       payload = { CODE: CODE || key, BRANCH: BRANCH || '', STATUS: STATUS || 'ACTIVE', RATE_LIST: RATE_LIST || 'SIMPLIFIED', record_id: isUpdate ? key : null, extra, write_token: writeToken || '' };
@@ -351,6 +355,15 @@ export default function AdminScreen({
     }
     const result = isUpdate ? await apiCall(endpoints[0], payload, tile === 'b2b2c' ? 'PATCH' : 'POST') : await apiCall(endpoints[0], payload, 'POST');
     return result.record || result.data || record;
+  };
+
+  // Generic OTP gate (web otp-write.js parity): identifier-only — the server
+  // appends the requester's username to the scope. Maps tile → otp_type.
+  const OTP_GATE_TYPES = { branches: 'branch_write', modes: 'mode_write', carriers: 'carrier_write', b2b2c: 'b2b2c_write' };
+  const getGenericWriteToken = async (tile, identifier, label) => {
+    const otpType = OTP_GATE_TYPES[tile];
+    if (!otpType) return null;
+    return otpGate.open(otpType, identifier, label);
   };
 
   const saveRecord = async () => {
@@ -404,6 +417,14 @@ export default function AdminScreen({
       let writeToken = null;
       if (activeTile === 'staff') writeToken = await getStaffWriteToken(record.STAFF_CODE || selected?.STAFF_CODE, selected ? 'update_staff' : 'new_staff');
       if (activeTile === 'clients') writeToken = await getB2bWriteToken(record.CODE || selected?.CODE, selected ? 'update_client' : 'new_client');
+      if (OTP_GATE_TYPES[activeTile]) {
+        const key = keyFor(activeTile, record);
+        writeToken = await getGenericWriteToken(
+          activeTile, selected ? key : 'new',
+          selected ? `Update ${TILES.find(t => t[0] === activeTile)?.[2] || key} ${key}` : `Create ${TILES.find(t => t[0] === activeTile)?.[2] || 'record'}`
+        );
+        if (!writeToken) throw new Error('cancelled');
+      }
       const saved = await mutate(activeTile, record, Boolean(selected), writeToken);
       setMessage(`${TILES.find(t => t[0] === activeTile)?.[2] || 'Record'} saved successfully.`);
       await onRefresh?.(); await reload(); setSelected(saved); setShowForm(false);
@@ -434,11 +455,19 @@ export default function AdminScreen({
           const key = keyFor(activeTile, record);
           let payload; let endpoint; let method = 'POST';
           if (activeTile === 'users') { const sudoToken = await getSudoToken(); endpoint = '/api/adminDeleteUser'; payload = { username: key, sudo_token: sudoToken }; method = 'DELETE'; }
-          else if (activeTile === 'b2b2c') { endpoint = '/api/deleteB2B2C'; payload = { UID: key }; method = 'DELETE'; }
+          else if (activeTile === 'b2b2c') { const writeToken = await getGenericWriteToken(activeTile, key, `Delete contact ${key}`); if (!writeToken) throw new Error('cancelled'); endpoint = '/api/deleteB2B2C'; payload = { UID: key, write_token: writeToken }; method = 'DELETE'; }
           else if (activeTile === 'clients') { const writeToken = await getB2bWriteToken(key, 'delete_client'); endpoint = '/api/deleteB2B'; payload = { CODE: key, write_token: writeToken }; }
           else if (activeTile === 'holidays') { endpoint = '/api/deleteHoliday'; payload = { record_id: record.id || key }; method = 'DELETE'; }
           else if (activeTile === 'staff') { const writeToken = await getStaffWriteToken(key, 'delete_staff'); endpoint = '/api/deleteStaff'; payload = { record_id: record.id, STAFF_CODE: key, write_token: writeToken }; }
-          else { const spec = { branches: '/api/deleteBranch', modes: '/api/deleteMode', carriers: '/api/deleteCarrier' }[activeTile]; endpoint = spec; payload = activeTile === 'modes' ? { MODE: record.MODE || key } : activeTile === 'carriers' ? { COMPANY_CODE: key } : { record_id: record.id || key }; }
+          else {
+            const spec = { branches: '/api/deleteBranch', modes: '/api/deleteMode', carriers: '/api/deleteCarrier' }[activeTile];
+            const writeToken = OTP_GATE_TYPES[activeTile] ? await getGenericWriteToken(activeTile, key, `Delete ${key}`) : null;
+            if (OTP_GATE_TYPES[activeTile] && !writeToken) throw new Error('cancelled');
+            endpoint = spec;
+            payload = activeTile === 'modes' ? { MODE: record.MODE || key, ...(writeToken ? { write_token: writeToken } : {}) }
+                    : activeTile === 'carriers' ? { COMPANY_CODE: key, ...(writeToken ? { write_token: writeToken } : {}) }
+                    : { record_id: record.id || key, ...(writeToken ? { write_token: writeToken } : {}) };
+          }
           await apiCall(endpoint, payload, method); setMessage('Deleted successfully.'); await onRefresh?.(); await reload(); setSelected(null); setMobileDetailVisible(false);
         } catch (error) { setMessage(error.message); } finally { setSaving(false); }
       } },
@@ -688,6 +717,7 @@ export default function AdminScreen({
     <Modal visible={writeOtpVisible} transparent animationType="fade" onRequestClose={closeStaffOtp}><View style={styles.modalOverlay}><View style={styles.modalCard}><Text style={styles.modalTitle}>Verify staff write OTP</Text><Text style={styles.modalHint}>OTP sent for {writeOtpCode} ({writeOtpAction}).</Text>{writeOtpError ? <Text style={styles.error}>{writeOtpError}</Text> : null}<TextInput style={styles.input} value={writeOtp} onChangeText={setWriteOtp} placeholder="6-digit OTP" keyboardType="numeric" maxLength={6} onSubmitEditing={verifyStaffWriteOtp} /><TouchableOpacity style={styles.primaryButton} onPress={verifyStaffWriteOtp} disabled={writeOtpBusy}>{writeOtpBusy ? <ActivityIndicator color="#fff" /> : <Text style={styles.primaryText}>Verify</Text>}</TouchableOpacity><TouchableOpacity style={styles.secondaryButton} onPress={closeStaffOtp}><Text style={styles.secondaryText}>Cancel</Text></TouchableOpacity></View></View></Modal>
     <Modal visible={b2bOtpVisible} transparent animationType="fade" onRequestClose={closeB2bOtp}><View style={styles.modalOverlay}><View style={styles.modalCard}><Text style={styles.modalTitle}>Verify client write OTP</Text><Text style={styles.modalHint}>OTP sent for {b2bOtpCode} ({b2bOtpAction}).</Text>{b2bOtpError ? <Text style={styles.error}>{b2bOtpError}</Text> : null}<TextInput style={styles.input} value={b2bOtp} onChangeText={setB2bOtp} placeholder="6-digit OTP" keyboardType="numeric" maxLength={6} onSubmitEditing={verifyB2bOtp} /><TouchableOpacity style={styles.primaryButton} onPress={verifyB2bOtp} disabled={b2bOtpBusy}>{b2bOtpBusy ? <ActivityIndicator color="#fff" /> : <Text style={styles.primaryText}>Verify</Text>}</TouchableOpacity><TouchableOpacity style={styles.secondaryButton} onPress={closeB2bOtp}><Text style={styles.secondaryText}>Cancel</Text></TouchableOpacity></View></View></Modal>
     <Modal visible={addUserOtpVisible} transparent animationType="fade" onRequestClose={() => setAddUserOtpVisible(false)}><View style={styles.modalOverlay}><View style={styles.modalCard}><Text style={styles.modalTitle}>Verify add-user OTP</Text><Text style={styles.modalHint}>Enter the 6-digit OTP sent for {pendingUserPayload?.USER || 'this user'}.</Text>{addUserOtpError ? <Text style={styles.error}>{addUserOtpError}</Text> : null}<TextInput style={styles.input} value={addUserOtp} onChangeText={setAddUserOtp} placeholder="6-digit OTP" keyboardType="numeric" maxLength={6} onSubmitEditing={confirmAddUser} /><TouchableOpacity style={styles.primaryButton} onPress={confirmAddUser} disabled={addUserOtpBusy}>{addUserOtpBusy ? <ActivityIndicator color="#fff" /> : <Text style={styles.primaryText}>Confirm user</Text>}</TouchableOpacity><TouchableOpacity style={styles.secondaryButton} onPress={() => setAddUserOtpVisible(false)}><Text style={styles.secondaryText}>Cancel</Text></TouchableOpacity></View></View></Modal>
+    {otpGate.gate}
   </View>;
 }
 
