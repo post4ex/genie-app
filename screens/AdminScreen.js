@@ -22,7 +22,21 @@ import { getPincodeCount, searchPin } from '../utils/searchpin';
 import * as Location from 'expo-location';
 import Tile from '../components/Tile';
 import ListItem from '../components/ListItem';
+import Button from '../components/Button';
+import Dropdown from '../components/Dropdown';
+import Icon, { GradientGlyph, GradientIcon } from '../components/icons';
 import { useOtpGate } from '../components/OtpGate';
+import { FieldValidation, InputValidator } from '../utils/input-validator';
+
+const B2B_TYPE_OPTIONS = ['CLIENT', 'VENDOR', 'SUPPLIER'];
+const B2B_STATUS_OPTIONS = ['ACTIVE', 'BLOCKED', 'QUOTED', 'INACTIVE'];
+const B2B_RATE_LIST_OPTIONS = ['STANDARD', 'DYNAMIC', 'SIMPLIFIED'];
+const B2B_SUBSCRIPTION_OPTIONS = ['BASIC', 'STANDARD', 'PREMIUM', 'ENTERPRISE'];
+const GST_INC_OPTIONS = [
+  { value: 'N', label: 'No (Exclusive)' },
+  { value: 'Y', label: 'Yes (Inclusive)' },
+];
+const PERCENT_FIELDS = ['FUEL_CHARGES', 'DEV_CHARGES', 'PCT_TOPAY_IF', 'PCT_COD_IF', 'PCT_FOV_IF'];
 
 const TILE_MIN_ROLE = {
   users: 'ADMIN', registrations: 'ADMIN', services: 'ADMIN', branches: 'CLIENT',
@@ -411,8 +425,54 @@ export default function AdminScreen({
       let record = { ...form };
       if (activeTile === 'holidays' && /^\d{4}-\d{2}-\d{2}$/.test(record.HOLIDAY_DATE || '')) record.HOLIDAY_DATE = new Date(`${record.HOLIDAY_DATE}T00:00:00Z`).getTime();
       if (activeTile === 'clients') {
-        record = { ...record, MOBILE_NUMBER: record.MOBILE_NUMBER || '', WP_ALERTS: [], WP_GROUP: [] };
-        ['CREDIT_LIMIT', 'CLEARING_CHG'].forEach(field => { if (record[field] !== '') record[field] = Number(record[field]) || 0; });
+        let b2bRecord = { ...form };
+
+        // Uppercase code and tax fields
+        ['CODE', 'BRANCH', 'GSTIN', 'PAN', 'CODE_STATE'].forEach(f => {
+          if (b2bRecord[f]) b2bRecord[f] = String(b2bRecord[f]).trim().toUpperCase();
+        });
+        // Title-case names and addresses
+        ['B2B_NAME', 'B2B_ADDRESS', 'B2B_LANDMARK', 'B2B_CITY', 'B2B_STATE'].forEach(f => {
+          if (b2bRecord[f]) b2bRecord[f] = InputValidator.titleCase(String(b2bRecord[f]).trim());
+        });
+
+        // Mobile formatting
+        const cc = (b2bRecord.MOBILE_CC || '91').trim();
+        const num = (b2bRecord.MOBILE_NUM || b2bRecord.MOBILE_NUMBER || '').trim();
+        b2bRecord.MOBILE_NUMBER = num ? `${cc}${num.replace(/^91/, '')}` : '';
+        delete b2bRecord.MOBILE_CC;
+        delete b2bRecord.MOBILE_NUM;
+
+        // Convert natural percentages to decimals for backend storage
+        PERCENT_FIELDS.forEach(f => {
+          if (b2bRecord[f] !== undefined && b2bRecord[f] !== null && b2bRecord[f] !== '') {
+            b2bRecord[f] = parseFloat(b2bRecord[f]) / 100;
+          } else {
+            b2bRecord[f] = 0.0;
+          }
+        });
+
+        // Numerical sanitization
+        ['CREDIT_LIMIT', 'CLEARING_CHG', 'AWB_CHARGES', 'PACKING_CHARGES', 'WEIGHT_CHANGE', 'EWAY_IF'].forEach(field => {
+          if (b2bRecord[field] !== undefined && b2bRecord[field] !== '') b2bRecord[field] = Number(b2bRecord[field]) || 0;
+        });
+        ['MAX_USERS_ALLOWED', 'MAX_LOGINS_PER_USER'].forEach(field => {
+          if (b2bRecord[field] !== undefined && b2bRecord[field] !== '') b2bRecord[field] = parseInt(b2bRecord[field], 10) || 1;
+        });
+
+        b2bRecord.WP_ALERTS = [];
+        b2bRecord.WP_GROUP = [];
+
+        // Validate with FieldValidation.b2b
+        const validationErrors = FieldValidation.b2b(b2bRecord);
+        const errKeys = Object.keys(validationErrors);
+        if (errKeys.length > 0) {
+          setMessage(validationErrors[errKeys[0]]);
+          setSaving(false);
+          return;
+        }
+
+        record = b2bRecord;
       }
       let writeToken = null;
       if (activeTile === 'staff') writeToken = await getStaffWriteToken(record.STAFF_CODE || selected?.STAFF_CODE, selected ? 'update_staff' : 'new_staff');
@@ -478,7 +538,7 @@ export default function AdminScreen({
                     : { record_id: record.id || key, ...(writeToken ? { write_token: writeToken } : {}) };
           }
           await apiCall(endpoint, payload, method); setMessage('Deleted successfully.'); await onRefresh?.(); await reload(); setSelected(null); setMobileDetailVisible(false);
-        } catch (error) { setMessage(error.message); } finally { setSaving(false); }
+        } catch (error) { setMessage(error.message); Alert.alert('Cannot Delete', error.message); } finally { setSaving(false); }
       } },
     ]);
   };
@@ -500,6 +560,48 @@ export default function AdminScreen({
   const startForm = (record = {}) => {
     const next = { ...record };
     if (activeTile === 'holidays' && next.HOLIDAY_DATE) next.HOLIDAY_DATE = new Date(Number(next.HOLIDAY_DATE)).toISOString().slice(0, 10);
+    if (activeTile === 'clients') {
+      if (record && record.CODE) {
+        // Edit existing client: multiply percentages by 100 for natural % inputs
+        PERCENT_FIELDS.forEach(f => {
+          if (next[f] !== undefined && next[f] !== null && next[f] !== '') {
+            next[f] = String((parseFloat(next[f]) * 100).toFixed(4).replace(/\.?0+$/, ''));
+          }
+        });
+        if (next.MOBILE_NUMBER) {
+          const mob = String(next.MOBILE_NUMBER);
+          if (mob.startsWith('91') && mob.length === 12) {
+            next.MOBILE_CC = '91';
+            next.MOBILE_NUM = mob.slice(2);
+          } else {
+            next.MOBILE_CC = '91';
+            next.MOBILE_NUM = mob;
+          }
+        }
+      } else {
+        // Defaults for new client
+        next.FUEL_CHARGES = '10';
+        next.DEV_CHARGES = '5';
+        next.PCT_TOPAY_IF = '0.3';
+        next.PCT_COD_IF = '0.3';
+        next.PCT_FOV_IF = '0.02';
+        next.AWB_CHARGES = '0';
+        next.PACKING_CHARGES = '0';
+        next.CLEARING_CHG = '0';
+        next.EWAY_IF = '0';
+        next.WEIGHT_CHANGE = '0';
+        next.CREDIT_LIMIT = '0';
+        next.MAX_USERS_ALLOWED = '1';
+        next.MAX_LOGINS_PER_USER = '1';
+        next.GST_INC = 'N';
+        next.B2B_TYPE = 'CLIENT';
+        next.STATUS = 'ACTIVE';
+        next.RATE_LIST = 'STANDARD';
+        next.SUBSCRIPTION_TYPE = 'BASIC';
+        next.MOBILE_CC = '91';
+        next.MOBILE_NUM = '';
+      }
+    }
     setForm(next); setShowForm(true); setMobileDetailVisible(true); setMessage('');
   };
 
@@ -532,7 +634,12 @@ export default function AdminScreen({
   };
 
   const handleFormChange = async (name, value) => {
-    const normalized = ['EMAIL'].includes(name) ? value : value.toUpperCase();
+    let normalized = value;
+    if (['CODE', 'BRANCH', 'GSTIN', 'PAN', 'CODE_STATE'].includes(name)) {
+      normalized = value.toUpperCase();
+    } else if (['EMAIL'].includes(name)) {
+      normalized = value;
+    }
     setForm(current => ({ ...current, [name]: normalized }));
     const pinFields = {
       branches: { pin: 'BRANCH_PINCODE', city: 'BRANCH_CITY', state: 'BRANCH_STATE', stateCode: 'CODE_STATE', gst: 'GST_CODE' },
@@ -655,12 +762,553 @@ export default function AdminScreen({
     );
   };
 
+  const renderClientDetails = () => {
+    if (!selected) return <View style={styles.empty}><Text style={styles.emptyText}>Select an item to view details.</Text></View>;
+    const c = selected;
+
+    const formatPct = (val) => {
+      if (val === undefined || val === null || val === '') return '0%';
+      const num = parseFloat(val);
+      if (isNaN(num)) return '0%';
+      return `${(num * 100).toFixed(2).replace(/\.?0+$/, '')}%`;
+    };
+
+    return (
+      <View style={styles.clientDetailWrap}>
+        {/* Header Card */}
+        <View style={styles.clientHeaderCard}>
+          <View style={styles.clientHeaderRow}>
+            <View style={{ flex: 1 }}>
+              <Text style={styles.clientTitle}>{displayValue(c.B2B_NAME || c.CODE)}</Text>
+              <Text style={styles.clientSubtitle}>Code: <Text style={styles.clientCodeText}>{c.CODE || '—'}</Text> · Branch: {c.BRANCH || '—'}</Text>
+            </View>
+            <View style={styles.clientBadgeWrap}>
+              <Text style={[styles.badge, c.STATUS === 'ACTIVE' ? styles.good : styles.neutral]}>
+                {c.STATUS || 'ACTIVE'}
+              </Text>
+              <Text style={[styles.badge, styles.typeBadge]}>
+                {c.B2B_TYPE || 'CLIENT'}
+              </Text>
+            </View>
+          </View>
+
+          {/* Action buttons */}
+          <View style={styles.clientActionRow}>
+            {can(role, 'ADMIN') && (
+              <Button
+                variant="primary"
+                size="sm"
+                icon="pen-to-square"
+                onPress={() => startForm(c)}
+              >
+                Edit Client
+              </Button>
+            )}
+            <Button
+              variant="ghost"
+              size="sm"
+              icon="sliders"
+              onPress={() => startRates(c)}
+            >
+              Rate Card
+            </Button>
+            {can(role, 'MANAGER') && (
+              <Button
+                variant="danger"
+                size="sm"
+                icon="trash-can"
+                onPress={() => deleteRecord(c)}
+              >
+                Delete
+              </Button>
+            )}
+          </View>
+        </View>
+
+        {/* Section 1: Account & Plan */}
+        <View style={styles.clientSectionCard}>
+          <Text style={styles.sectionHeaderTitle}>🏢 Account &amp; Plan</Text>
+          <View style={styles.clientGrid2}>
+            <View style={styles.clientGridItem}><Text style={styles.detailKey}>Rate List</Text><Text style={styles.detailValue}>{c.RATE_LIST || 'STANDARD'}</Text></View>
+            <View style={styles.clientGridItem}><Text style={styles.detailKey}>Subscription</Text><Text style={styles.detailValue}>{c.SUBSCRIPTION_TYPE || 'BASIC'}</Text></View>
+            <View style={styles.clientGridItem}><Text style={styles.detailKey}>Bill Cycle</Text><Text style={styles.detailValue}>{c.BILL_CYCLE || '—'}</Text></View>
+            <View style={styles.clientGridItem}><Text style={styles.detailKey}>Users / Logins</Text><Text style={styles.detailValue}>{c.MAX_USERS_ALLOWED || 1} users · {c.MAX_LOGINS_PER_USER || 1} logins</Text></View>
+          </View>
+        </View>
+
+        {/* Section 2: Contact & Location */}
+        <View style={styles.clientSectionCard}>
+          <Text style={styles.sectionHeaderTitle}>📍 Contact &amp; Location</Text>
+          <View style={styles.detailPair}><Text style={styles.detailKey}>Mobile</Text><Text style={styles.detailValue}>{c.MOBILE_NUMBER || '—'}</Text></View>
+          <View style={styles.detailPair}><Text style={styles.detailKey}>Email</Text><Text style={styles.detailValue}>{c.EMAIL || '—'}</Text></View>
+          <View style={styles.detailPair}><Text style={styles.detailKey}>Address</Text><Text style={styles.detailValue}>{c.B2B_ADDRESS || '—'}</Text></View>
+          <View style={styles.detailPair}><Text style={styles.detailKey}>Landmark</Text><Text style={styles.detailValue}>{c.B2B_LANDMARK || '—'}</Text></View>
+          <View style={styles.clientGrid2}>
+            <View style={styles.clientGridItem}><Text style={styles.detailKey}>Pincode</Text><Text style={styles.detailValue}>{c.B2B_PINCODE || '—'}</Text></View>
+            <View style={styles.clientGridItem}><Text style={styles.detailKey}>City / State</Text><Text style={styles.detailValue}>{c.B2B_CITY || '—'}, {c.B2B_STATE || '—'} ({c.CODE_STATE || '—'})</Text></View>
+          </View>
+        </View>
+
+        {/* Section 3: Tax & Identifiers */}
+        <View style={styles.clientSectionCard}>
+          <Text style={styles.sectionHeaderTitle}>📑 Tax &amp; Identifiers</Text>
+          <View style={styles.clientGrid2}>
+            <View style={styles.clientGridItem}><Text style={styles.detailKey}>GSTIN</Text><Text style={styles.detailValue}>{c.GSTIN || '—'}</Text></View>
+            <View style={styles.clientGridItem}><Text style={styles.detailKey}>GST Code</Text><Text style={styles.detailValue}>{c.GST_CODE || '—'}</Text></View>
+            <View style={styles.clientGridItem}><Text style={styles.detailKey}>PAN</Text><Text style={styles.detailValue}>{c.PAN || '—'}</Text></View>
+            <View style={styles.clientGridItem}><Text style={styles.detailKey}>Aadhaar</Text><Text style={styles.detailValue}>{c.AADHAAR || '—'}</Text></View>
+            <View style={styles.clientGridItem}><Text style={styles.detailKey}>GST Included</Text><Text style={styles.detailValue}>{c.GST_INC === 'Y' ? 'Yes (Inclusive)' : 'No (Exclusive)'}</Text></View>
+            <View style={styles.clientGridItem}><Text style={styles.detailKey}>Credit Limit</Text><Text style={styles.detailValue}>₹{Number(c.CREDIT_LIMIT || 0).toLocaleString()}</Text></View>
+          </View>
+        </View>
+
+        {/* Section 4: Charges & Surcharges */}
+        <View style={styles.clientSectionCard}>
+          <Text style={styles.sectionHeaderTitle}>⚡ Charges &amp; Rates</Text>
+          <View style={styles.chargeGrid}>
+            <View style={styles.chargePill}><Text style={styles.chargeLabel}>Fuel Surcharge</Text><Text style={styles.chargeValue}>{formatPct(c.FUEL_CHARGES)}</Text></View>
+            <View style={styles.chargePill}><Text style={styles.chargeLabel}>Development</Text><Text style={styles.chargeValue}>{formatPct(c.DEV_CHARGES)}</Text></View>
+            <View style={styles.chargePill}><Text style={styles.chargeLabel}>To-Pay Rate</Text><Text style={styles.chargeValue}>{formatPct(c.PCT_TOPAY_IF)}</Text></View>
+            <View style={styles.chargePill}><Text style={styles.chargeLabel}>COD Rate</Text><Text style={styles.chargeValue}>{formatPct(c.PCT_COD_IF)}</Text></View>
+            <View style={styles.chargePill}><Text style={styles.chargeLabel}>FOV Rate</Text><Text style={styles.chargeValue}>{formatPct(c.PCT_FOV_IF)}</Text></View>
+            <View style={styles.chargePill}><Text style={styles.chargeLabel}>AWB Charge</Text><Text style={styles.chargeValue}>₹{c.AWB_CHARGES || 0}</Text></View>
+            <View style={styles.chargePill}><Text style={styles.chargeLabel}>Packing Charge</Text><Text style={styles.chargeValue}>₹{c.PACKING_CHARGES || 0}</Text></View>
+            <View style={styles.chargePill}><Text style={styles.chargeLabel}>Clearing Charge</Text><Text style={styles.chargeValue}>₹{c.CLEARING_CHG || 0}</Text></View>
+            <View style={styles.chargePill}><Text style={styles.chargeLabel}>E-Way Charge</Text><Text style={styles.chargeValue}>₹{c.EWAY_IF || 0}</Text></View>
+            <View style={styles.chargePill}><Text style={styles.chargeLabel}>Weight Change</Text><Text style={styles.chargeValue}>₹{c.WEIGHT_CHANGE || 0}</Text></View>
+          </View>
+        </View>
+      </View>
+    );
+  };
+
+  const renderClientForm = () => {
+    return (
+      <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={styles.formWrap}>
+        <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingBottom: 40 }}>
+          <Text style={styles.formHeading}>{selected ? 'Edit Customer' : 'New Customer'}</Text>
+
+          {/* Section 1: Basic Information */}
+          <View style={styles.formSectionCard}>
+            <Text style={styles.sectionHeaderTitle}>🏢 Basic Details</Text>
+            <View style={styles.formRow2}>
+              <View style={styles.formCol}>
+                <Text style={styles.fieldLabel}>Client Code* (4 Letters)</Text>
+                <TextInput
+                  style={[styles.input, selected && styles.readOnlyInput]}
+                  value={String(form.CODE || '')}
+                  onChangeText={val => handleFormChange('CODE', val.toUpperCase())}
+                  placeholder="e.g. AGWL"
+                  maxLength={4}
+                  autoCapitalize="characters"
+                  editable={!selected}
+                />
+              </View>
+              <View style={styles.formCol}>
+                <Text style={styles.fieldLabel}>Branch* (3 Letters)</Text>
+                <TextInput
+                  style={styles.input}
+                  value={String(form.BRANCH || '')}
+                  onChangeText={val => handleFormChange('BRANCH', val.toUpperCase())}
+                  placeholder="e.g. DDN"
+                  maxLength={3}
+                  autoCapitalize="characters"
+                />
+              </View>
+            </View>
+
+            <View style={styles.field}>
+              <Text style={styles.fieldLabel}>B2B Name*</Text>
+              <TextInput
+                style={styles.input}
+                value={String(form.B2B_NAME || '')}
+                onChangeText={val => setForm(c => ({ ...c, B2B_NAME: val }))}
+                onBlur={() => setForm(c => ({ ...c, B2B_NAME: InputValidator.titleCase(c.B2B_NAME || '') }))}
+                placeholder="Full Legal / Company Name"
+              />
+            </View>
+
+            <View style={styles.formRow2}>
+              <View style={styles.formCol}>
+                <Dropdown
+                  label="B2B Type"
+                  value={form.B2B_TYPE || 'CLIENT'}
+                  options={B2B_TYPE_OPTIONS}
+                  onChange={v => setForm(c => ({ ...c, B2B_TYPE: v }))}
+                />
+              </View>
+              <View style={styles.formCol}>
+                <Dropdown
+                  label="Status"
+                  value={form.STATUS || 'ACTIVE'}
+                  options={B2B_STATUS_OPTIONS}
+                  onChange={v => setForm(c => ({ ...c, STATUS: v }))}
+                />
+              </View>
+            </View>
+
+            <View style={styles.formRow2}>
+              <View style={styles.formCol}>
+                <Dropdown
+                  label="Rate List Type"
+                  value={form.RATE_LIST || 'STANDARD'}
+                  options={B2B_RATE_LIST_OPTIONS}
+                  onChange={v => setForm(c => ({ ...c, RATE_LIST: v }))}
+                />
+              </View>
+              <View style={styles.formCol}>
+                <Dropdown
+                  label="Subscription"
+                  value={form.SUBSCRIPTION_TYPE || 'BASIC'}
+                  options={B2B_SUBSCRIPTION_OPTIONS}
+                  onChange={v => setForm(c => ({ ...c, SUBSCRIPTION_TYPE: v }))}
+                />
+              </View>
+            </View>
+          </View>
+
+          {/* Section 2: Contact & Location */}
+          <View style={styles.formSectionCard}>
+            <Text style={styles.sectionHeaderTitle}>📍 Contact &amp; Location</Text>
+            <View style={styles.formRow2}>
+              <View style={[styles.formCol, { flex: 0.3 }]}>
+                <Text style={styles.fieldLabel}>CC</Text>
+                <TextInput
+                  style={styles.input}
+                  value={String(form.MOBILE_CC || '91')}
+                  onChangeText={val => setForm(c => ({ ...c, MOBILE_CC: val }))}
+                  placeholder="91"
+                  maxLength={3}
+                  keyboardType="numeric"
+                />
+              </View>
+              <View style={[styles.formCol, { flex: 0.7 }]}>
+                <Text style={styles.fieldLabel}>Mobile Number</Text>
+                <TextInput
+                  style={styles.input}
+                  value={String(form.MOBILE_NUM || form.MOBILE_NUMBER || '')}
+                  onChangeText={val => setForm(c => ({ ...c, MOBILE_NUM: val }))}
+                  placeholder="10-digit number"
+                  maxLength={10}
+                  keyboardType="phone-pad"
+                />
+              </View>
+            </View>
+
+            <View style={styles.field}>
+              <Text style={styles.fieldLabel}>Email Address</Text>
+              <TextInput
+                style={styles.input}
+                value={String(form.EMAIL || '')}
+                onChangeText={val => setForm(c => ({ ...c, EMAIL: val }))}
+                placeholder="primary@example.com"
+                keyboardType="email-address"
+                autoCapitalize="none"
+              />
+            </View>
+
+            <View style={styles.field}>
+              <Text style={styles.fieldLabel}>Address</Text>
+              <TextInput
+                style={styles.input}
+                value={String(form.B2B_ADDRESS || '')}
+                onChangeText={val => setForm(c => ({ ...c, B2B_ADDRESS: val }))}
+                onBlur={() => setForm(c => ({ ...c, B2B_ADDRESS: InputValidator.titleCase(c.B2B_ADDRESS || '') }))}
+                placeholder="Building, Street Name"
+              />
+            </View>
+
+            <View style={styles.field}>
+              <Text style={styles.fieldLabel}>Landmark</Text>
+              <TextInput
+                style={styles.input}
+                value={String(form.B2B_LANDMARK || '')}
+                onChangeText={val => setForm(c => ({ ...c, B2B_LANDMARK: val }))}
+                onBlur={() => setForm(c => ({ ...c, B2B_LANDMARK: InputValidator.titleCase(c.B2B_LANDMARK || '') }))}
+                placeholder="Near Landmark"
+              />
+            </View>
+
+            <View style={styles.formRow2}>
+              <View style={styles.formCol}>
+                <Text style={styles.fieldLabel}>Pincode* (6 Digits)</Text>
+                <TextInput
+                  style={styles.input}
+                  value={String(form.B2B_PINCODE || '')}
+                  onChangeText={val => handleFormChange('B2B_PINCODE', val)}
+                  placeholder="e.g. 248001"
+                  maxLength={6}
+                  keyboardType="numeric"
+                />
+              </View>
+              <View style={styles.formCol}>
+                <Text style={styles.fieldLabel}>City</Text>
+                <TextInput
+                  style={styles.input}
+                  value={String(form.B2B_CITY || '')}
+                  onChangeText={val => setForm(c => ({ ...c, B2B_CITY: val }))}
+                  onBlur={() => setForm(c => ({ ...c, B2B_CITY: InputValidator.titleCase(c.B2B_CITY || '') }))}
+                  placeholder="City"
+                />
+              </View>
+            </View>
+
+            <View style={styles.formRow2}>
+              <View style={styles.formCol}>
+                <Text style={styles.fieldLabel}>State</Text>
+                <TextInput
+                  style={styles.input}
+                  value={String(form.B2B_STATE || '')}
+                  onChangeText={val => setForm(c => ({ ...c, B2B_STATE: val }))}
+                  onBlur={() => setForm(c => ({ ...c, B2B_STATE: InputValidator.titleCase(c.B2B_STATE || '') }))}
+                  placeholder="State"
+                />
+              </View>
+              <View style={styles.formCol}>
+                <Text style={styles.fieldLabel}>State Code</Text>
+                <TextInput
+                  style={styles.input}
+                  value={String(form.CODE_STATE || '')}
+                  onChangeText={val => setForm(c => ({ ...c, CODE_STATE: val.toUpperCase() }))}
+                  placeholder="e.g. UT"
+                  maxLength={2}
+                  autoCapitalize="characters"
+                />
+              </View>
+            </View>
+          </View>
+
+          {/* Section 3: Tax & Identifiers */}
+          <View style={styles.formSectionCard}>
+            <Text style={styles.sectionHeaderTitle}>📑 Tax &amp; Identifiers</Text>
+            <View style={styles.formRow2}>
+              <View style={styles.formCol}>
+                <Text style={styles.fieldLabel}>GST Code</Text>
+                <TextInput
+                  style={styles.input}
+                  value={String(form.GST_CODE || '')}
+                  onChangeText={val => setForm(c => ({ ...c, GST_CODE: val }))}
+                  placeholder="e.g. 05"
+                  maxLength={2}
+                  keyboardType="numeric"
+                />
+              </View>
+              <View style={styles.formCol}>
+                <Text style={styles.fieldLabel}>GSTIN (15 Chars)</Text>
+                <TextInput
+                  style={styles.input}
+                  value={String(form.GSTIN || '')}
+                  onChangeText={val => setForm(c => ({ ...c, GSTIN: val.toUpperCase() }))}
+                  placeholder="22AAAAA0000A1Z5"
+                  maxLength={15}
+                  autoCapitalize="characters"
+                />
+              </View>
+            </View>
+
+            <View style={styles.formRow2}>
+              <View style={styles.formCol}>
+                <Text style={styles.fieldLabel}>PAN (10 Chars)</Text>
+                <TextInput
+                  style={styles.input}
+                  value={String(form.PAN || '')}
+                  onChangeText={val => setForm(c => ({ ...c, PAN: val.toUpperCase() }))}
+                  placeholder="AAAAA0000A"
+                  maxLength={10}
+                  autoCapitalize="characters"
+                />
+              </View>
+              <View style={styles.formCol}>
+                <Text style={styles.fieldLabel}>Aadhaar (12 Digits)</Text>
+                <TextInput
+                  style={styles.input}
+                  value={String(form.AADHAAR || '')}
+                  onChangeText={val => setForm(c => ({ ...c, AADHAAR: val }))}
+                  placeholder="12-digit number"
+                  maxLength={12}
+                  keyboardType="numeric"
+                />
+              </View>
+            </View>
+
+            <View style={styles.formRow2}>
+              <View style={styles.formCol}>
+                <Dropdown
+                  label="GST Included"
+                  value={form.GST_INC || 'N'}
+                  options={GST_INC_OPTIONS}
+                  onChange={v => setForm(c => ({ ...c, GST_INC: v }))}
+                />
+              </View>
+              <View style={styles.formCol}>
+                <Text style={styles.fieldLabel}>Credit Limit (₹)</Text>
+                <TextInput
+                  style={styles.input}
+                  value={String(form.CREDIT_LIMIT ?? '0')}
+                  onChangeText={val => setForm(c => ({ ...c, CREDIT_LIMIT: val }))}
+                  placeholder="0"
+                  keyboardType="numeric"
+                />
+              </View>
+            </View>
+          </View>
+
+          {/* Section 4: Charges & Surcharges (Percentages entered in natural % format) */}
+          <View style={styles.formSectionCard}>
+            <Text style={styles.sectionHeaderTitle}>⚡ Charges &amp; Settings</Text>
+            <View style={styles.formRow2}>
+              <View style={styles.formCol}>
+                <Text style={styles.fieldLabel}>Fuel Surcharge % (e.g. 10)</Text>
+                <TextInput
+                  style={styles.input}
+                  value={String(form.FUEL_CHARGES ?? '10')}
+                  onChangeText={val => setForm(c => ({ ...c, FUEL_CHARGES: val }))}
+                  placeholder="10"
+                  keyboardType="numeric"
+                />
+              </View>
+              <View style={styles.formCol}>
+                <Text style={styles.fieldLabel}>Development Charge % (e.g. 5)</Text>
+                <TextInput
+                  style={styles.input}
+                  value={String(form.DEV_CHARGES ?? '5')}
+                  onChangeText={val => setForm(c => ({ ...c, DEV_CHARGES: val }))}
+                  placeholder="5"
+                  keyboardType="numeric"
+                />
+              </View>
+            </View>
+
+            <View style={styles.formRow3}>
+              <View style={styles.formCol}>
+                <Text style={styles.fieldLabel}>% TO-PAY</Text>
+                <TextInput
+                  style={styles.input}
+                  value={String(form.PCT_TOPAY_IF ?? '0.3')}
+                  onChangeText={val => setForm(c => ({ ...c, PCT_TOPAY_IF: val }))}
+                  placeholder="0.3"
+                  keyboardType="numeric"
+                />
+              </View>
+              <View style={styles.formCol}>
+                <Text style={styles.fieldLabel}>% COD</Text>
+                <TextInput
+                  style={styles.input}
+                  value={String(form.PCT_COD_IF ?? '0.3')}
+                  onChangeText={val => setForm(c => ({ ...c, PCT_COD_IF: val }))}
+                  placeholder="0.3"
+                  keyboardType="numeric"
+                />
+              </View>
+              <View style={styles.formCol}>
+                <Text style={styles.fieldLabel}>% FOV</Text>
+                <TextInput
+                  style={styles.input}
+                  value={String(form.PCT_FOV_IF ?? '0.02')}
+                  onChangeText={val => setForm(c => ({ ...c, PCT_FOV_IF: val }))}
+                  placeholder="0.02"
+                  keyboardType="numeric"
+                />
+              </View>
+            </View>
+
+            <View style={styles.formRow3}>
+              <View style={styles.formCol}>
+                <Text style={styles.fieldLabel}>AWB Charge (₹)</Text>
+                <TextInput
+                  style={styles.input}
+                  value={String(form.AWB_CHARGES ?? '0')}
+                  onChangeText={val => setForm(c => ({ ...c, AWB_CHARGES: val }))}
+                  placeholder="0"
+                  keyboardType="numeric"
+                />
+              </View>
+              <View style={styles.formCol}>
+                <Text style={styles.fieldLabel}>Packing (₹)</Text>
+                <TextInput
+                  style={styles.input}
+                  value={String(form.PACKING_CHARGES ?? '0')}
+                  onChangeText={val => setForm(c => ({ ...c, PACKING_CHARGES: val }))}
+                  placeholder="0"
+                  keyboardType="numeric"
+                />
+              </View>
+              <View style={styles.formCol}>
+                <Text style={styles.fieldLabel}>Clearing (₹)</Text>
+                <TextInput
+                  style={styles.input}
+                  value={String(form.CLEARING_CHG ?? '0')}
+                  onChangeText={val => setForm(c => ({ ...c, CLEARING_CHG: val }))}
+                  placeholder="0"
+                  keyboardType="numeric"
+                />
+              </View>
+            </View>
+
+            <View style={styles.formRow3}>
+              <View style={styles.formCol}>
+                <Text style={styles.fieldLabel}>E-Way Charge (₹)</Text>
+                <TextInput
+                  style={styles.input}
+                  value={String(form.EWAY_IF ?? '0')}
+                  onChangeText={val => setForm(c => ({ ...c, EWAY_IF: val }))}
+                  placeholder="0"
+                  keyboardType="numeric"
+                />
+              </View>
+              <View style={styles.formCol}>
+                <Text style={styles.fieldLabel}>Weight Change (₹)</Text>
+                <TextInput
+                  style={styles.input}
+                  value={String(form.WEIGHT_CHANGE ?? '0')}
+                  onChangeText={val => setForm(c => ({ ...c, WEIGHT_CHANGE: val }))}
+                  placeholder="0"
+                  keyboardType="numeric"
+                />
+              </View>
+              <View style={styles.formCol}>
+                <Text style={styles.fieldLabel}>Max Users</Text>
+                <TextInput
+                  style={styles.input}
+                  value={String(form.MAX_USERS_ALLOWED ?? '1')}
+                  onChangeText={val => setForm(c => ({ ...c, MAX_USERS_ALLOWED: val }))}
+                  placeholder="1"
+                  keyboardType="numeric"
+                />
+              </View>
+            </View>
+          </View>
+
+          {/* Form Action Buttons */}
+          <View style={styles.clientFormActions}>
+            <Button
+              variant="secondary"
+              size="md"
+              onPress={() => { setShowForm(false); }}
+            >
+              Cancel
+            </Button>
+            <Button
+              variant="primary"
+              size="md"
+              icon="check"
+              loading={saving}
+              onPress={saveRecord}
+            >
+              {selected ? 'Update Customer' : 'Save Customer'}
+            </Button>
+          </View>
+        </ScrollView>
+      </KeyboardAvoidingView>
+    );
+  };
+
   const renderDetails = () => {
     if (!selected) return <View style={styles.empty}><Text style={styles.emptyText}>Select an item to view details.</Text></View>;
     if (activeTile === 'registrations') return <View style={styles.detailCard}><Text style={styles.detailHeading}>{displayValue(selected.USER || selected.EMAIL)}</Text>{Object.entries(selected).filter(([key]) => !['PASS', 'RESET_TOKEN', 'id', 'created', 'updated'].includes(key)).map(([key, value]) => <View style={styles.detailPair} key={key}><Text style={styles.detailKey}>{key}</Text><Text style={styles.detailValue}>{displayValue(value)}</Text></View>)}{can(role, 'ADMIN') && <View style={styles.formActions}><TouchableOpacity style={styles.dangerButton} onPress={async () => { try { await apiCall('/api/declineRegistration', { record_id: selected.id }); setMessage('Registration declined.'); await reload(); setSelected(null); } catch (e) { setMessage(e.message); } }}><Text style={styles.dangerText}>Decline</Text></TouchableOpacity><TouchableOpacity style={styles.primaryButton} onPress={async () => { try { const sudoToken = await getSudoToken(); const fields = { ...selected }; delete fields.id; delete fields.created; delete fields.updated; delete fields.PASS; delete fields.RESET_TOKEN; await apiCall('/api/approveRegistration', { record_id: selected.id, sudo_token: sudoToken, fields }); setMessage('Registration approved.'); await reload(); setSelected(null); } catch (e) { setMessage(e.message); } }}><Text style={styles.primaryText}>Quick approve</Text></TouchableOpacity></View>}</View>;
     if (activeTile === 'attendance' || activeTile === 'shifts') return <View style={styles.detailCard}><Text style={styles.detailHeading}>🧑‍💼 {displayValue(selected.STAFF_NAME || selected.STAFF_CODE)}</Text><Text style={styles.detailDescription}>{displayValue(selected.BRANCH)} · {activeTile === 'shifts' ? 'Shifts & leaves' : 'Today attendance'}</Text><TouchableOpacity style={styles.primaryButton} onPress={() => startForm(selected)}><Text style={styles.primaryText}>{activeTile === 'shifts' ? 'Record shift / leave' : 'Record attendance'}</Text></TouchableOpacity></View>;
     if (activeTile === 'users') return <View style={styles.detailCard}><View style={styles.detailHeader}><Text style={styles.detailHeading}>{displayValue(selected.USER)}</Text><View style={styles.headerButtons}>{can(role, 'ADMIN') && <TouchableOpacity style={styles.smallButton} onPress={() => startForm(selected)}><Text style={styles.smallButtonText}>Edit</Text></TouchableOpacity>}{can(role, 'MASTER') && <TouchableOpacity style={styles.dangerButton} onPress={() => deleteRecord(selected)}><Text style={styles.dangerText}>Delete</Text></TouchableOpacity>}</View></View>{Object.entries(selected).filter(([key]) => !['PASS', 'RESET_TOKEN', 'id', 'created', 'updated'].includes(key)).map(([key, value]) => <View style={styles.detailPair} key={key}><Text style={styles.detailKey}>{key}</Text><Text style={styles.detailValue}>{displayValue(value)}</Text></View>)}{can(role, 'ADMIN') && selected.USER !== user?.USER && <TouchableOpacity style={styles.secondaryButton} onPress={async () => { try { const sudoToken = await getSudoToken(); const status = selected.STATUS === 'ACTIVE' ? 'INACTIVE' : 'ACTIVE'; await apiCall('/api/adminUpdateUser', { username: selected.USER, sudo_token: sudoToken, fields: { STATUS: status, CASCADED_BLOCK: false } }, 'PATCH'); setMessage(`User ${status.toLowerCase()}.`); await reload(); } catch (e) { setMessage(e.message); } }}><Text style={styles.secondaryText}>{selected.STATUS === 'ACTIVE' ? 'Deactivate user' : 'Activate user'}</Text></TouchableOpacity>}</View>;
-    if (activeTile === 'clients' && editingRates) return <View style={styles.detailCard}><View style={styles.detailHeader}><Text style={styles.detailHeading}>Rates: {selected.CODE}</Text><TouchableOpacity style={styles.smallButton} onPress={() => setEditingRates(false)}><Text style={styles.smallButtonText}>Back</Text></TouchableOpacity></View>{rateRows.map((rate, index) => <View key={`${rate.UID || index}`} style={styles.rateRow}><TextInput style={[styles.input, styles.rateInput]} value={String(rate.MODE || '')} placeholder="MODE" onChangeText={value => setRateRows(rows => rows.map((row, i) => i === index ? { ...row, MODE: value } : row))} autoCapitalize="characters" /><TextInput style={[styles.input, styles.rateInput]} value={String(rate.WEIGHT || '')} placeholder="WEIGHT" onChangeText={value => setRateRows(rows => rows.map((row, i) => i === index ? { ...row, WEIGHT: value } : row))} /><TextInput style={[styles.input, styles.rateInput]} value={String(rate.Z1 || '')} placeholder="Z1" onChangeText={value => setRateRows(rows => rows.map((row, i) => i === index ? { ...row, Z1: value } : row))} keyboardType="numeric" /><TouchableOpacity style={styles.dangerSmall} onPress={() => setRateRows(rows => rows.filter((_, i) => i !== index))}><Text style={styles.dangerText}>×</Text></TouchableOpacity></View>)}<View style={styles.formActions}><TouchableOpacity style={styles.secondaryButton} onPress={() => setRateRows(rows => [...rows, { CODE: selected.CODE, MODE: 'EXPRESS', WEIGHT: '0.5', Z1: '' }])}><Text style={styles.secondaryText}>＋ Add rate</Text></TouchableOpacity><TouchableOpacity style={styles.primaryButton} onPress={saveRates} disabled={saving}>{saving ? <ActivityIndicator color="#fff" /> : <Text style={styles.primaryText}>Save all rates</Text>}</TouchableOpacity></View></View>;
+    if (activeTile === 'clients' && editingRates) return <View style={styles.detailCard}><View style={styles.detailHeader}><Text style={styles.detailHeading}>Rates: {selected.CODE}</Text><Button variant="secondary" size="sm" onPress={() => setEditingRates(false)}>Back</Button></View>{rateRows.map((rate, index) => <View key={`${rate.UID || index}`} style={styles.rateRow}><TextInput style={[styles.input, styles.rateInput]} value={String(rate.MODE || '')} placeholder="MODE" onChangeText={value => setRateRows(rows => rows.map((row, i) => i === index ? { ...row, MODE: value } : row))} autoCapitalize="characters" /><TextInput style={[styles.input, styles.rateInput]} value={String(rate.WEIGHT || '')} placeholder="WEIGHT" onChangeText={value => setRateRows(rows => rows.map((row, i) => i === index ? { ...row, WEIGHT: value } : row))} /><TextInput style={[styles.input, styles.rateInput]} value={String(rate.Z1 || '')} placeholder="Z1" onChangeText={value => setRateRows(rows => rows.map((row, i) => i === index ? { ...row, Z1: value } : row))} keyboardType="numeric" /><TouchableOpacity style={styles.dangerSmall} onPress={() => setRateRows(rows => rows.filter((_, i) => i !== index))}><Text style={styles.dangerText}>×</Text></TouchableOpacity></View>)}<View style={styles.formActions}><Button variant="secondary" size="sm" icon="plus" onPress={() => setRateRows(rows => [...rows, { CODE: selected.CODE, MODE: 'EXPRESS', WEIGHT: '0.5', Z1: '' }])}>Add rate</Button><Button variant="primary" size="sm" icon="check" loading={saving} onPress={saveRates}>Save all rates</Button></View></View>;
     if (activeTile === 'services') return <View style={styles.detailCard}>
       <Text style={styles.detailHeading}>{selected.icon} {selected.name}</Text>
       <Text style={styles.detailDescription}>{selected.desc}</Text>
@@ -676,41 +1324,48 @@ export default function AdminScreen({
       </View>
       {serviceLog ? <ScrollView style={styles.serviceLog}><Text style={styles.serviceLogText}>{JSON.stringify(serviceLog, null, 2)}</Text></ScrollView> : null}
     </View>;
-    if (activeTile === 'clients') return <View style={styles.detailCard}><View style={styles.detailHeader}><Text style={styles.detailHeading}>{displayValue(selected.B2B_NAME || selected.CODE)}</Text><View style={styles.headerButtons}>{can(role, 'ADMIN') && <TouchableOpacity style={styles.smallButton} onPress={() => startForm(selected)}><Text style={styles.smallButtonText}>Edit</Text></TouchableOpacity>}<TouchableOpacity style={styles.smallButton} onPress={() => startRates(selected)}><Text style={styles.smallButtonText}>Rates</Text></TouchableOpacity></View></View>{Object.entries(selected).filter(([key]) => !['id', 'created', 'updated', 'CROSSOVER'].includes(key)).map(([key, value]) => <View style={styles.detailPair} key={key}><Text style={styles.detailKey}>{key}</Text><Text style={styles.detailValue}>{displayValue(value)}</Text></View>)}{can(role, 'MANAGER') && <TouchableOpacity style={styles.dangerButton} onPress={() => deleteRecord(selected)}><Text style={styles.dangerText}>Delete</Text></TouchableOpacity>}</View>;
+    if (activeTile === 'clients') return renderClientDetails();
     return <View style={styles.detailCard}><View style={styles.detailHeader}><Text style={styles.detailHeading}>{displayValue(keyFor(activeTile, selected))}</Text>{FORM_FIELDS[activeTile] && can(role, activeTile === 'clients' || activeTile === 'branches' || activeTile === 'staff' || activeTile === 'holidays' || activeTile === 'users' ? 'ADMIN' : 'MASTER') && <TouchableOpacity style={styles.smallButton} onPress={() => startForm(selected)}><Text style={styles.smallButtonText}>Edit</Text></TouchableOpacity>}</View>{Object.entries(selected).filter(([key]) => !['id', 'created', 'updated'].includes(key)).map(([key, value]) => <View style={styles.detailPair} key={key}><Text style={styles.detailKey}>{key}</Text><Text style={styles.detailValue}>{displayValue(value)}</Text></View>)}{FORM_FIELDS[activeTile] && can(role, activeTile === 'users' || activeTile === 'clients' || activeTile === 'staff' || activeTile === 'holidays' ? 'ADMIN' : 'MASTER') && <TouchableOpacity style={styles.dangerButton} onPress={() => deleteRecord(selected)}><Text style={styles.dangerText}>Delete</Text></TouchableOpacity>}</View>;
   };
 
-  const renderForm = () => <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={styles.formWrap}>
-    <ScrollView keyboardShouldPersistTaps="handled">
-      <Text style={styles.formHeading}>{selected ? 'Edit' : 'New'} {TILES.find(t => t[0] === activeTile)?.[2]}</Text>
-      {(FORM_FIELDS[activeTile] || []).map(([name, label, keyboardType]) => {
-        const isGeo = (activeTile === 'branches' && name === 'BRANCH_GEO_TEG') || (activeTile === 'attendance' && ['GEO_TAG_IN', 'GEO_TAG_OUT'].includes(name));
-        const isReadOnly = (activeTile === 'branches' && ['BRANCH_CITY', 'BRANCH_STATE', 'CODE_STATE', 'GST_CODE'].includes(name))
-          || (activeTile === 'staff' && ['CITY', 'STATE'].includes(name))
-          || (activeTile === 'carriers' && ['COMPANY_CITY', 'COMPANY_STATE'].includes(name));
-        return <View key={name} style={styles.field}>
-          <Text style={styles.fieldLabel}>{label}{isReadOnly ? ' (from pincode)' : ''}</Text>
-          <View style={isGeo ? styles.geoInputRow : null}>
-            <TextInput
-              style={[styles.input, isGeo && styles.geoInput, isReadOnly && styles.readOnlyInput]}
-              value={String(form[name] ?? '')}
-              onChangeText={value => handleFormChange(name, value)}
-              placeholder={label}
-              placeholderTextColor="#94a3b8"
-              keyboardType={keyboardType}
-              autoCapitalize={['EMAIL'].includes(name) ? 'none' : 'characters'}
-              editable={!isReadOnly}
-              returnKeyType="next"
-            />
-            {isGeo ? <TouchableOpacity style={styles.gpsButton} onPress={() => captureLocation(name)} disabled={locationLoading}>
-              <Text style={styles.gpsText}>{locationLoading ? '…' : '📍 GPS'}</Text>
-            </TouchableOpacity> : null}
-          </View>
-        </View>;
-      })}
-      <View style={styles.formActions}><TouchableOpacity style={styles.secondaryButton} onPress={() => { setShowForm(false); }}><Text style={styles.secondaryText}>Cancel</Text></TouchableOpacity><TouchableOpacity style={styles.primaryButton} disabled={saving} onPress={saveRecord}>{saving ? <ActivityIndicator color="#fff" /> : <Text style={styles.primaryText}>Save</Text>}</TouchableOpacity></View>
-    </ScrollView>
-  </KeyboardAvoidingView>;
+  const renderForm = () => {
+    if (activeTile === 'clients') {
+      return renderClientForm();
+    }
+    return (
+      <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={styles.formWrap}>
+        <ScrollView keyboardShouldPersistTaps="handled">
+          <Text style={styles.formHeading}>{selected ? 'Edit' : 'New'} {TILES.find(t => t[0] === activeTile)?.[2]}</Text>
+          {(FORM_FIELDS[activeTile] || []).map(([name, label, keyboardType]) => {
+            const isGeo = (activeTile === 'branches' && name === 'BRANCH_GEO_TEG') || (activeTile === 'attendance' && ['GEO_TAG_IN', 'GEO_TAG_OUT'].includes(name));
+            const isReadOnly = (activeTile === 'branches' && ['BRANCH_CITY', 'BRANCH_STATE', 'CODE_STATE', 'GST_CODE'].includes(name))
+              || (activeTile === 'staff' && ['CITY', 'STATE'].includes(name))
+              || (activeTile === 'carriers' && ['COMPANY_CITY', 'COMPANY_STATE'].includes(name));
+            return <View key={name} style={styles.field}>
+              <Text style={styles.fieldLabel}>{label}{isReadOnly ? ' (from pincode)' : ''}</Text>
+              <View style={isGeo ? styles.geoInputRow : null}>
+                <TextInput
+                  style={[styles.input, isGeo && styles.geoInput, isReadOnly && styles.readOnlyInput]}
+                  value={String(form[name] ?? '')}
+                  onChangeText={value => handleFormChange(name, value)}
+                  placeholder={label}
+                  placeholderTextColor="#94a3b8"
+                  keyboardType={keyboardType}
+                  autoCapitalize={['EMAIL'].includes(name) ? 'none' : 'characters'}
+                  editable={!isReadOnly}
+                  returnKeyType="next"
+                />
+                {isGeo ? <TouchableOpacity style={styles.gpsButton} onPress={() => captureLocation(name)} disabled={locationLoading}>
+                  <Text style={styles.gpsText}>{locationLoading ? '…' : '📍 GPS'}</Text>
+                </TouchableOpacity> : null}
+              </View>
+            </View>;
+          })}
+          <View style={styles.formActions}><TouchableOpacity style={styles.secondaryButton} onPress={() => { setShowForm(false); }}><Text style={styles.secondaryText}>Cancel</Text></TouchableOpacity><TouchableOpacity style={styles.primaryButton} disabled={saving} onPress={saveRecord}>{saving ? <ActivityIndicator color="#fff" /> : <Text style={styles.primaryText}>Save</Text>}</TouchableOpacity></View>
+        </ScrollView>
+      </KeyboardAvoidingView>
+    );
+  };
 
   const renderPincode = () => <View style={styles.detailCard}><Text style={styles.detailHeading}>📍 Pincode lookup</Text><Text style={styles.detailDescription}>Read-only web parity lookup using the local network map with API fallback.</Text><View style={styles.pinSearch}><TextInput style={[styles.input, { flex: 1 }]} value={query} onChangeText={setQuery} placeholder="6-digit pincode" keyboardType="numeric" maxLength={6} onSubmitEditing={searchPincode} /><TouchableOpacity style={styles.primaryButton} onPress={searchPincode}>{pinLoading ? <ActivityIndicator color="#fff" /> : <Text style={styles.primaryText}>Search</Text>}</TouchableOpacity></View>{pinResult && <View style={styles.pinGrid}>{[['City', pinResult.CITY], ['State', pinResult.STATE_NAME || pinResult.STATE], ['State code', pinResult.STATE_CODE], ['GST code', pinResult.GST_CODE], ['Zone', pinResult.ZONE], ['ODA', pinResult.ODA], ['Express TAT', pinResult.EXPRESS_TAT], ['Airline TAT', pinResult.AIRLINE_TAT], ['Surface TAT', pinResult.SURFACE_TAT], ['Premium TAT', pinResult.PREMIUM_TAT]].map(([key, value]) => <View style={styles.pinCell} key={key}><Text style={styles.detailKey}>{key}</Text><Text style={styles.detailValue}>{displayValue(value)}</Text></View>)}</View>}</View>;
 
@@ -815,4 +1470,26 @@ const styles = StyleSheet.create({
   modalTitle: { color: '#1e293b', fontSize: 18, fontWeight: '800', marginBottom: 5 },
   modalHint: { color: '#64748b', fontSize: 12, marginBottom: 12 },
   error: { color: '#b91c1c', backgroundColor: '#fee2e2', padding: 8, borderRadius: 7, fontSize: 12, marginBottom: 8 },
+  clientDetailWrap: { gap: 12 },
+  clientHeaderCard: { backgroundColor: '#fff', borderRadius: 14, borderWidth: 1, borderColor: '#e2e8f0', padding: 16, shadowColor: '#0f172a', shadowOpacity: 0.04, shadowRadius: 6, elevation: 1 },
+  clientHeaderRow: { flexDirection: 'row', alignItems: 'flex-start', justifyContent: 'space-between', gap: 12, marginBottom: 14 },
+  clientTitle: { fontSize: 18, fontWeight: '800', color: '#0f172a' },
+  clientSubtitle: { fontSize: 12, color: '#64748b', marginTop: 3 },
+  clientCodeText: { fontWeight: '800', color: COLORS.primary },
+  clientBadgeWrap: { flexDirection: 'row', gap: 6, flexWrap: 'wrap' },
+  typeBadge: { color: '#0369a1', backgroundColor: '#e0f2fe' },
+  clientActionRow: { flexDirection: 'row', gap: 8, flexWrap: 'wrap', borderTopWidth: 1, borderTopColor: '#f1f5f9', paddingTop: 12 },
+  clientSectionCard: { backgroundColor: '#fff', borderRadius: 14, borderWidth: 1, borderColor: '#e2e8f0', padding: 14, shadowColor: '#0f172a', shadowOpacity: 0.03, shadowRadius: 5, elevation: 1 },
+  sectionHeaderTitle: { fontSize: 13, fontWeight: '800', color: '#1e293b', marginBottom: 10, letterSpacing: 0.3 },
+  clientGrid2: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+  clientGridItem: { width: '48%', backgroundColor: '#f8fafc', borderRadius: 8, padding: 8, borderWidth: 1, borderColor: '#f1f5f9' },
+  chargeGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+  chargePill: { width: '48%', backgroundColor: '#f8fafc', borderRadius: 8, padding: 8, borderWidth: 1, borderColor: '#f1f5f9' },
+  chargeLabel: { fontSize: 10, color: '#64748b', fontWeight: '700' },
+  chargeValue: { fontSize: 13, color: '#0f172a', fontWeight: '800', marginTop: 2 },
+  formSectionCard: { backgroundColor: '#fff', borderRadius: 14, borderWidth: 1, borderColor: '#e2e8f0', padding: 14, marginBottom: 14, shadowColor: '#0f172a', shadowOpacity: 0.03, shadowRadius: 5, elevation: 1 },
+  formRow2: { flexDirection: 'row', gap: 10, marginBottom: 8 },
+  formRow3: { flexDirection: 'row', gap: 8, marginBottom: 8 },
+  formCol: { flex: 1 },
+  clientFormActions: { flexDirection: 'row', justifyContent: 'flex-end', gap: 12, marginTop: 12 },
 });

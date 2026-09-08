@@ -1173,7 +1173,10 @@ export default function BookOrderScreen({
       CONSIGNEE: consigneeUid,
       DEST_CITY: destCityInput || selectedReceiver?.CITY || '',
       DEST_PINCODE: destPincodeInput || '',
-      TAT: tat,
+      // TAT is a double precision column in ORDERS — numeric only. Receivers
+      // without a TAT for the mode leave it blank/'N', which the DB rejects as
+      // 'invalid input syntax for type double precision' when sent as a string.
+      TAT: (parseFloat(tat) || 0),
       ZONE: normalizeZone(selectedReceiver?.ZONE),
       MODE: selectedMode,
       GLOBAL: flagDox ? 'Yes' : 'No',
