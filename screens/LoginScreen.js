@@ -140,8 +140,15 @@ export default function LoginScreen({ onLoginSuccess }) {
     try {
       const res = await fetch(`${API_BASE}/api/public/login`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ username: loginUser.trim(), password: loginPass.trim() })
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Client-Type': 'app',
+        },
+        body: JSON.stringify({
+          username: loginUser.trim(),
+          password: loginPass.trim(),
+          client_type: 'app',
+        })
       });
       const data = await res.json();
       if (data.status === 'success' && data.sessionId) {

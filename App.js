@@ -123,8 +123,11 @@ function MainApp() {
         }
         const res = await fetch(`${API_BASE}/api/refreshSession`, {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ refreshToken }),
+          headers: {
+            'Content-Type': 'application/json',
+            'X-Client-Type': 'app',
+          },
+          body: JSON.stringify({ refreshToken, client_type: 'app' }),
         });
         const json = await res.json().catch(() => ({}));
         if (!res.ok || json.status !== 'success' || !json.sessionId || !json.refreshToken) {
