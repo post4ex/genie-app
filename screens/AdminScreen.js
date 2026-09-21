@@ -183,7 +183,7 @@ const KNOWN_LABELS = {
   BENEFICIARY_NAME: 'Beneficiary Name',
   IS_RCM: 'Reverse Charge (RCM)',
   TDS_SECTION: 'TDS Section',
-  ACCOUNT_CODE: 'A/P Account Code (Pyacc)',
+  ACCOUNT_CODE: 'A/P Account Code',
   ACCOUNT_ID: 'Account ID',
   ENTITY_ID: 'Accounting Entity ID',
   IN_TIME: 'In Time',
@@ -1528,7 +1528,7 @@ export default function AdminScreen({
               <Text style={styles.zoneTitleText} numberOfLines={2}>Zone 1: Identity &amp; Entity Routing</Text>
             </View>
             <View style={styles.zoneSubBadgeWrap}>
-              <Text style={[styles.zoneSubtitleBadge, styles.zoneSubBadge1]}>pyacc: Entity &amp; Receivable</Text>
+              <Text style={[styles.zoneSubtitleBadge, styles.zoneSubBadge1]}>Entity &amp; Receivable</Text>
             </View>
           </View>
           <View style={styles.clientGrid2}>
@@ -1551,7 +1551,7 @@ export default function AdminScreen({
               <Text style={styles.zoneTitleText} numberOfLines={2}>Zone 2: Address, Contact &amp; Alerts</Text>
             </View>
             <View style={styles.zoneSubBadgeWrap}>
-              <Text style={[styles.zoneSubtitleBadge, styles.zoneSubBadge2]}>pyacc: Contact Metadata</Text>
+              <Text style={[styles.zoneSubtitleBadge, styles.zoneSubBadge2]}>Contact Metadata</Text>
             </View>
           </View>
           <View style={styles.detailPair}><Text style={styles.detailKey}>Mobile</Text><Text style={styles.detailValue}>{c.MOBILE_NUMBER || '—'}</Text></View>
@@ -1575,7 +1575,7 @@ export default function AdminScreen({
               <Text style={styles.zoneTitleText} numberOfLines={2}>Zone 3: Statutory &amp; GST Compliance</Text>
             </View>
             <View style={styles.zoneSubBadgeWrap}>
-              <Text style={[styles.zoneSubtitleBadge, styles.zoneSubBadge3]}>pyacc: Tax Ledger Rules</Text>
+              <Text style={[styles.zoneSubtitleBadge, styles.zoneSubBadge3]}>Tax Ledger Rules</Text>
             </View>
           </View>
           <View style={styles.clientGrid2}>
@@ -1587,17 +1587,17 @@ export default function AdminScreen({
           </View>
         </View>
 
-        {/* ZONE 4: Commercials, Limits & pyacc Account Binding */}
+        {/* ZONE 4: Commercials, Limits & Ledger Binding */}
         <View style={[styles.clientSectionCard, styles.zoneCard4]}>
           <View style={styles.zoneHeaderRow}>
             <View style={styles.zoneTitleWrap}>
               <View style={[styles.zoneNumberBadge, styles.zoneBadge4]}>
                 <Text style={styles.zoneNumberText}>4</Text>
               </View>
-              <Text style={styles.zoneTitleText} numberOfLines={2}>Zone 4: Commercials &amp; pyacc</Text>
+              <Text style={styles.zoneTitleText} numberOfLines={2}>Zone 4: Commercials &amp; Limits</Text>
             </View>
             <View style={styles.zoneSubBadgeWrap}>
-              <Text style={[styles.zoneSubtitleBadge, styles.zoneSubBadge4]}>pyacc: Double-Entry</Text>
+              <Text style={[styles.zoneSubtitleBadge, styles.zoneSubBadge4]}>Double-Entry</Text>
             </View>
           </View>
           <View style={styles.clientGrid2}>
@@ -1621,21 +1621,21 @@ export default function AdminScreen({
             <View style={styles.chargePill}><Text style={styles.chargeLabel}>Weight Change</Text><Text style={styles.chargeValue}>₹{c.WEIGHT_CHANGE || 0}</Text></View>
           </View>
 
-          {/* pyacc Ledger Integration Badge Block */}
-          <View style={styles.pyaccBindingBox}>
-            <Text style={styles.pyaccBindingTitle}>pyacc Double-Entry Ledger Binding</Text>
-            <View style={styles.pyaccGrid}>
-              <View style={styles.pyaccItem}>
-                <Text style={styles.pyaccKey}>Account Code</Text>
-                <Text style={styles.pyaccValue} numberOfLines={2}>{c.ACCOUNT_CODE ? `${c.ACCOUNT_CODE} (Receivable)` : 'Auto (on write)'}</Text>
+          {/* Ledger Integration Badge Block */}
+          <View style={styles.ledgerBindingBox}>
+            <Text style={styles.ledgerBindingTitle}>Double-Entry Ledger Binding</Text>
+            <View style={styles.ledgerGrid}>
+              <View style={styles.ledgerItem}>
+                <Text style={styles.ledgerKey}>Account Code</Text>
+                <Text style={styles.ledgerValue} numberOfLines={2}>{c.ACCOUNT_CODE ? `${c.ACCOUNT_CODE} (Receivable)` : 'Auto (on write)'}</Text>
               </View>
-              <View style={styles.pyaccItem}>
-                <Text style={styles.pyaccKey}>Account ID</Text>
-                <Text style={styles.pyaccValue} numberOfLines={1}>{c.ACCOUNT_ID || 'Auto'}</Text>
+              <View style={styles.ledgerItem}>
+                <Text style={styles.ledgerKey}>Account ID</Text>
+                <Text style={styles.ledgerValue} numberOfLines={1}>{c.ACCOUNT_ID || 'Auto'}</Text>
               </View>
-              <View style={styles.pyaccItem}>
-                <Text style={styles.pyaccKey}>Branch Entity ID</Text>
-                <Text style={styles.pyaccValue} numberOfLines={1}>{c.ENTITY_ID || 'Auto'}</Text>
+              <View style={styles.ledgerItem}>
+                <Text style={styles.ledgerKey}>Branch Entity ID</Text>
+                <Text style={styles.ledgerValue} numberOfLines={1}>{c.ENTITY_ID || 'Auto'}</Text>
               </View>
             </View>
           </View>
@@ -1662,7 +1662,7 @@ export default function AdminScreen({
                 <Text style={styles.zoneTitleText} numberOfLines={2}>Zone 1: Identity &amp; Entity Routing</Text>
               </View>
               <View style={styles.zoneSubBadgeWrap}>
-                <Text style={[styles.zoneSubtitleBadge, styles.zoneSubBadge1]}>pyacc: Entity &amp; Receivable</Text>
+                <Text style={[styles.zoneSubtitleBadge, styles.zoneSubBadge1]}>Entity &amp; Receivable</Text>
               </View>
             </View>
 
@@ -1741,7 +1741,7 @@ export default function AdminScreen({
                 <Text style={styles.zoneTitleText} numberOfLines={2}>Zone 2: Address, Contact &amp; Alerts</Text>
               </View>
               <View style={styles.zoneSubBadgeWrap}>
-                <Text style={[styles.zoneSubtitleBadge, styles.zoneSubBadge2]}>pyacc: Contact Metadata</Text>
+                <Text style={[styles.zoneSubtitleBadge, styles.zoneSubBadge2]}>Contact Metadata</Text>
               </View>
             </View>
 
@@ -1873,7 +1873,7 @@ export default function AdminScreen({
                 <Text style={styles.zoneTitleText} numberOfLines={2}>Zone 3: Statutory &amp; GST Compliance</Text>
               </View>
               <View style={styles.zoneSubBadgeWrap}>
-                <Text style={[styles.zoneSubtitleBadge, styles.zoneSubBadge3]}>pyacc: Tax Ledger Rules</Text>
+                <Text style={[styles.zoneSubtitleBadge, styles.zoneSubBadge3]}>Tax Ledger Rules</Text>
               </View>
             </View>
 
@@ -1937,17 +1937,17 @@ export default function AdminScreen({
             </View>
           </View>
 
-          {/* ZONE 4: Commercials, Limits & pyacc Account Binding */}
+          {/* ZONE 4: Commercials, Limits & Ledger Binding */}
           <View style={[styles.formSectionCard, styles.zoneCard4]}>
             <View style={styles.zoneHeaderRow}>
               <View style={styles.zoneTitleWrap}>
                 <View style={[styles.zoneNumberBadge, styles.zoneBadge4]}>
                   <Text style={styles.zoneNumberText}>4</Text>
                 </View>
-                <Text style={styles.zoneTitleText} numberOfLines={2}>Zone 4: Commercials &amp; pyacc</Text>
+                <Text style={styles.zoneTitleText} numberOfLines={2}>Zone 4: Commercials &amp; Limits</Text>
               </View>
               <View style={styles.zoneSubBadgeWrap}>
-                <Text style={[styles.zoneSubtitleBadge, styles.zoneSubBadge4]}>pyacc: Double-Entry</Text>
+                <Text style={[styles.zoneSubtitleBadge, styles.zoneSubBadge4]}>Double-Entry</Text>
               </View>
             </View>
 
@@ -3202,9 +3202,9 @@ export default function AdminScreen({
           </View>
         </View>
 
-        {/* Section 4: Banking & pyacc Integration */}
+        {/* Section 4: Banking & Treasury Integration */}
         <View style={styles.clientSectionCard}>
-          <Text style={styles.sectionHeaderTitle}>Banking & pyacc Integration</Text>
+          <Text style={styles.sectionHeaderTitle}>Banking &amp; Treasury Integration</Text>
           <View style={styles.clientGrid2}>
             <View style={styles.clientGridItem}>
               <Text style={styles.detailKey}>Bank Name</Text>
@@ -3414,12 +3414,12 @@ export default function AdminScreen({
           </View>
         </View>
 
-        {/* Section 4: Taxation & pyacc Accounting */}
+        {/* Section 4: Taxation & Accounting */}
         <View style={styles.clientSectionCard}>
-          <Text style={styles.sectionHeaderTitle}>Taxation & pyacc Accounting</Text>
+          <Text style={styles.sectionHeaderTitle}>Taxation &amp; Accounting</Text>
           <View style={styles.clientGrid2}>
             <View style={styles.clientGridItem}>
-              <Text style={styles.detailKey}>A/P Account Code (Pyacc)</Text>
+              <Text style={styles.detailKey}>A/P Account Code</Text>
               <Text style={[styles.detailValue, { fontWeight: '800', color: '#7e22ce' }]}>{accountCode}</Text>
             </View>
             <View style={styles.clientGridItem}>
@@ -3725,9 +3725,9 @@ export default function AdminScreen({
             </View>
           </View>
 
-          {/* Section 4: Banking & pyacc Integration */}
+          {/* Section 4: Banking & Treasury Integration */}
           <View style={styles.formSectionCard}>
-            <Text style={styles.sectionHeaderTitle}>Banking & pyacc Integration</Text>
+            <Text style={styles.sectionHeaderTitle}>Banking &amp; Treasury Integration</Text>
             <View style={styles.formRow2}>
               <View style={styles.formCol}>
                 <Text style={styles.fieldLabel}>Bank Name</Text>
@@ -4970,7 +4970,7 @@ const styles = StyleSheet.create({
     marginBottom: 6,
     flexWrap: 'wrap',
   },
-  pyaccBindingBox: {
+  ledgerBindingBox: {
     marginTop: 12,
     padding: 10,
     borderRadius: 8,
@@ -4979,7 +4979,7 @@ const styles = StyleSheet.create({
     borderColor: '#e9d5ff',
     maxWidth: '100%',
   },
-  pyaccBindingTitle: {
+  ledgerBindingTitle: {
     fontSize: 10,
     fontWeight: '800',
     color: '#6b21a8',
@@ -4987,12 +4987,12 @@ const styles = StyleSheet.create({
     marginBottom: 6,
     flexWrap: 'wrap',
   },
-  pyaccGrid: {
+  ledgerGrid: {
     flexDirection: 'row',
     flexWrap: 'wrap',
     gap: 8,
   },
-  pyaccItem: {
+  ledgerItem: {
     flexGrow: 1,
     flexBasis: '30%',
     minWidth: 95,
@@ -5002,13 +5002,13 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: '#f3e8ff',
   },
-  pyaccKey: {
+  ledgerKey: {
     fontSize: 9,
     fontWeight: '700',
     color: '#7e22ce',
     flexWrap: 'wrap',
   },
-  pyaccValue: {
+  ledgerValue: {
     fontSize: 11,
     fontWeight: '800',
     color: '#3b0764',

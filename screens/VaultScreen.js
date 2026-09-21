@@ -264,57 +264,10 @@ export default function VaultScreen({ token = '', apiBase = '', user = {}, onBac
         setLoading(true);
       }
 
-      // ── Single NDJSON stream fetch (mirrors Genie /api/sync/stream) ──────────
       try {
         const canAcc = roleLevel(role) >= ROLE_LEVELS.ACCOUNTANT;
         const canMgr = roleLevel(role) >= ROLE_LEVELS.MANAGER;
-
-        // ── Parse NDJSON text into per-sheet buckets ────────────────────────
-        const _parseNdjson = (text) => {
-          const sheets = {};
-          let meta = {};
-          for (const line of text.split('\n')) {
-            const t = line.trim();
-            if (!t) continue;
-            try {
-              const obj = JSON.parse(t);
-              if (obj.type === 'meta') {
-                meta = obj;
-              } else if (obj.type === 'data' && obj.sheet && obj.record) {
-                if (!sheets[obj.sheet]) sheets[obj.sheet] = [];
-                sheets[obj.sheet].push(obj.record);
-              }
-              // sheet_done and done are informational — skip
-            } catch (_) { /* skip malformed lines */ }
-          }
-          return { sheets, meta };
-        };
-
-        // ── Determine sheets to request based on role ───────────────────────
-        const wantedSheets = ['SERVICES', 'PRODUCTS', 'ACCOUNTS', 'INVOICES', 'RECEIPTS', 'CREDIT_NOTES'];
-        if (canMgr) wantedSheets.push('VENDOR_BILLS', 'VENDOR_PAYMENTS', 'DEBIT_NOTES', 'VENDORS', 'PROFIT_AND_LOSS');
-        if (canAcc) wantedSheets.push('TAXES', 'TRIAL_BALANCE', 'GST_SUMMARY', 'TDS_SUMMARY');
-
-        // ── Fetch stream ────────────────────────────────────────────────────
-        const controller = new AbortController();
-        const tid = setTimeout(() => controller.abort(), 30000);
-        const streamRes = await fetch(`${apiBase}/api/accounting/sync/stream`, {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            'Accept': 'application/x-ndjson',
-            ...(authToken ? { Authorization: `Bearer ${authToken}` } : {}),
-          },
-          body: JSON.stringify({ sheets: wantedSheets }),
-          signal: controller.signal,
-        });
-        clearTimeout(tid);
-
-        if (!streamRes.ok) throw new Error(`Stream HTTP ${streamRes.status}`);
-
-        // React Native fetch doesn't support ReadableStream — use full text
-        const ndjsonText = await streamRes.text();
-        const { sheets } = _parseNdjson(ndjsonText);
+        const sheets = {};
 
         // ── Hydrate state from stream sheets ────────────────────────────────
         if (sheets.ACCOUNTS?.length) {
