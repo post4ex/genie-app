@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  Alert, Image, Modal, PanResponder, Platform, ScrollView, StyleSheet,
+  Alert, BackHandler, Image, Modal, PanResponder, Platform, ScrollView, StyleSheet,
   Text, TextInput, TouchableOpacity, View, useWindowDimensions,
 } from 'react-native';
 import * as ImagePicker from 'expo-image-picker';
@@ -14,7 +14,10 @@ import { FilterImage } from 'react-native-svg/filter-image';
 import { COLORS } from '../styles/theme';
 import Dropdown from '../components/Dropdown';
 import { useOtpGate } from '../components/OtpGate';
-import { ROLE_LEVELS } from '../core/config';
+import { LinearGradient } from 'expo-linear-gradient';
+import GradientText from '../components/GradientText';
+import PageHeader from '../components/PageHeader';
+import Icon from '../components/icons';
 import { UploadViewer, resolveUploadUri, isPdfUpload } from '../utils/upload-viewer';
 import {
   BARCODE_FORMATS, CAM_CONSTRAINTS,  DEFAULT_HIDDEN_TYPES, KYC_OPTIONS, KYC_OPTION_GROUPS,
@@ -101,14 +104,15 @@ const NATIVE_BARCODE_TYPES = ['qr', 'code128', 'code39', 'ean13', 'ean8', 'upc_a
 
 export default function UploaderScreen({
   orders = [], b2b2cMap = {}, productsMap = {}, uploadsMap = {}, token = '', apiBase = '',
-  role = 'STAFF', onRefresh, onClose, initialOrder = null, initialType = null,
+  user = null, role = 'STAFF', onRefresh, onClose, initialOrder = null, initialType = null,
   defaultType = null, hiddenTypes = [], enforceRoleRestrictions = false, modalMode = false,
+  onBackHome = null,
 }) {
   const { width: windowWidth, height: windowHeight } = useWindowDimensions();
   // The web uploader switches to its stacked mobile layout below 1024px.
   const isCompactMobile = windowWidth < 1024;
   const normalized = useMemo(() => normalizeUploaderData({ orders, b2b2c: b2b2cMap, products: productsMap, uploads: uploadsMap }), [orders, b2b2cMap, productsMap, uploadsMap]);
-  const otpGate = useOtpGate({ apiBase, token });
+  const otpGate = useOtpGate({ apiBase, token, user });
   const [search, setSearch] = useState('');
   const [displayDays, setDisplayDays] = useState(90);
   const [mobileOrderListCollapsed, setMobileOrderListCollapsed] = useState(false);
@@ -144,6 +148,42 @@ export default function UploaderScreen({
   const [cropImageUri, setCropImageUri] = useState('');
   const [cropRect, setCropRect] = useState(null);
   const [cropBusy, setCropBusy] = useState(false);
+
+  useEffect(() => {
+    const handleBack = () => {
+      if (previewVisible) {
+        setPreviewVisible(false);
+        return true;
+      }
+      if (existingViewer) {
+        setExistingViewer(null);
+        return true;
+      }
+      if (enhancePanelVisible) {
+        setEnhancePanelVisible(false);
+        return true;
+      }
+      if (nativeCropVisible) {
+        setNativeCropVisible(false);
+        return true;
+      }
+      if (modalMode && onClose) {
+        onClose();
+        return true;
+      }
+      if (selectedOrder) {
+        setSelectedOrder(null);
+        return true;
+      }
+      if (onBackHome) {
+        onBackHome();
+        return true;
+      }
+      return false;
+    };
+    const sub = BackHandler.addEventListener('hardwareBackPress', handleBack);
+    return () => sub.remove();
+  }, [previewVisible, existingViewer, enhancePanelVisible, nativeCropVisible, modalMode, onClose, selectedOrder, onBackHome]);
   const cropRectRef = useRef(null);
   const cropStageSizeRef = useRef(null);
   const cropBoundsRef = useRef(null);
@@ -1926,10 +1966,15 @@ export default function UploaderScreen({
       <View style={[styles.body, isCompactMobile && styles.bodyMobile, modalMode && styles.bodyModal]}>
         <ScrollView nestedScrollEnabled={isCompactMobile} style={styles.workPane} contentContainerStyle={styles.workContent}>
           <View style={styles.pageHeader}>
-            <View style={styles.pageHeaderRow}>
-              <View style={styles.pageHeaderTitles}><Text style={styles.title}>Document Uploader</Text><Text style={styles.subtitle}>POD, receipt, product and multibox uploads</Text></View>
-              {modalMode && onClose ? <TouchableOpacity style={styles.headerClose} onPress={onClose} accessibilityRole="button" accessibilityLabel="Close uploader"><Text style={styles.headerCloseText}>✕</Text></TouchableOpacity> : null}
-            </View>
+            <PageHeader
+              title="Document Uploader"
+              subtitle="POD, receipt, product and multibox uploads"
+            />
+            {modalMode && onClose ? (
+              <TouchableOpacity style={styles.headerClose} onPress={onClose} accessibilityRole="button" accessibilityLabel="Close uploader">
+                <Text style={styles.headerCloseText}>✕</Text>
+              </TouchableOpacity>
+            ) : null}
           </View>
           {/* Web main-controls-strip: idle = type/Camera/Upload; streaming = Capture/Cancel; preview = Rotate/Lock/Cancel/Cancel All. */}
           {showMainControls ? (
@@ -2132,13 +2177,12 @@ export default function UploaderScreen({
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: '#f8fafc' },
-  pageHeader: { padding: 14, backgroundColor: '#fff', borderBottomWidth: 1, borderBottomColor: '#e2e8f0' },
-  pageHeaderRow: { flexDirection: 'row', alignItems: 'center' },
-  pageHeaderTitles: { flex: 1, paddingRight: 10 },
-  headerClose: { width: 34, height: 34, borderRadius: 17, backgroundColor: '#fee2e2', alignItems: 'center', justifyContent: 'center' },
-  headerCloseText: { color: '#b91c1c', fontSize: 16, fontWeight: '900' },
-  title: { fontSize: 19, fontWeight: '900', color: '#0f172a' }, subtitle: { marginTop: 3, fontSize: 11, color: '#64748b' },
+  pageHeader: { padding: 14, backgroundColor: '#fff', borderBottomWidth: 1, borderBottomColor: '#e2e8f0', position: 'relative' },
+  pageTitleBlock: { alignItems: 'center', marginBottom: 6 },
+  pageTitle: { fontSize: 24, fontWeight: '900', letterSpacing: 0.5, textAlign: 'center' },
+  pageTitleBar: { width: 46, height: 3, borderRadius: 2, marginTop: 8 },
+  pageSubtitle: { fontSize: 12, color: '#64748b', marginBottom: 6, textAlign: 'center' },
+  headerClose: { position: 'absolute', top: 14, right: 14, width: 34, height: 34, borderRadius: 17, backgroundColor: '#fee2e2', alignItems: 'center', justifyContent: 'center' },
   controlsStrip: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'center', alignItems: 'center', gap: 10, padding: 8, backgroundColor: '#e9ecef', borderBottomWidth: 1, borderBottomColor: '#cbd5e1' },
   typeStrip: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, alignItems: 'center', justifyContent: 'center' },
   buttonGroup: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, alignItems: 'center', justifyContent: 'center' },

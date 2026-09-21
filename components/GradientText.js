@@ -11,7 +11,7 @@ import { Text } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import MaskedView from '@react-native-masked-view/masked-view';
 
-export default function GradientText({ colors, start, end, style, children, ...rest }) {
+function GradientText({ colors, start, end, style, children, ...rest }) {
   return (
     // androidRenderingMode="software": RNCMaskedView defaults to a HARDWARE
     // layer, which cannot be drawn into the software canvas react-native-view-shot
@@ -29,3 +29,6 @@ export default function GradientText({ colors, start, end, style, children, ...r
     </MaskedView>
   );
 }
+
+export default React.memo(GradientText);
+

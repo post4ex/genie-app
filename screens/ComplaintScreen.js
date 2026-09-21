@@ -1,12 +1,17 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
-  ActivityIndicator, Keyboard, KeyboardAvoidingView, Platform, ScrollView,
+  ActivityIndicator, BackHandler, Keyboard, KeyboardAvoidingView, Platform, ScrollView,
   StyleSheet, Text, TextInput, TouchableOpacity, View,
 } from 'react-native';
 import { COLORS, FONTS } from '../styles/theme';
+import SegmentedToggle from '../components/SegmentedToggle';
+import GradientText from '../components/GradientText';
+import PageHeader from '../components/PageHeader';
+import Icon from '../components/icons';
 
 const COMPLAINT_API_URL = 'https://script.google.com/macros/s/AKfycbwdEPTko2RsIDO4T3-11nwsCUcVR3jtzC8Xpya5FTqZo13aNWfn1uNhZQ9Zfw_r7hk4aQ/exec';
 const CATEGORIES = ['', 'Delay in Delivery', 'Damaged Consignment', 'Incorrect Status', 'Lost Consignment', 'Billing Issue', 'Other'];
+const COMPLAINT_GRAD = ['#ef4444', '#dc2626'];
 
 function displayDate(value) {
   if (value === null || value === undefined || value === '') return 'N/A';
@@ -22,7 +27,7 @@ function ResultField({ label, value }) {
   return <Text style={styles.resultLine}>{label}: <Text style={styles.resultValue}>{value || 'N/A'}</Text></Text>;
 }
 
-export default function ComplaintScreen() {
+export default function ComplaintScreen({ onBackHome = null }) {
   const [query, setQuery] = useState('');
   const [consignment, setConsignment] = useState(null);
   const [searchLoading, setSearchLoading] = useState(false);
@@ -35,6 +40,23 @@ export default function ComplaintScreen() {
   const [messageKind, setMessageKind] = useState('error');
 
   const showMessage = (text, kind = 'error') => { setMessage(text); setMessageKind(kind); };
+
+  useEffect(() => {
+    const handleBack = () => {
+      if (consignment) {
+        setConsignment(null);
+        setMessage('');
+        return true;
+      }
+      if (onBackHome) {
+        onBackHome();
+        return true;
+      }
+      return false;
+    };
+    const sub = BackHandler.addEventListener('hardwareBackPress', handleBack);
+    return () => sub.remove();
+  }, [consignment, onBackHome]);
 
   const searchConsignment = async () => {
     const value = query.trim();
@@ -105,10 +127,12 @@ export default function ComplaintScreen() {
 
   return (
     <KeyboardAvoidingView style={styles.page} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
-      <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
+      <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled" automaticallyAdjustKeyboardInsets={true}>
         <View style={styles.card}>
-          <Text style={styles.title}>Raise a Complaint</Text>
-          <Text style={styles.intro}>First, find your consignment by entering the AWB or Reference Number.</Text>
+          <PageHeader
+            title="Raise a Complaint"
+            subtitle="First, find your consignment by entering the AWB or Reference Number"
+          />
 
           <View style={styles.searchRow}>
             <TextInput
@@ -176,8 +200,23 @@ const styles = StyleSheet.create({
   page: { flex: 1, backgroundColor: '#f1f5f9' },
   content: { width: '100%', maxWidth: 860, alignSelf: 'center', padding: 16, paddingBottom: 32 },
   card: { backgroundColor: COLORS.white, borderRadius: 14, padding: 20, ...(Platform.OS === 'web' ? { boxShadow: '0px 2px 8px rgba(15,23,42,0.08)' } : { elevation: 2, shadowColor: '#000', shadowOpacity: 0.06, shadowRadius: 6, shadowOffset: { width: 0, height: 2 } }) },
-  title: { color: COLORS.textPrimary, fontFamily: FONTS.bold, fontSize: 24, marginBottom: 12 },
-  intro: { color: COLORS.textSecondary, fontFamily: FONTS.body, fontSize: 14, marginBottom: 14 },
+  screenHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: 8,
+  },
+  backIconButton: {
+    padding: 4,
+    borderRadius: 8,
+  },
+  pageTitleBlock: {
+    alignItems: 'center',
+    marginBottom: 6,
+  },
+  pageTitle: { fontSize: 24, fontWeight: '900', letterSpacing: 0.5, textAlign: 'center' },
+  pageTitleBar: { width: 46, height: 3, borderRadius: 2, marginTop: 8 },
+  pageSubtitle: { color: COLORS.textSecondary, fontSize: 12, marginBottom: 14, textAlign: 'center' },
   searchRow: { flexDirection: 'row', gap: 10, alignItems: 'center' },
   searchInput: { flex: 1, minHeight: 46, borderWidth: 1, borderColor: '#cbd5e1', borderRadius: 8, paddingHorizontal: 12, color: COLORS.textPrimary, fontFamily: FONTS.body },
   searchButton: { minHeight: 46, minWidth: 94, borderRadius: 8, backgroundColor: COLORS.primary, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 14 },

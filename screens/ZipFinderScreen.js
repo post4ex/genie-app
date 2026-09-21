@@ -1,16 +1,21 @@
-import React, { useMemo, useState } from 'react';
+import React, { useMemo, useState, useEffect } from 'react';
 import {
-  ActivityIndicator, Keyboard, Platform, ScrollView, StyleSheet, Text,
+  ActivityIndicator, BackHandler, Keyboard, Platform, ScrollView, StyleSheet, Text,
   TextInput, TouchableOpacity, View, useWindowDimensions,
 } from 'react-native';
 import { COLORS, FONTS } from '../styles/theme';
 import Dropdown from '../components/Dropdown';
+import GradientText from '../components/GradientText';
+import PageHeader from '../components/PageHeader';
+import Icon from '../components/icons';
 import { getCountryNames, resolveGlobalLocation, searchGlobalZip } from '../utils/zipfinder';
 
 const emptySide = () => ({
   zip: '', loading: false, error: '', results: [], countryNames: {},
   selectedCountry: '', cityIndex: '', selected: null,
 });
+
+const ZIP_GRAD = ['#2563eb', '#059669'];
 
 function ReadonlyField({ label, value, accent }) {
   return <View style={styles.outputField}><Text style={[styles.fieldLabel, accent && { color: accent }]}>{label}</Text><Text style={styles.outputValue}>{value || '—'}</Text></View>;
@@ -91,7 +96,7 @@ function LocationPanel({ side, state, setState, onSearch, onCountry, onCity }) {
   );
 }
 
-export default function ZipFinderScreen() {
+export default function ZipFinderScreen({ onBackHome = null }) {
   const { width } = useWindowDimensions();
   const isDesktop = width >= 768;
   const [from, setFrom] = useState(emptySide());
@@ -99,6 +104,23 @@ export default function ZipFinderScreen() {
 
   const getSide = (side) => side === 'from' ? from : to;
   const setSide = (side, updater) => side === 'from' ? setFrom(updater) : setTo(updater);
+
+  useEffect(() => {
+    const handleBack = () => {
+      if (from.results.length > 0 || to.results.length > 0) {
+        setFrom(emptySide());
+        setTo(emptySide());
+        return true;
+      }
+      if (onBackHome) {
+        onBackHome();
+        return true;
+      }
+      return false;
+    };
+    const sub = BackHandler.addEventListener('hardwareBackPress', handleBack);
+    return () => sub.remove();
+  }, [from.results.length, to.results.length, onBackHome]);
 
   const fetchLocation = async (side) => {
     const current = getSide(side);
@@ -150,7 +172,10 @@ export default function ZipFinderScreen() {
 
   return (
     <ScrollView style={styles.page} contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
-      <View style={styles.header}><Text style={styles.title}>Logistics Data Entry</Text><Text style={styles.subtitle}>Global Search with INR Base, USD Global, and RAM calculations.</Text></View>
+      <PageHeader
+        title="Zip / City Finder"
+        subtitle="Global Search with INR Base, USD Global, and RAM calculations"
+      />
       <View style={[styles.panels, isDesktop && styles.panelsDesktop]}>
         <LocationPanel {...panelProps('from', from, setFrom)} />
         <LocationPanel {...panelProps('to', to, setTo)} />
@@ -163,8 +188,23 @@ const styles = StyleSheet.create({
   page: { flex: 1, backgroundColor: '#f3f4f6' },
   content: { padding: 16, paddingBottom: 34 },
   header: { width: '100%', maxWidth: 1180, alignSelf: 'center', marginBottom: 20 },
-  title: { color: '#111827', fontFamily: FONTS.bold, fontSize: 28 },
-  subtitle: { color: '#6b7280', fontFamily: FONTS.body, fontSize: 13, marginTop: 4 },
+  screenHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: 6,
+  },
+  backIconButton: {
+    padding: 4,
+    borderRadius: 8,
+  },
+  pageTitleBlock: {
+    alignItems: 'center',
+    marginBottom: 6,
+  },
+  pageTitle: { fontSize: 24, fontWeight: '900', letterSpacing: 0.5, textAlign: 'center' },
+  pageTitleBar: { width: 46, height: 3, borderRadius: 2, marginTop: 8 },
+  pageSubtitle: { fontSize: 12, color: '#64748b', marginBottom: 14, textAlign: 'center' },
   panels: { width: '100%', maxWidth: 1180, alignSelf: 'center' },
   panelsDesktop: { flexDirection: 'row', gap: 20 },
   panel: { flex: 1, backgroundColor: COLORS.white, borderWidth: 1, borderColor: '#e5e7eb', borderRadius: 16, padding: 18, marginBottom: 16, ...(Platform.OS === 'web' ? { boxShadow: '0px 2px 7px rgba(15,23,42,0.08)' } : { elevation: 2, shadowColor: '#000', shadowOpacity: 0.06, shadowRadius: 6, shadowOffset: { width: 0, height: 2 } }) },

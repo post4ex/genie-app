@@ -2,10 +2,12 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
+  BackHandler,
   FlatList,
   KeyboardAvoidingView,
   Modal,
   Platform,
+  RefreshControl,
   ScrollView,
   StyleSheet,
   Switch,
@@ -15,28 +17,212 @@ import {
   View,
   useWindowDimensions,
 } from 'react-native';
+import { LinearGradient } from 'expo-linear-gradient';
 import { COLORS } from '../styles/theme';
 import { ROLE_LEVELS } from '../core/config';
 import { getAppData } from '../core/storage';
 import { getPincodeCount, searchPin } from '../utils/searchpin';
+import { reverseGeocodeCoords } from '../utils/geo';
 import * as Location from 'expo-location';
-import Tile from '../components/Tile';
+import { accentSparkle } from '../components/Tile';
 import ListItem from '../components/ListItem';
 import Button from '../components/Button';
 import Dropdown from '../components/Dropdown';
+import SearchBar from '../components/SearchBar';
+import Tray from '../components/Tray';
 import Icon, { GradientGlyph, GradientIcon } from '../components/icons';
+import GradientText from '../components/GradientText';
+import PageHeader from '../components/PageHeader';
 import { useOtpGate } from '../components/OtpGate';
 import { FieldValidation, InputValidator } from '../utils/input-validator';
+import { fmtDate } from '../utils/formatIST';
 
 const B2B_TYPE_OPTIONS = ['CLIENT', 'VENDOR', 'SUPPLIER'];
 const B2B_STATUS_OPTIONS = ['ACTIVE', 'BLOCKED', 'QUOTED', 'INACTIVE'];
 const B2B_RATE_LIST_OPTIONS = ['STANDARD', 'DYNAMIC', 'SIMPLIFIED'];
 const B2B_SUBSCRIPTION_OPTIONS = ['BASIC', 'STANDARD', 'PREMIUM', 'ENTERPRISE'];
+const B2B_BILL_CYCLE_OPTIONS = [
+  { value: 'D', label: 'Daily (D)' },
+  { value: 'W', label: 'Weekly (W)' },
+  { value: 'H', label: 'Half Month (H)' },
+  { value: 'M', label: 'Monthly (M)' },
+  { value: 'E', label: 'Every (E)' },
+];
+const ALL_ROLES = ['MASTER', 'ADMIN', 'AUDITOR', 'ACCOUNTANT', 'MANAGER', 'STAFF', 'CLIENT', 'GUEST'];
+const USER_STATUS_OPTIONS = ['ACTIVE', 'INACTIVE', 'BLOCKED'];
+const BRANCH_STATUS_OPTIONS = ['Active', 'Inactive', 'Closed'];
+const FULL_WIDTH_FIELDS = [
+  'BRANCH_ADDRESS', 'BRANCH_LANDMARK', 'ADDRESS', 'COMPANY_ADDRESS', 'REMARKS',
+  'LOGO_URL_GDRIVE', 'LOGO_URL_POSTIMG', 'OPEN_BRANCHES', 'STATE_CODE',
+];
 const GST_INC_OPTIONS = [
   { value: 'N', label: 'No (Exclusive)' },
   { value: 'Y', label: 'Yes (Inclusive)' },
 ];
 const PERCENT_FIELDS = ['FUEL_CHARGES', 'DEV_CHARGES', 'PCT_TOPAY_IF', 'PCT_COD_IF', 'PCT_FOV_IF'];
+const STATIC_WEIGHTS = ['0.5', '0.5A'];
+const DYNAMIC_WEIGHTS = ['3', '10', '25', '50', '100', '500', '1000', '2000', '5000', '10000'];
+const STANDARD_MODES = ['premium', 'express', 'airline', 'surface'];
+const SIMPLIFIED_ZONES = [
+  { label: 'REGIONAL', zones: [1, 2], badgeColor: '#4f46e5', badgeBg: '#eef2ff' },
+  { label: 'NCR',      zones: [4],    badgeColor: '#0ea5e9', badgeBg: '#f0f9ff' },
+  { label: 'NORTH',    zones: [3, 5, 6], badgeColor: '#059669', badgeBg: '#ecfdf5' },
+  { label: 'METRO',    zones: [7, 8], badgeColor: '#d97706', badgeBg: '#fffbeb' },
+  { label: 'ROI',      zones: [9, 10, 11, 12], badgeColor: '#dc2626', badgeBg: '#fef2f2' },
+  { label: 'EAST',     zones: [13, 14], badgeColor: '#7c3aed', badgeBg: '#f5f3ff' },
+];
+
+const SENSITIVE_OR_INTERNAL_KEYS = [
+  'id', 'created', 'updated', 'created_at', 'updated_at',
+  'collectionId', 'collectionName', 'TOTP_SECRET', 'PASS', 'password', 'expand'
+];
+
+const KNOWN_LABELS = {
+  USER: 'Username',
+  NAME: 'Full Name',
+  EMAIL: 'Email Address',
+  MOBILE: 'Mobile Number',
+  ROLE: 'Role',
+  STATUS: 'Status',
+  BRANCH: 'Assigned Branch',
+  CODE: 'Client Code',
+  COL_FILTER: 'Column Filter',
+  FILTER_VALUE: 'Filter Value',
+  IS_TOTP_ENABLED: 'Two-Factor Auth (2FA)',
+  CASCADED_BLOCK: 'Cascaded Block',
+  created: 'Created At',
+  updated: 'Updated At',
+  created_at: 'Created At',
+  updated_at: 'Updated At',
+  BRANCH_CODE: 'Branch Code',
+  BRANCH_NAME: 'Branch Name',
+  BRANCH_STATUS: 'Status',
+  BRANCH_GSTIN: 'GSTIN',
+  BRANCH_PAN: 'PAN',
+  BRANCH_ADDRESS: 'Address',
+  BRANCH_LANDMARK: 'Landmark',
+  BRANCH_PINCODE: 'Pincode',
+  BRANCH_CITY: 'City',
+  BRANCH_STATE: 'State',
+  CODE_STATE: 'State Code',
+  GST_CODE: 'GST Code',
+  BRANCH_MOBILE: 'Mobile',
+  BRANCH_EMAIL: 'Email',
+  BRANCH_MANAGER: 'Branch Manager',
+  BRANCH_MANAGER_PHONE: 'Manager Phone',
+  BRANCH_OPEN_TIME: 'Opening Time',
+  BRANCH_CLOSE_TIME: 'Closing Time',
+  BRANCH_UPI: 'UPI ID',
+  BRANCH_UPI_NAME: 'UPI Account Name',
+  BRANCH_BANK_AC: 'Bank Account Number',
+  BRANCH_IFSC: 'IFSC Code',
+  BRANCH_BANK_NAME: 'Bank Name',
+  BRANCH_GEO_TEG: 'GPS Location',
+  CREDIT_LIMIT: 'Credit Limit',
+  CROSS_LIMIT: 'Cross Limit',
+  STAFF_CODE: 'Staff Code',
+  STAFF_NAME: 'Staff Name',
+  DEPARTMENT: 'Department',
+  GENDER: 'Gender',
+  BLOOD_GROUP: 'Blood Group',
+  EMERGENCY_CONTACT: 'Emergency Contact',
+  ADHAR_NUM: 'Aadhaar Number',
+  PAN_NUM: 'PAN Number',
+  FATHERS_NAME: "Father's Name",
+  DATE_BIRTH: 'Date of Birth',
+  DATE_JOIN: 'Date of Joining',
+  DATE_LEAVE: 'Date of Leaving',
+  EPF_UID: 'EPF UID',
+  ESI_UID: 'ESI UID',
+  UAN: 'UAN',
+  BANK_AC: 'Bank Account Number',
+  BANK_IFSC: 'Bank IFSC Code',
+  BANK_NAME: 'Bank Name',
+  DRIVING_LICENSE: 'Driving License',
+  VEHICLE_NUM: 'Vehicle Number',
+  ADDRESS: 'Address',
+  PINCODE: 'Pincode',
+  CITY: 'City',
+  STATE: 'State',
+  B2B_NAME: 'Company Name',
+  B2B_ADDRESS: 'Address',
+  B2B_LANDMARK: 'Landmark',
+  B2B_PINCODE: 'Pincode',
+  B2B_CITY: 'City',
+  B2B_STATE: 'State',
+  B2B_TYPE: 'Client Type',
+  RATE_LIST: 'Rate List',
+  CLEARING_CHG: 'Clearing Charge',
+  WEIGHT_CHANGE: 'Weight Change',
+  PCT_TOPAY_IF: 'To-Pay Charge (%)',
+  PCT_COD_IF: 'COD Charge (%)',
+  PCT_FOV_IF: 'FOV Charge (%)',
+  EWAY_IF: 'E-Way Charge',
+  AWB_CHARGES: 'AWB Charge',
+  PACKING_CHARGES: 'Packing Charge',
+  FUEL_CHARGES: 'Fuel Surcharge (%)',
+  DEV_CHARGES: 'Dev Surcharge (%)',
+  BILL_CYCLE: 'Billing Cycle',
+  MAX_USERS_ALLOWED: 'Max Users Allowed',
+  MAX_LOGINS_PER_USER: 'Max Logins / User',
+  SUBSCRIPTION_TYPE: 'Subscription Type',
+  HOLIDAY_NAME: 'Holiday Name',
+  HOLIDAY_DATE: 'Holiday Date',
+  HOLIDAY_TYPE: 'Holiday Type',
+  OPEN_BRANCHES: 'Open Branches',
+  YEAR: 'Year',
+  COMPANY_CODE: 'Company Code',
+  COMPANY_NAME: 'Company Name',
+  COMPANY_ADDRESS: 'Company Address',
+  COMPANY_CITY: 'City',
+  COMPANY_STATE: 'State',
+  COMPANY_PINCODE: 'Pincode',
+  CONTACT_PERSON: 'Contact Person',
+  CONTACT_MOBILE: 'Contact Mobile',
+  TRANSPORT_ID: 'Transport ID',
+  BENEFICIARY_NAME: 'Beneficiary Name',
+  IS_RCM: 'Reverse Charge (RCM)',
+  TDS_SECTION: 'TDS Section',
+  ACCOUNT_CODE: 'A/P Account Code (Pyacc)',
+  ACCOUNT_ID: 'Account ID',
+  ENTITY_ID: 'Accounting Entity ID',
+  IN_TIME: 'In Time',
+  OUT_TIME: 'Out Time',
+  ATTEN_DATE: 'Attendance Date',
+  TIME_STAMP: 'Timestamp',
+  REMARKS: 'Remarks',
+};
+
+const humanizeFieldLabel = (key) => {
+  if (KNOWN_LABELS[key]) return KNOWN_LABELS[key];
+  return key
+    .replace(/_/g, ' ')
+    .toLowerCase()
+    .replace(/\b\w+/g, txt => txt.charAt(0).toUpperCase() + txt.slice(1));
+};
+
+const DATE_FIELDS = [
+  'created', 'updated', 'created_at', 'updated_at', 'HOLIDAY_DATE',
+  'DATE_BIRTH', 'DATE_JOIN', 'DATE_LEAVE', 'ATTEN_DATE', 'ORDER_DATE',
+  'TRANSIT_DATE', 'INVOICE_DATE', 'BOOKING_DATE', 'TIME_STAMP'
+];
+
+const formatFieldValue = (key, value) => {
+  if (value == null || value === '') return '—';
+  if (key === 'IS_TOTP_ENABLED') {
+    return value === true || value === 'true' || value === 1 || value === '1' ? 'Enabled (2FA Active)' : 'Disabled';
+  }
+  if (key === 'CASCADED_BLOCK') {
+    return value === true || value === 'true' || value === 1 || value === '1' ? 'Blocked (Cascaded)' : 'No';
+  }
+  if (DATE_FIELDS.includes(key) || (typeof value === 'string' && /^\d{4}-\d{2}-\d{2}(T|\s)/.test(value))) {
+    return fmtDate(value, 'full');
+  }
+  if (typeof value === 'boolean') {
+    return value ? 'Yes' : 'No';
+  }
+  return String(value);
+};
 
 const TILE_MIN_ROLE = {
   users: 'ADMIN', registrations: 'ADMIN', services: 'ADMIN', branches: 'CLIENT',
@@ -44,40 +230,48 @@ const TILE_MIN_ROLE = {
   b2b2c: 'CLIENT', holidays: 'STAFF', shifts: 'MANAGER', modes: 'MASTER', carriers: 'MASTER',
 };
 
+// Master tiles — OrdersScreen TILES identity: a bold MaterialCommunityIcons
+// glyph painted in the tile's gradient + soft bg tint + hairline border, no
+// emoji. Each tile also maps to the icon registry so the Tray header can
+// reuse the same glyph.
 const TILES = [
-  ['users', '👥', 'Users', 'ADMIN', 'USERS'],
-  ['registrations', '📋', 'Registrations', 'ADMIN', 'REGISTRATIONS'],
-  ['services', '⚙️', 'Services', 'ADMIN', null],
-  ['branches', '🏢', 'Branches', 'CLIENT', 'BRANCHES'],
-  ['staff', '🧑‍💼', 'Staff', 'ADMIN', 'STAFF'],
-  ['attendance', '🕐', 'Attendance', 'STAFF', 'ATTENDANCE'],
-  ['pincodes', '📍', 'Pincodes', 'CLIENT', null],
-  ['clients', '🤝', 'Clients (B2B)', 'CLIENT', 'B2B'],
-  ['b2b2c', '🛍️', 'B2B2C', 'CLIENT', 'B2B2C'],
-  ['holidays', '🗓️', 'Holidays', 'STAFF', 'HOLIDAYS'],
-  ['shifts', '🔄', 'Shifts & Leaves', 'MANAGER', 'ATTENDANCE'],
-  ['modes', '🚚', 'Modes', 'MASTER', 'MODES'],
-  ['carriers', '🏭', 'Carriers', 'MASTER', 'CARRIERS'],
+  { id: 'users',         label: 'Users',           icon: 'account-group',       grad: ['#0ea5e9', '#2563eb'], bg: '#eff6ff', border: '#bfdbfe', min: 'ADMIN', sheet: 'USERS' },
+  { id: 'registrations', label: 'Registrations',   icon: 'clipboard-check',     grad: ['#8b5cf6', '#6366f1'], bg: '#f5f3ff', border: '#ddd6fe', min: 'ADMIN', sheet: null },
+  { id: 'services',      label: 'Services',        icon: 'cog-outline',         grad: ['#6366f1', '#8b5cf6'], bg: '#eef2ff', border: '#c7d2fe', min: 'ADMIN', sheet: null },
+  { id: 'branches',      label: 'Branches',        icon: 'home-variant-outline', grad: ['#059669', '#10b981'], bg: '#ecfdf5', border: '#a7f3d0', min: 'CLIENT', sheet: 'BRANCHES' },
+  { id: 'staff',         label: 'Staff',           icon: 'account-multiple',    grad: ['#0d9488', '#14b8a6'], bg: '#f0fdfa', border: '#99f6e4', min: 'ADMIN', sheet: 'STAFF' },
+  { id: 'attendance',    label: 'Attendance',      icon: 'clock-outline',       grad: ['#f59e0b', '#d97706'], bg: '#fffbeb', border: '#fde68a', min: 'STAFF', sheet: 'ATTENDANCE' },
+  { id: 'pincodes',      label: 'Pincodes',        icon: 'map-marker-radius',   grad: ['#3b82f6', '#06b6d4'], bg: '#eff6ff', border: '#bfdbfe', min: 'CLIENT', sheet: null },
+  { id: 'clients',       label: 'Clients (B2B)',   icon: 'handshake-outline',   grad: ['#16a34a', '#22c55e'], bg: '#f0fdf4', border: '#86efac', min: 'CLIENT', sheet: 'B2B' },
+  { id: 'b2b2c',         label: 'B2B2C',           icon: 'shopping-outline',    grad: ['#a855f7', '#d946ef'], bg: '#fdf4ff', border: '#f5d0fe', min: 'CLIENT', sheet: 'B2B2C' },
+  { id: 'holidays',      label: 'Holidays',        icon: 'calendar-month',      grad: ['#ca8a04', '#f59e0b'], bg: '#fefce8', border: '#fde047', min: 'STAFF', sheet: 'HOLIDAYS' },
+  { id: 'shifts',        label: 'Shifts & Leaves', icon: 'swap-horizontal',     grad: ['#f43f5e', '#ec4899'], bg: '#fff1f2', border: '#fecdd3', min: 'MANAGER', sheet: 'ATTENDANCE' },
+  { id: 'modes',         label: 'Modes',           icon: 'airplane-takeoff',    grad: ['#7c3aed', '#4f46e5'], bg: '#eef2ff', border: '#c7d2fe', min: 'MASTER', sheet: 'MODES' },
+  { id: 'carriers',      label: 'Carriers',        icon: 'truck-delivery',      grad: ['#0891b2', '#06b6d4'], bg: '#ecfeff', border: '#a5f3fc', min: 'MASTER', sheet: 'CARRIERS' },
 ];
 
+const tileById = (id) => TILES.find((t) => t.id === id);
+
 const SERVICES = [
-  ['app', '🖥️', 'App', 'Genie backend (FastAPI)'],
-  ['pocketbase', '🗄️', 'PocketBase', 'Primary database'],
-  ['tracking', '📦', 'Tracking', 'Carrier tracking service'],
-  ['managerio', '💼', 'Manager.io', 'Accounting sync service'],
-  ['whatsapp', '💬', 'WhatsApp', 'WA messaging service'],
-  ['captcha', '🔒', 'Captcha', 'Captcha service'],
-  ['mailjet', '📧', 'Mailjet', 'Transactional email'],
-  ['brevo', '📨', 'Brevo', 'Email / SMS'],
-  ['render', '☁️', 'Render', 'WA service host'],
-  ['turso', '🗃️', 'Turso', 'Tracking/WA/mail logs'],
-  ['ds-objects', '🗂️', 'HF Objects', 'Media files dataset'],
-  ['ds-track-db', '💾', 'HF Track DB', 'Tracking SQLite dataset'],
-  ['ds-pb', '💽', 'HF PocketBase', 'PocketBase dataset'],
-  ['ds-todo', '📋', 'HF Todo', 'Todo/docs dataset'],
-  ['r2', '🪣', 'R2 Bucket', 'Cloudflare R2 objects'],
-  ['hfbucket', '🗑️', 'HF Bucket', 'HF S3 objects bucket'],
+  ['app', 'cog-outline', 'App', 'Genie backend (FastAPI)'],
+  ['pocketbase', 'database-outline', 'PocketBase', 'Primary database'],
+  ['tracking', 'package-variant-closed', 'Tracking', 'Carrier tracking service'],
+  ['whatsapp', 'whatsapp', 'WhatsApp', 'WA messaging service'],
+  ['captcha', 'shield-lock-outline', 'Captcha', 'Captcha service'],
+  ['mailjet', 'email-outline', 'Mailjet', 'Transactional email'],
+  ['brevo', 'email-fast-outline', 'Brevo', 'Email / SMS'],
+  ['render', 'cloud-outline', 'Render', 'WA service host'],
+  ['turso', 'database-export-outline', 'Turso', 'Tracking/WA/mail logs'],
+  ['ds-objects', 'folder-multiple-outline', 'HF Objects', 'Media files dataset'],
+  ['ds-track-db', 'database-import-outline', 'HF Track DB', 'Tracking SQLite dataset'],
+  ['ds-pb', 'database-check-outline', 'HF PocketBase', 'PocketBase dataset'],
+  ['ds-todo', 'clipboard-text-outline', 'HF Todo', 'Todo/docs dataset'],
+  ['r2', 'bucket-outline', 'R2 Bucket', 'Cloudflare R2 objects'],
+  ['hfbucket', 'trash-can-outline', 'HF Bucket', 'HF S3 objects bucket'],
 ];
+
+// Master panel brand accent (matches the global admin gradient: sky → indigo).
+const ADMIN = { from: '#0ea5e9', to: '#6366f1' };
 
 const FORM_FIELDS = {
   users: [
@@ -138,22 +332,37 @@ const FORM_FIELDS = {
   ],
   modes: [
     ['MODE', 'Mode', 'text'], ['SHORT', 'Short name', 'text'], ['VOL_INGR', 'Volumetric divisor', 'numeric'], ['MIN_WT', 'Minimum weight', 'numeric'],
+    ['SAC_CODE', 'GST SAC Code (e.g. 996812, 996511)', 'numeric'], ['TAX_RATE', 'GST Tax Rate % (e.g. 18.0)', 'numeric'], ['UOM', 'Billing UOM (KG, AWB, TRIP, SHIPMENT, BOX)', 'text'],
+    ['ENTITY_ID', 'Accounting Entity ID (default: 1)', 'numeric'],
     ...Array.from({ length: 14 }, (_, index) => [`Z${index + 1}`, `Zone Z${index + 1} availability (Y/N)`, 'text']),
   ],
   carriers: [
     ['COMPANY_CODE', 'Company code', 'text'], ['COMPANY_NAME', 'Company name', 'text'], ['LOGO_URL_GDRIVE', 'Logo URL (G-Drive)', 'url'],
-    ['LOGO_URL_POSTIMG', 'Logo URL (PostIMG)', 'url'], ['GSTIN', 'GSTIN', 'text'], ['TRANSPORT_ID', 'Transport ID', 'text'],
+    ['LOGO_URL_POSTIMG', 'Logo URL (PostIMG)', 'url'], ['GSTIN', 'GSTIN', 'text'], ['PAN', 'PAN number', 'text'], ['TRANSPORT_ID', 'Transport ID', 'text'],
     ['COMPANY_ADDRESS', 'Address', 'text'], ['COMPANY_PINCODE', 'Pincode', 'numeric'], ['COMPANY_CITY', 'City', 'text'], ['COMPANY_STATE', 'State', 'text'],
     ['EMAIL', 'Email', 'email-address'], ['MOBILE', 'Company mobile', 'phone-pad'], ['CONTACT_PERSON', 'Contact person', 'text'],
-    ['CONTACT_MOBILE', 'Contact mobile', 'phone-pad'], ['BANK_NAME', 'Bank name', 'text'], ['BANK_AC', 'Bank account', 'numeric'], ['IFSC', 'IFSC', 'text'], ['UPI', 'UPI ID', 'text'],
+    ['CONTACT_MOBILE', 'Contact mobile', 'phone-pad'], ['BANK_NAME', 'Bank name', 'text'], ['BANK_AC', 'Bank account', 'numeric'],
+    ['IFSC', 'IFSC code', 'text'], ['BENEFICIARY_NAME', 'Beneficiary / A/C name', 'text'], ['UPI', 'UPI ID', 'text'],
+    ['IS_RCM', 'Reverse charge (RCM: Y/N)', 'text'], ['TDS_SECTION', 'TDS section (e.g. 194C)', 'text'], ['ENTITY_ID', 'Accounting Entity ID (default: 1)', 'numeric'],
   ],
 };
 
-const keyFor = (tile, record) => ({
-  branches: record.BRANCH_CODE || record.CODE, staff: record.STAFF_CODE, clients: record.CODE,
-  b2b2c: record.UID || record.CODE, holidays: record.HOLIDAY_ID, modes: record.SHORT || record.MODE,
-  carriers: record.COMPANY_CODE || record.CODE, attendance: record.STAFF_CODE, shifts: record.STAFF_CODE,
-}[tile] || record.id || record.USER || record.REFERENCE || record.PINCODE);
+const keyFor = (tile, record) => {
+  if (!record) return '';
+  const map = {
+    users: record.USER || record.NAME,
+    branches: record.BRANCH_CODE || record.CODE,
+    staff: record.STAFF_CODE || record.STAFF_NAME,
+    clients: record.CODE || record.B2B_NAME,
+    b2b2c: record.UID || record.CODE || record.NAME,
+    holidays: record.HOLIDAY_ID || record.HOLIDAY_NAME,
+    modes: record.SHORT || record.MODE,
+    carriers: record.COMPANY_CODE || record.CODE || record.COMPANY_NAME,
+    attendance: record.STAFF_CODE || record.STAFF_NAME,
+    shifts: record.STAFF_CODE || record.STAFF_NAME,
+  };
+  return map[tile] || record.USER || record.CODE || record.REFERENCE || record.PINCODE || record.NAME || record.id || '';
+};
 
 const asRecords = (value) => Array.isArray(value) ? value : Object.values(value || {});
 const roleLevel = (role) => ROLE_LEVELS[role] || 0;
@@ -161,17 +370,22 @@ const can = (role, required) => roleLevel(role) >= (ROLE_LEVELS[required] || 0);
 const displayValue = (value) => value == null || value === '' ? '—' : String(value);
 
 export default function AdminScreen({
-  token = '', apiBase = '', user = {}, onRefresh,
+  token = '', apiBase = '', user = {}, onRefresh, onBackHome = null,
 }) {
   const role = user?.ROLE || 'CLIENT';
-  const otpGate = useOtpGate({ apiBase, token });
+  const otpGate = useOtpGate({ apiBase, token, user });
   const { width: windowWidth } = useWindowDimensions();
   const isMobile = windowWidth < 768;
+  const assignableRoles = useMemo(() => {
+    const viewerLevel = roleLevel(role);
+    return ALL_ROLES.filter(r => (ROLE_LEVELS[r] || 0) <= viewerLevel);
+  }, [role]);
   const [localData, setLocalData] = useState({});
   const [remote, setRemote] = useState({ users: [], registrations: [] });
   const [activeTile, setActiveTile] = useState(null);
   const [selected, setSelected] = useState(null);
   const [mobileDetailVisible, setMobileDetailVisible] = useState(false);
+  const [tileSearchQuery, setTileSearchQuery] = useState('');
   const [query, setQuery] = useState('');
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -179,7 +393,10 @@ export default function AdminScreen({
   const [form, setForm] = useState({});
   const [showForm, setShowForm] = useState(false);
   const [editingRates, setEditingRates] = useState(false);
+  const [rateMode, setRateMode] = useState('VIEW'); // 'VIEW' or 'EDIT'
+  const [savedRateRows, setSavedRateRows] = useState([]);
   const [rateRows, setRateRows] = useState([]);
+  const [rateActiveMode, setRateActiveMode] = useState('ALL');
   const [sudoVisible, setSudoVisible] = useState(false);
   const [sudoStep, setSudoStep] = useState('credentials');
   const [sudoUsername, setSudoUsername] = useState(user?.USER || '');
@@ -189,22 +406,6 @@ export default function AdminScreen({
   const [sudoError, setSudoError] = useState('');
   const [sudoResolver, setSudoResolver] = useState(null);
   const [sudoRejecter, setSudoRejecter] = useState(null);
-  const [writeOtpVisible, setWriteOtpVisible] = useState(false);
-  const [writeOtpCode, setWriteOtpCode] = useState('');
-  const [writeOtpAction, setWriteOtpAction] = useState('');
-  const [writeOtp, setWriteOtp] = useState('');
-  const [writeOtpError, setWriteOtpError] = useState('');
-  const [writeOtpBusy, setWriteOtpBusy] = useState(false);
-  const [writeOtpResolver, setWriteOtpResolver] = useState(null);
-  const [writeOtpRejecter, setWriteOtpRejecter] = useState(null);
-  const [b2bOtpVisible, setB2bOtpVisible] = useState(false);
-  const [b2bOtpCode, setB2bOtpCode] = useState('');
-  const [b2bOtpAction, setB2bOtpAction] = useState('');
-  const [b2bOtp, setB2bOtp] = useState('');
-  const [b2bOtpError, setB2bOtpError] = useState('');
-  const [b2bOtpBusy, setB2bOtpBusy] = useState(false);
-  const [b2bOtpResolver, setB2bOtpResolver] = useState(null);
-  const [b2bOtpRejecter, setB2bOtpRejecter] = useState(null);
   const [serviceStatuses, setServiceStatuses] = useState({});
   const [serviceLog, setServiceLog] = useState(null);
   const [serviceLogLoading, setServiceLogLoading] = useState(false);
@@ -216,6 +417,89 @@ export default function AdminScreen({
   const [addUserOtpBusy, setAddUserOtpBusy] = useState(false);
   const [addUserOtpError, setAddUserOtpError] = useState('');
   const [pendingUserPayload, setPendingUserPayload] = useState(null);
+  const [resolvedGeoAddress, setResolvedGeoAddress] = useState('');
+
+  useEffect(() => {
+    const handleBack = () => {
+      // 1. Modals & Overlays
+      if (addUserOtpVisible) {
+        setAddUserOtpVisible(false);
+        setPendingUserPayload(null);
+        return true;
+      }
+      if (sudoVisible) {
+        setSudoVisible(false);
+        setSudoStep('credentials');
+        return true;
+      }
+      if (serviceLog) {
+        setServiceLog(null);
+        return true;
+      }
+      // 2. Sub-editors & Forms
+      if (showForm) {
+        setShowForm(false);
+        if (!selected) setMobileDetailVisible(false);
+        setMessage('');
+        return true;
+      }
+      if (editingRates) {
+        if (rateMode === 'EDIT') {
+          setRateRows(savedRateRows);
+          setRateMode('VIEW');
+        } else {
+          setEditingRates(false);
+          setRateMode('VIEW');
+          if (!selected) setMobileDetailVisible(false);
+        }
+        setMessage('');
+        return true;
+      }
+      // 3. Detail Views & Results
+      if (mobileDetailVisible) {
+        setMobileDetailVisible(false);
+        setSelected(null);
+        return true;
+      }
+      if (pinResult) {
+        setPinResult(null);
+        return true;
+      }
+      if (selected) {
+        setSelected(null);
+        return true;
+      }
+      // 4. In-tile search & Active master tile
+      if (query) {
+        setQuery('');
+        return true;
+      }
+      if (activeTile) {
+        setActiveTile(null);
+        setSelected(null);
+        setQuery('');
+        setMobileDetailVisible(false);
+        return true;
+      }
+      // 5. Tile grid search
+      if (tileSearchQuery) {
+        setTileSearchQuery('');
+        return true;
+      }
+      // 6. Return home to dashboard
+      if (onBackHome) {
+        onBackHome();
+        return true;
+      }
+      return false;
+    };
+    const sub = BackHandler.addEventListener('hardwareBackPress', handleBack);
+    return () => sub.remove();
+  }, [
+    addUserOtpVisible, sudoVisible, serviceLog,
+    showForm, editingRates, rateMode, savedRateRows, mobileDetailVisible, pinResult, selected, query,
+    activeTile, tileSearchQuery, onBackHome
+  ]);
 
   const apiCall = useCallback(async (path, body = {}, method = 'POST') => {
     const response = await fetch(`${apiBase}${path}`, {
@@ -249,6 +533,21 @@ export default function AdminScreen({
 
   useEffect(() => { reload(); }, [reload]);
 
+  useEffect(() => {
+    let active = true;
+    const geoCoords = selected?.BRANCH_GEO_TEG || form?.BRANCH_GEO_TEG;
+    if (geoCoords && String(geoCoords).includes(',')) {
+      reverseGeocodeCoords(geoCoords).then(res => {
+        if (active && res?.formattedAddress) {
+          setResolvedGeoAddress(res.formattedAddress);
+        }
+      }).catch(() => {});
+    } else {
+      setResolvedGeoAddress('');
+    }
+    return () => { active = false; };
+  }, [selected?.BRANCH_GEO_TEG, selected?.id, form?.BRANCH_GEO_TEG]);
+
   const tileRecords = useMemo(() => {
     if (!activeTile) return [];
     if (activeTile === 'users') return remote.users;
@@ -256,7 +555,7 @@ export default function AdminScreen({
     if (activeTile === 'services') return SERVICES.map(([id, icon, name, desc]) => ({ id, icon, name, desc, ...serviceStatuses[id] }));
     if (activeTile === 'pincodes') return pinResult ? [{ PINCODE: pinResult.pin, CITY: pinResult.CITY, STATE: pinResult.STATE_NAME || pinResult.STATE }] : [];
     if (activeTile === 'attendance' || activeTile === 'shifts') return asRecords(localData.STAFF);
-    return asRecords(localData[TILES.find(t => t[0] === activeTile)?.[4]]);
+    return asRecords(localData[tileById(activeTile)?.sheet]);
   }, [activeTile, localData, pinResult, remote, serviceStatuses]);
 
   const filteredRecords = useMemo(() => {
@@ -265,23 +564,39 @@ export default function AdminScreen({
     return tileRecords.filter(record => Object.values(record || {}).some(value => String(value ?? '').toLowerCase().includes(q)));
   }, [activeTile, query, tileRecords]);
 
-  const countFor = (tile) => {
-    if (tile === 'users') return remote.users.length;
-    if (tile === 'registrations') return remote.registrations.length;
-    if (tile === 'services') return Object.keys(serviceStatuses).length ? `${Object.values(serviceStatuses).filter(s => s.status === 'online').length}/${SERVICES.length}` : '…';
-    if (tile === 'pincodes') return getPincodeCount().toLocaleString('en-IN');
-    const sheet = TILES.find(t => t[0] === tile)?.[4];
+  const countFor = (tileId) => {
+    if (tileId === 'users') return remote.users.length;
+    if (tileId === 'registrations') return remote.registrations.length;
+    if (tileId === 'services') return Object.keys(serviceStatuses).length ? `${Object.values(serviceStatuses).filter(s => s.status === 'online').length}/${SERVICES.length}` : '…';
+    if (tileId === 'pincodes') return getPincodeCount().toLocaleString('en-IN');
+    const sheet = tileById(tileId)?.sheet;
     return asRecords(localData[sheet]).length;
   };
 
   const openTile = async (tile) => {
     if (!can(role, TILE_MIN_ROLE[tile])) return;
-    setActiveTile(tile); setSelected(null); setMobileDetailVisible(false); setQuery(''); setShowForm(false); setEditingRates(false); setMessage(''); setPinResult(null);
+    setActiveTile(tile);
+    setSelected(null);
+    setMobileDetailVisible(false);
+    setQuery('');
+    setShowForm(false);
+    setEditingRates(false);
+    setMessage('');
+    setPinResult(null);
     if (tile === 'services') {
       try {
         const result = await apiCall('/api/services/status', {}, 'GET');
         setServiceStatuses(result.data || {});
       } catch (error) { setMessage(error.message); }
+    } else if (tile === 'users') {
+      if (!remote.users || remote.users.length === 0) reload();
+    } else if (tile === 'registrations') {
+      if (!remote.registrations || remote.registrations.length === 0) reload();
+    } else {
+      const sheet = tileById(tile)?.sheet;
+      if (sheet && (!localData[sheet] || Object.keys(localData[sheet]).length === 0)) {
+        getAppData().then(data => { if (data) setLocalData(data); }).catch(() => {});
+      }
     }
   };
 
@@ -311,39 +626,35 @@ export default function AdminScreen({
 
   const closeSudo = () => { setSudoVisible(false); sudoRejecter?.(new Error('cancelled')); setSudoResolver(null); setSudoRejecter(null); setSudoStep('credentials'); };
 
-  // Staff mutations intentionally use the web's separate staff OTP contract,
-  // not the admin sudo contract: sendStaffOtp -> verifyStaffOtp -> write_token.
   const getStaffWriteToken = async (code, action) => {
-    await apiCall('/api/sendStaffOtp', { STAFF_CODE: code, action }, 'POST');
-    setWriteOtpCode(code); setWriteOtpAction(action); setWriteOtp(''); setWriteOtpError(''); setWriteOtpVisible(true);
-    return new Promise((resolve, reject) => { setWriteOtpResolver(() => resolve); setWriteOtpRejecter(() => reject); });
+    const label = action === 'delete_staff' ? 'Delete Staff' : (action === 'update_staff' ? 'Update Staff' : 'New Staff');
+    return otpGate.open('staff_write', `${action}:${code}`, `${label} (${code || 'New'})`, {
+      customSend: async (forceOtp = false) => {
+        return apiCall('/api/sendStaffOtp', { STAFF_CODE: code, action, force_otp: forceOtp }, 'POST');
+      },
+      customVerify: async (otpCode) => {
+        return apiCall('/api/verifyStaffOtp', { STAFF_CODE: code, action, otp: otpCode }, 'POST');
+      },
+    });
   };
-  const verifyStaffWriteOtp = async () => {
-    if (writeOtp.trim().length !== 6) { setWriteOtpError('Enter the 6-digit OTP.'); return; }
-    setWriteOtpBusy(true); setWriteOtpError('');
-    try {
-      const result = await apiCall('/api/verifyStaffOtp', { STAFF_CODE: writeOtpCode, action: writeOtpAction, otp: writeOtp.trim() }, 'POST');
-      setWriteOtpVisible(false); setWriteOtpResolver(null); setWriteOtpRejecter(null); writeOtpResolver?.(result.write_token);
-    } catch (error) { setWriteOtpError(error.message); }
-    finally { setWriteOtpBusy(false); }
-  };
-  const closeStaffOtp = () => { setWriteOtpVisible(false); writeOtpRejecter?.(new Error('cancelled')); setWriteOtpResolver(null); setWriteOtpRejecter(null); setWriteOtpError(''); };
 
   const getB2bWriteToken = async (code, action) => {
-    await apiCall('/api/sendB2bOtp', { CODE: code, action }, 'POST');
-    setB2bOtpCode(code); setB2bOtpAction(action); setB2bOtp(''); setB2bOtpError(''); setB2bOtpVisible(true);
-    return new Promise((resolve, reject) => { setB2bOtpResolver(() => resolve); setB2bOtpRejecter(() => reject); });
+    const actionLabels = {
+      new_client: 'Create Client',
+      update_client: 'Update Client',
+      save_rates: 'Save Rate List',
+      delete_client: 'Delete Client',
+    };
+    const label = actionLabels[action] || 'Client Action';
+    return otpGate.open('b2b_write', `${action}:${code}`, `${label} (${code || 'New'})`, {
+      customSend: async (forceOtp = false) => {
+        return apiCall('/api/sendB2bOtp', { CODE: code, action, force_otp: forceOtp }, 'POST');
+      },
+      customVerify: async (otpCode) => {
+        return apiCall('/api/verifyB2bOtp', { CODE: code, action, otp: otpCode }, 'POST');
+      },
+    });
   };
-  const verifyB2bOtp = async () => {
-    if (b2bOtp.trim().length !== 6) { setB2bOtpError('Enter the 6-digit OTP.'); return; }
-    setB2bOtpBusy(true); setB2bOtpError('');
-    try {
-      const result = await apiCall('/api/verifyB2bOtp', { CODE: b2bOtpCode, action: b2bOtpAction, otp: b2bOtp.trim() }, 'POST');
-      setB2bOtpVisible(false); setB2bOtpResolver(null); setB2bOtpRejecter(null); b2bOtpResolver?.(result.write_token);
-    } catch (error) { setB2bOtpError(error.message); }
-    finally { setB2bOtpBusy(false); }
-  };
-  const closeB2bOtp = () => { setB2bOtpVisible(false); b2bOtpRejecter?.(new Error('cancelled')); setB2bOtpResolver(null); setB2bOtpRejecter(null); setB2bOtpError(''); };
 
   const mutate = async (tile, record, isUpdate, writeToken = null) => {
     const key = keyFor(tile, record);
@@ -371,8 +682,6 @@ export default function AdminScreen({
     return result.record || result.data || record;
   };
 
-  // Generic OTP gate (web otp-write.js parity): identifier-only — the server
-  // appends the requester's username to the scope. Maps tile → otp_type.
   const OTP_GATE_TYPES = { branches: 'branch_write', modes: 'mode_write', carriers: 'carrier_write', b2b2c: 'b2b2c_write' };
   const getGenericWriteToken = async (tile, identifier, label) => {
     const otpType = OTP_GATE_TYPES[tile];
@@ -398,11 +707,37 @@ export default function AdminScreen({
     if (activeTile === 'users') {
       setSaving(true); setMessage('');
       try {
+        let mobile = String(form.MOBILE || '').trim();
+        if (mobile && !mobile.startsWith('91') && mobile.length === 10) {
+          mobile = `91${mobile}`;
+        }
+        const userObj = {
+          ...form,
+          MOBILE: mobile,
+          ROLE: form.ROLE || 'CLIENT',
+          STATUS: form.STATUS || 'ACTIVE',
+        };
+        const validationErrors = FieldValidation.users(userObj);
+        const errKeys = Object.keys(validationErrors);
+        if (errKeys.length > 0) {
+          setMessage(validationErrors[errKeys[0]]);
+          setSaving(false);
+          return;
+        }
+
         if (!selected) {
           const payload = {
-            USER: String(form.USER || '').trim(), NAME: String(form.NAME || '').trim(), EMAIL: String(form.EMAIL || '').trim(),
-            MOBILE: String(form.MOBILE || '').trim(), BRANCH: String(form.BRANCH || '').trim(), ROLE: form.ROLE || 'CLIENT',
-            CODE: String(form.CODE || '').trim(), STATUS: form.STATUS || 'ACTIVE', COL_FILTER: form.COL_FILTER || '', FILTER_VALUE: form.FILTER_VALUE || '', PASS: '',
+            USER: String(form.USER || '').trim(),
+            NAME: String(form.NAME || '').trim(),
+            EMAIL: String(form.EMAIL || '').trim(),
+            MOBILE: mobile,
+            BRANCH: String(form.BRANCH || '').trim().toUpperCase(),
+            ROLE: form.ROLE || 'CLIENT',
+            CODE: String(form.CODE || '').trim().toUpperCase(),
+            STATUS: form.STATUS || 'ACTIVE',
+            COL_FILTER: String(form.COL_FILTER || '').trim(),
+            FILTER_VALUE: String(form.FILTER_VALUE || '').trim(),
+            PASS: '',
           };
           if (!payload.USER || !payload.NAME) throw new Error('Username and name are required.');
           await apiCall('/api/initiateAddUser', payload, 'POST');
@@ -410,7 +745,17 @@ export default function AdminScreen({
           setMessage('OTP sent. Verify it to create the user.');
         } else {
           const sudoToken = await getSudoToken();
-          const fields = { ...form }; delete fields.USER;
+          const fields = {
+            NAME: String(form.NAME || '').trim(),
+            EMAIL: String(form.EMAIL || '').trim(),
+            MOBILE: mobile,
+            BRANCH: String(form.BRANCH || '').trim().toUpperCase(),
+            ROLE: form.ROLE || 'CLIENT',
+            CODE: String(form.CODE || '').trim().toUpperCase(),
+            STATUS: form.STATUS || 'ACTIVE',
+            COL_FILTER: String(form.COL_FILTER || '').trim(),
+            FILTER_VALUE: String(form.FILTER_VALUE || '').trim(),
+          };
           await apiCall('/api/adminUpdateUser', { username: selected.USER, sudo_token: sudoToken, fields }, 'PATCH');
           setMessage('User updated successfully.'); await reload(); setShowForm(false);
         }
@@ -460,8 +805,10 @@ export default function AdminScreen({
           if (b2bRecord[field] !== undefined && b2bRecord[field] !== '') b2bRecord[field] = parseInt(b2bRecord[field], 10) || 1;
         });
 
-        b2bRecord.WP_ALERTS = [];
-        b2bRecord.WP_GROUP = [];
+        b2bRecord.WP_ALERTS = typeof b2bRecord.WP_ALERTS === 'string'
+          ? b2bRecord.WP_ALERTS.split(',').map(s => s.trim()).filter(Boolean)
+          : (Array.isArray(b2bRecord.WP_ALERTS) ? b2bRecord.WP_ALERTS : []);
+        b2bRecord.WP_GROUP = Array.isArray(b2bRecord.WP_GROUP) ? b2bRecord.WP_GROUP : [];
 
         // Validate with FieldValidation.b2b
         const validationErrors = FieldValidation.b2b(b2bRecord);
@@ -473,23 +820,86 @@ export default function AdminScreen({
         }
 
         record = b2bRecord;
+      } else if (activeTile === 'branches') {
+        let branchRecord = { ...form };
+        ['BRANCH_CODE', 'BRANCH_GSTIN', 'BRANCH_PAN', 'BRANCH_IFSC', 'CODE_STATE'].forEach(f => {
+          if (branchRecord[f]) branchRecord[f] = String(branchRecord[f]).trim().toUpperCase();
+        });
+        ['BRANCH_NAME', 'BRANCH_MANAGER', 'BRANCH_CITY', 'BRANCH_STATE'].forEach(f => {
+          if (branchRecord[f]) branchRecord[f] = InputValidator.titleCase(String(branchRecord[f]).trim());
+        });
+        if (branchRecord.BRANCH_EMAIL) branchRecord.BRANCH_EMAIL = branchRecord.BRANCH_EMAIL.trim().toLowerCase();
+        if (branchRecord.BRANCH_UPI) branchRecord.BRANCH_UPI = branchRecord.BRANCH_UPI.trim().toLowerCase();
+        if (branchRecord.CREDIT_LIMIT !== undefined && branchRecord.CREDIT_LIMIT !== '') {
+          branchRecord.CREDIT_LIMIT = Number(branchRecord.CREDIT_LIMIT) || 0;
+        }
+
+        const validationErrors = FieldValidation.branches(branchRecord);
+        const errKeys = Object.keys(validationErrors);
+        if (errKeys.length > 0) {
+          setMessage(validationErrors[errKeys[0]]);
+          setSaving(false);
+          return;
+        }
+        record = branchRecord;
+      } else if (activeTile === 'staff') {
+        const validationErrors = FieldValidation.staff(record);
+        const errKeys = Object.keys(validationErrors);
+        if (errKeys.length > 0) {
+          setMessage(validationErrors[errKeys[0]]);
+          setSaving(false);
+          return;
+        }
+      } else if (activeTile === 'carriers') {
+        const validationErrors = FieldValidation.carriers(record);
+        const errKeys = Object.keys(validationErrors);
+        if (errKeys.length > 0) {
+          setMessage(validationErrors[errKeys[0]]);
+          setSaving(false);
+          return;
+        }
+      } else if (activeTile === 'modes') {
+        const validationErrors = FieldValidation.modes(record);
+        const errKeys = Object.keys(validationErrors);
+        if (errKeys.length > 0) {
+          setMessage(validationErrors[errKeys[0]]);
+          setSaving(false);
+          return;
+        }
+      } else if (activeTile === 'holidays') {
+        const validationErrors = FieldValidation.holidays(record);
+        const errKeys = Object.keys(validationErrors);
+        if (errKeys.length > 0) {
+          setMessage(validationErrors[errKeys[0]]);
+          setSaving(false);
+          return;
+        }
+      } else if (activeTile === 'b2b2c') {
+        const validationErrors = FieldValidation.b2b2c(record);
+        const errKeys = Object.keys(validationErrors);
+        if (errKeys.length > 0) {
+          setMessage(validationErrors[errKeys[0]]);
+          setSaving(false);
+          return;
+        }
       }
       let writeToken = null;
       if (activeTile === 'staff') writeToken = await getStaffWriteToken(record.STAFF_CODE || selected?.STAFF_CODE, selected ? 'update_staff' : 'new_staff');
       if (activeTile === 'clients') writeToken = await getB2bWriteToken(record.CODE || selected?.CODE, selected ? 'update_client' : 'new_client');
       if (OTP_GATE_TYPES[activeTile]) {
-        // Identifier must equal the backend scope: for branch/mode/carrier the
-        // write endpoint consumes record_id (mutate sends record.id || key).
         const key = keyFor(activeTile, record);
         const scopeId = selected ? (record.id || key) : 'new';
-        writeToken = await getGenericWriteToken(
-          activeTile, scopeId,
-          selected ? `Update ${TILES.find(t => t[0] === activeTile)?.[2] || key} ${scopeId}` : `Create ${TILES.find(t => t[0] === activeTile)?.[2] || 'record'}`
-        );
-        if (!writeToken) throw new Error('cancelled');
+        const otpRequired = !(activeTile === 'branches' && !selected);
+        if (otpRequired) {
+          writeToken = await getGenericWriteToken(
+            activeTile, scopeId,
+            selected ? `Update ${tileById(activeTile)?.label || key} ${scopeId}` : `Create ${tileById(activeTile)?.label || 'record'}`
+          );
+          if (!writeToken) throw new Error('cancelled');
+        }
       }
       const saved = await mutate(activeTile, record, Boolean(selected), writeToken);
-      setMessage(`${TILES.find(t => t[0] === activeTile)?.[2] || 'Record'} saved successfully.`);
+      setMessage(`${tileById(activeTile)?.label || 'Record'} saved successfully.`);
       await onRefresh?.(); await reload(); setSelected(saved); setShowForm(false);
     } catch (error) { setMessage(error.message); }
     finally { setSaving(false); }
@@ -524,8 +934,6 @@ export default function AdminScreen({
           else if (activeTile === 'staff') { const writeToken = await getStaffWriteToken(key, 'delete_staff'); endpoint = '/api/deleteStaff'; payload = { record_id: record.id, STAFF_CODE: key, write_token: writeToken }; }
           else {
             const spec = { branches: '/api/deleteBranch', modes: '/api/deleteMode', carriers: '/api/deleteCarrier' }[activeTile];
-            // Backend delete scope: deleteMode→MODE, deleteCarrier→COMPANY_CODE,
-            // deleteBranch→record_id (db id). Identifier must match payload.
             let scopeId;
             if (activeTile === 'modes') scopeId = record.MODE || key;
             else if (activeTile === 'carriers') scopeId = record.COMPANY_CODE || key;
@@ -544,25 +952,200 @@ export default function AdminScreen({
   };
 
   const startRates = (client) => {
+    setSelected(client);
+    setMobileDetailVisible(true);
+    setEditingRates(true);
+    setRateMode('VIEW');
+    setShowForm(false);
+    setMessage('');
+    setRateActiveMode('ALL');
+
     const existing = asRecords(localData.RATES).filter(rate => rate.CODE === client.CODE);
-    setSelected(client); setMobileDetailVisible(true); setRateRows(existing.length ? existing : [{ CODE: client.CODE, MODE: 'EXPRESS', WEIGHT: '0.5', ...Object.fromEntries(Array.from({ length: 14 }, (_, i) => [`Z${i + 1}`, ''])) }]); setEditingRates(true); setShowForm(false); setMessage('');
+    setRateRows(existing);
+    setSavedRateRows(existing);
   };
+
+  const enterEditMode = (initIfEmpty = false) => {
+    setSavedRateRows([...rateRows]);
+    if (rateRows.length === 0 || initIfEmpty) {
+      const allModes = asRecords(localData.MODES);
+      const modeList = allModes.length ? allModes : [
+        { MODE: 'PREMIUM', SHORT: 'P' },
+        { MODE: 'EXPRESS', SHORT: 'E' },
+        { MODE: 'AIRLINE', SHORT: 'A' },
+        { MODE: 'SURFACE', SHORT: 'S' },
+      ];
+      const initial = [];
+      modeList.forEach(m => {
+        const mLower = String(m.MODE || '').toLowerCase();
+        const weights = (mLower === 'express' || mLower === 'premium') ? STATIC_WEIGHTS : ['3', '10', '25', '50'];
+        const shortCode = mLower === 'express' ? 'E' : mLower === 'premium' ? 'P' : (m.SHORT || m.MODE?.charAt(0) || 'M');
+        weights.forEach(w => {
+          initial.push({
+            UID: `${selected.CODE}${shortCode}${w}`,
+            CODE: selected.CODE,
+            MODE: m.MODE,
+            WEIGHT: w,
+            BRANCH: selected.BRANCH || '',
+            TYPE: 'CLIENT',
+            ...Object.fromEntries(Array.from({ length: 14 }, (_, i) => [`Z${i + 1}`, ''])),
+          });
+        });
+      });
+      if (rateRows.length === 0) {
+        setRateRows(initial);
+      }
+    }
+    setRateMode('EDIT');
+    setMessage('');
+  };
+
+  const cancelEditMode = () => {
+    setRateRows(savedRateRows);
+    setRateMode('VIEW');
+    setMessage('');
+  };
+
+  const exitRateCard = () => {
+    setEditingRates(false);
+    setRateMode('VIEW');
+    if (!selected) setMobileDetailVisible(false);
+    setMessage('');
+  };
+
+  const setDefaultRates = () => {
+    if (!selected?.CODE) return;
+    const branch = selected.BRANCH || 'RRK';
+    const allRates = asRecords(localData.RATES);
+    let defaults = allRates.filter(r => r.CODE === 'DFLT' && r.BRANCH === branch && r.TYPE === 'CLIENT');
+    if (!defaults.length) {
+      defaults = allRates.filter(r => r.CODE === 'DFLT');
+    }
+    if (!defaults.length) {
+      setMessage(`No default rate templates found for branch ${branch}.`);
+      return;
+    }
+    const newRows = defaults.map(def => {
+      const mode = def.MODE || 'EXPRESS';
+      const weight = def.WEIGHT != null ? String(def.WEIGHT) : '0.5';
+      const uid = `${selected.CODE}${def.UID ? def.UID.replace('DFLT', '') : `${mode.charAt(0)}${weight}`}`;
+      const row = {
+        UID: uid,
+        CODE: selected.CODE,
+        MODE: mode,
+        WEIGHT: weight,
+        BRANCH: branch,
+        TYPE: 'CLIENT',
+      };
+      for (let i = 1; i <= 14; i++) {
+        row[`Z${i}`] = def[`Z${i}`] != null && def[`Z${i}`] !== '' ? String(def[`Z${i}`]) : '';
+      }
+      return row;
+    });
+    setRateRows(newRows);
+    setRateMode('EDIT');
+    setMessage(`Loaded ${newRows.length} default rates for ${branch}. Click "Save Rate Card" to persist.`);
+  };
+
+  const handleRateFieldChange = (uid, field, value) => {
+    setRateRows(prev => prev.map(r => {
+      if (r.UID !== uid) return r;
+      if (field === 'SIMPLIFIED_ZONE') {
+        const updated = { ...r };
+        value.zones.forEach(z => {
+          updated[`Z${z}`] = value.rate;
+        });
+        return updated;
+      }
+      return { ...r, [field]: value };
+    }));
+  };
+
+  const addWeightBracket = (modeName, shortCode, weight) => {
+    const uid = `${selected.CODE}${shortCode || modeName.charAt(0)}${weight}`;
+    if (rateRows.some(r => r.UID === uid)) {
+      setMessage(`Weight ${weight}kg for ${modeName} already exists.`);
+      return;
+    }
+    const newRow = {
+      UID: uid,
+      CODE: selected.CODE,
+      MODE: modeName,
+      WEIGHT: weight,
+      BRANCH: selected.BRANCH || '',
+      TYPE: 'CLIENT',
+      ...Object.fromEntries(Array.from({ length: 14 }, (_, i) => [`Z${i + 1}`, ''])),
+    };
+    setRateRows(prev => [...prev, newRow]);
+    setMessage(`Added ${weight}kg tier for ${modeName}.`);
+  };
+
+  const removeWeightBracket = (uid) => {
+    setRateRows(prev => prev.filter(r => r.UID !== uid));
+  };
+
   const saveRates = async () => {
-    if (!selected?.CODE || !rateRows.length) { setMessage('Client and at least one rate row are required.'); return; }
-    setSaving(true); setMessage('');
+    if (!selected?.CODE || !rateRows.length) {
+      setMessage('Client and at least one rate row are required.');
+      return;
+    }
+    setSaving(true);
+    setMessage('');
     try {
+      const cleanRates = rateRows.map(r => {
+        const row = {
+          UID: r.UID || `${selected.CODE}${r.MODE?.charAt(0) || 'M'}${r.WEIGHT}`,
+          CODE: selected.CODE,
+          MODE: r.MODE,
+          WEIGHT: parseFloat(r.WEIGHT) || r.WEIGHT,
+          BRANCH: r.BRANCH || selected.BRANCH || '',
+          TYPE: 'CLIENT',
+        };
+        for (let i = 1; i <= 14; i++) {
+          const val = r[`Z${i}`];
+          row[`Z${i}`] = val != null && val !== '' ? (parseFloat(val) || 0) : null;
+        }
+        return row;
+      });
+
       const writeToken = await getB2bWriteToken(selected.CODE, 'save_rates');
-      await apiCall('/api/writeRateList', { CODE: selected.CODE, rates: rateRows.map(rate => ({ ...rate, CODE: selected.CODE })), write_token: writeToken }, 'POST');
-      setMessage('Rate list saved successfully.'); setEditingRates(false); await onRefresh?.(); await reload();
-    } catch (error) { setMessage(error.message); } finally { setSaving(false); }
+      await apiCall('/api/writeRateList', {
+        CODE: selected.CODE,
+        rates: cleanRates,
+        write_token: writeToken,
+      }, 'POST');
+
+      setMessage('Rate card saved successfully.');
+      setSavedRateRows(cleanRates);
+      setRateMode('VIEW');
+      await onRefresh?.();
+      await reload();
+    } catch (error) {
+      setMessage(error.message);
+    } finally {
+      setSaving(false);
+    }
   };
 
   const startForm = (record = {}) => {
     const next = { ...record };
+    if (activeTile === 'users') {
+      if (!next.ROLE) next.ROLE = 'CLIENT';
+      if (!next.STATUS) next.STATUS = 'ACTIVE';
+    }
+    if (activeTile === 'branches') {
+      if (!next.BRANCH_STATUS) next.BRANCH_STATUS = next.STATUS || 'Active';
+      if (!next.STATUS) next.STATUS = next.BRANCH_STATUS || 'Active';
+      if (!next.BRANCH_OPEN_TIME) next.BRANCH_OPEN_TIME = '09:00';
+      if (!next.BRANCH_CLOSE_TIME) next.BRANCH_CLOSE_TIME = '20:00';
+    }
+    if (activeTile === 'carriers') {
+      if (!next.IS_RCM) next.IS_RCM = 'N';
+      if (!next.ENTITY_ID) next.ENTITY_ID = 1;
+    }
     if (activeTile === 'holidays' && next.HOLIDAY_DATE) next.HOLIDAY_DATE = new Date(Number(next.HOLIDAY_DATE)).toISOString().slice(0, 10);
     if (activeTile === 'clients') {
       if (record && record.CODE) {
-        // Edit existing client: multiply percentages by 100 for natural % inputs
         PERCENT_FIELDS.forEach(f => {
           if (next[f] !== undefined && next[f] !== null && next[f] !== '') {
             next[f] = String((parseFloat(next[f]) * 100).toFixed(4).replace(/\.?0+$/, ''));
@@ -578,13 +1161,17 @@ export default function AdminScreen({
             next.MOBILE_NUM = mob;
           }
         }
+        if (Array.isArray(next.WP_ALERTS)) {
+          next.WP_ALERTS = next.WP_ALERTS.join(', ');
+        } else {
+          next.WP_ALERTS = next.WP_ALERTS || '';
+        }
       } else {
-        // Defaults for new client
         next.FUEL_CHARGES = '10';
         next.DEV_CHARGES = '5';
-        next.PCT_TOPAY_IF = '0.3';
-        next.PCT_COD_IF = '0.3';
-        next.PCT_FOV_IF = '0.02';
+        next.PCT_TOPAY_IF = '3';
+        next.PCT_COD_IF = '0.5';
+        next.PCT_FOV_IF = '0.2';
         next.AWB_CHARGES = '0';
         next.PACKING_CHARGES = '0';
         next.CLEARING_CHG = '0';
@@ -594,12 +1181,14 @@ export default function AdminScreen({
         next.MAX_USERS_ALLOWED = '1';
         next.MAX_LOGINS_PER_USER = '1';
         next.GST_INC = 'N';
+        next.BILL_CYCLE = 'M';
         next.B2B_TYPE = 'CLIENT';
         next.STATUS = 'ACTIVE';
         next.RATE_LIST = 'STANDARD';
         next.SUBSCRIPTION_TYPE = 'BASIC';
         next.MOBILE_CC = '91';
         next.MOBILE_NUM = '';
+        next.WP_ALERTS = '';
       }
     }
     setForm(next); setShowForm(true); setMobileDetailVisible(true); setMessage('');
@@ -608,24 +1197,67 @@ export default function AdminScreen({
   const searchPincode = async () => {
     const pin = query.trim();
     if (!/^\d{6}$/.test(pin)) { setMessage('Enter a 6-digit pincode.'); return; }
-    setPinLoading(true); setMessage('');      try { const result = await searchPin(pin); setPinResult(result.found ? { pin, ...result } : null); if (result.found) setMobileDetailVisible(true); else setMessage('Pincode not found.'); }
-    catch (error) { setMessage(error.message); }
+    setPinLoading(true); setMessage('');
+    try {
+      const result = await searchPin(pin);
+      setPinResult(result.found ? { pin, ...result } : null);
+      if (result.found) setMobileDetailVisible(true);
+      else setMessage('Pincode not found.');
+    } catch (error) { setMessage(error.message); }
     finally { setPinLoading(false); }
   };
 
   const captureLocation = async (field = 'BRANCH_GEO_TEG') => {
-    if (Platform.OS === 'web') {
-      setMessage('Use the browser location permission to capture GPS on web.');
-      return;
-    }
     setLocationLoading(true);
     try {
-      const permission = await Location.requestForegroundPermissionsAsync();
-      if (permission.status !== 'granted') throw new Error('Location permission was denied.');
-      const position = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.High });
-      const { latitude, longitude } = position.coords;
-      setForm(current => ({ ...current, [field]: `${latitude.toFixed(6)},${longitude.toFixed(6)}` }));
-      setMessage('GPS location captured.');
+      let latitude, longitude;
+      if (Platform.OS === 'web') {
+        if (typeof navigator !== 'undefined' && navigator.geolocation) {
+          const pos = await new Promise((resolve, reject) => {
+            navigator.geolocation.getCurrentPosition(resolve, reject, { enableHighAccuracy: true, timeout: 10000 });
+          });
+          latitude = pos.coords.latitude;
+          longitude = pos.coords.longitude;
+        } else {
+          throw new Error('GPS not supported on this browser.');
+        }
+      } else {
+        const permission = await Location.requestForegroundPermissionsAsync();
+        if (permission.status !== 'granted') throw new Error('Location permission was denied.');
+        const position = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.High });
+        latitude = position.coords.latitude;
+        longitude = position.coords.longitude;
+      }
+
+      const coordsStr = `${latitude.toFixed(6)},${longitude.toFixed(6)}`;
+      const geoResult = await reverseGeocodeCoords({ latitude, longitude });
+
+      setForm(current => {
+        const updated = { ...current, [field]: coordsStr };
+        if (geoResult) {
+          if (geoResult.formattedAddress) {
+            updated.RESOLVED_ADDRESS = geoResult.formattedAddress;
+            setResolvedGeoAddress(geoResult.formattedAddress);
+          }
+          if (activeTile === 'branches') {
+            if (!updated.BRANCH_ADDRESS && geoResult.street) updated.BRANCH_ADDRESS = geoResult.street;
+            if (!updated.BRANCH_LANDMARK && geoResult.landmark) updated.BRANCH_LANDMARK = geoResult.landmark;
+            if (geoResult.pincode && /^\d{6}$/.test(geoResult.pincode)) {
+              updated.BRANCH_PINCODE = geoResult.pincode;
+              if (geoResult.city) updated.BRANCH_CITY = geoResult.city;
+              if (geoResult.state) updated.BRANCH_STATE = geoResult.state;
+              if (geoResult.stateCode) updated.CODE_STATE = geoResult.stateCode;
+              if (geoResult.gstCode) updated.GST_CODE = geoResult.gstCode;
+            } else {
+              if (!updated.BRANCH_CITY && geoResult.city) updated.BRANCH_CITY = geoResult.city;
+              if (!updated.BRANCH_STATE && geoResult.state) updated.BRANCH_STATE = geoResult.state;
+            }
+          }
+        }
+        return updated;
+      });
+
+      setMessage(geoResult?.formattedAddress ? `GPS & Address captured: ${geoResult.formattedAddress}` : 'GPS location captured.');
     } catch (error) {
       setMessage(error.message || 'Could not read the device location.');
     } finally {
@@ -671,7 +1303,7 @@ export default function AdminScreen({
     try {
       const logPath = {
         app: '/api/services/logs/app', pocketbase: '/api/services/logs/app', tracking: '/api/services/logs/tracking',
-        managerio: '/api/services/logs/app', whatsapp: '/api/services/logs/wa', captcha: '/api/services/logs/hf/captcha',
+        whatsapp: '/api/services/logs/wa', captcha: '/api/services/logs/hf/captcha',
         mailjet: '/api/services/logs/mail', brevo: '/api/services/logs/mail', render: '/api/services/logs/render',
         turso: '/api/services/logs/tracking',
       }[selected.id];
@@ -697,11 +1329,10 @@ export default function AdminScreen({
       if (action === 'restart') result = await apiCall('/api/services/render/restart', {}, 'POST');
       if (action === 'waStatus') result = await apiCall('/api/services/wa/status', {}, 'GET');
       if (action === 'waLogout') result = await apiCall('/api/services/wa/logout', {}, 'POST');
-      if (action === 'managerToggle') result = await apiCall('/api/toggleManagerIO', { enabled: !selected.enabled }, 'POST');
       if (action === 'ping') result = await apiCall(`/api/services/ping/${selected.id}`, {}, 'GET');
-      if (action === 'ping' || action === 'managerToggle') {
-        setServiceStatuses(current => ({ ...current, [selected.id]: { ...current[selected.id], ...(result?.data || result), enabled: action === 'managerToggle' ? !selected.enabled : current[selected.id]?.enabled } }));
-        setSelected(current => ({ ...current, ...(result?.data || result), enabled: action === 'managerToggle' ? !selected.enabled : current.enabled }));
+      if (action === 'ping') {
+        setServiceStatuses(current => ({ ...current, [selected.id]: { ...current[selected.id], ...(result?.data || result) } }));
+        setSelected(current => ({ ...current, ...(result?.data || result) }));
       }
       setMessage(action === 'worker' ? `Worker completed: ${result?.tracked_count ?? result?.active_shipments ?? 'done'}.` : `${selected.name} action completed.`);
     } catch (error) {
@@ -715,22 +1346,34 @@ export default function AdminScreen({
     setSelected(record); setMobileDetailVisible(true); setShowForm(false); setMessage(''); setServiceLog(null);
   };
 
-  const visibleTiles = useMemo(() => TILES.filter(item => can(role, item[3])), [role]);
+  const visibleTiles = useMemo(() => TILES.filter(item => can(role, item.min)), [role]);
 
+  const filteredVisibleTiles = useMemo(() => {
+    const q = tileSearchQuery.trim().toLowerCase();
+    if (!q) return visibleTiles;
+    return visibleTiles.filter(t => t.label.toLowerCase().includes(q) || t.id.toLowerCase().includes(q));
+  }, [visibleTiles, tileSearchQuery]);
+
+  const activeTileObj = useMemo(() => tileById(activeTile) || TILES[0], [activeTile]);
+
+  // Stage 1 Tile rendering matching OrdersScreen tile sizes
   const renderTile = ({ item }) => {
-    const [id, icon, label, minimum] = item;
-    const allowed = can(role, minimum);
+    const allowed = can(role, item.min);
     if (!allowed) return null;
     return (
-      <Tile
-        label={label}
-        value={countFor(id)}
-        caption={`${icon}  ${minimum}+`}
-        accent={id === 'services' ? ['#6366f1', '#8b5cf6'] : ['#9C2007', '#f59e0b']}
-        size="md"
-        onPress={() => openTile(id)}
-        style={[styles.tileWrap, !isMobile && styles.tileWrapDesktop]}
-      />
+      <TouchableOpacity
+        key={item.id}
+        activeOpacity={0.85}
+        style={[styles.gridTile, { backgroundColor: item.bg }, accentSparkle(item.grad[0], activeTile === item.id)]}
+        onPress={() => openTile(item.id)}
+      >
+        <GradientGlyph name={item.icon} size={34} colors={item.grad} />
+        <GradientText colors={item.grad} style={styles.gridTileCount}>{countFor(item.id)}</GradientText>
+        <Text style={styles.gridTileLabel}>{item.label}</Text>
+        <View style={[styles.roleChip, { borderColor: item.border }]}>
+          <Text style={[styles.roleChipText, { color: item.grad[0] }]}>{item.min}</Text>
+        </View>
+      </TouchableOpacity>
     );
   };
 
@@ -740,9 +1383,51 @@ export default function AdminScreen({
     if (activeTile === 'services') {
       return (
         <ListItem
-          title={`${item.icon || '•'} ${item.name}`}
+          title={item.name}
           subtitle={[item.desc, item.latency_ms ? `${item.status || '—'} · ${item.latency_ms}ms` : (item.status || '—')]}
           status={item.status || 'offline'}
+          onPress={() => selectRecord(item)}
+          style={isSelected ? styles.selectedListItem : undefined}
+        />
+      );
+    }
+    if (activeTile === 'users') {
+      return (
+        <ListItem
+          title={item.NAME || item.USER || '—'}
+          subtitle={[
+            item.USER ? `@${item.USER}` : null,
+            [item.ROLE || 'CLIENT', item.BRANCH].filter(Boolean).join(' · '),
+          ].filter(Boolean)}
+          status={item.STATUS || 'ACTIVE'}
+          onPress={() => selectRecord(item)}
+          style={isSelected ? styles.selectedListItem : undefined}
+        />
+      );
+    }
+    if (activeTile === 'branches') {
+      return (
+        <ListItem
+          title={item.BRANCH_NAME || item.BRANCH_CODE || '—'}
+          subtitle={[
+            item.BRANCH_CODE ? `Code: ${item.BRANCH_CODE}` : null,
+            [item.BRANCH_CITY, item.BRANCH_STATE].filter(Boolean).join(', ') || (item.BRANCH_MANAGER ? `Mgr: ${item.BRANCH_MANAGER}` : null),
+          ].filter(Boolean)}
+          status={item.STATUS || item.BRANCH_STATUS || 'Active'}
+          onPress={() => selectRecord(item)}
+          style={isSelected ? styles.selectedListItem : undefined}
+        />
+      );
+    }
+    if (activeTile === 'carriers') {
+      return (
+        <ListItem
+          title={item.COMPANY_NAME || item.COMPANY_CODE || '—'}
+          subtitle={[
+            item.COMPANY_CODE ? `Code: ${item.COMPANY_CODE}` : null,
+            [item.COMPANY_CITY, item.COMPANY_STATE].filter(Boolean).join(', ') || (item.ACCOUNT_CODE ? `A/P #${item.ACCOUNT_CODE}` : null),
+          ].filter(Boolean)}
+          status={item.ACCOUNT_CODE ? 'Active' : (item.GSTIN ? 'Active' : undefined)}
           onPress={() => selectRecord(item)}
           style={isSelected ? styles.selectedListItem : undefined}
         />
@@ -770,16 +1455,24 @@ export default function AdminScreen({
       if (val === undefined || val === null || val === '') return '0%';
       const num = parseFloat(val);
       if (isNaN(num)) return '0%';
-      return `${(num * 100).toFixed(2).replace(/\.?0+$/, '')}%`;
+      return `${(num * 100).toFixed(4).replace(/\.?0+$/, '')}%`;
     };
+
+    const billCycleLabel = {
+      D: 'Daily',
+      W: 'Weekly',
+      H: 'Half Month',
+      M: 'Monthly',
+      E: 'Every',
+    }[c.BILL_CYCLE] || c.BILL_CYCLE || '—';
 
     return (
       <View style={styles.clientDetailWrap}>
         {/* Header Card */}
         <View style={styles.clientHeaderCard}>
           <View style={styles.clientHeaderRow}>
-            <View style={{ flex: 1 }}>
-              <Text style={styles.clientTitle}>{displayValue(c.B2B_NAME || c.CODE)}</Text>
+            <View style={{ flex: 1, minWidth: 160 }}>
+              <Text style={styles.clientTitle} numberOfLines={2}>{displayValue(c.B2B_NAME || c.CODE)}</Text>
               <Text style={styles.clientSubtitle}>Code: <Text style={styles.clientCodeText}>{c.CODE || '—'}</Text> · Branch: {c.BRANCH || '—'}</Text>
             </View>
             <View style={styles.clientBadgeWrap}>
@@ -805,7 +1498,7 @@ export default function AdminScreen({
               </Button>
             )}
             <Button
-              variant="ghost"
+              variant="secondary"
               size="sm"
               icon="sliders"
               onPress={() => startRates(c)}
@@ -825,20 +1518,42 @@ export default function AdminScreen({
           </View>
         </View>
 
-        {/* Section 1: Account & Plan */}
-        <View style={styles.clientSectionCard}>
-          <Text style={styles.sectionHeaderTitle}>🏢 Account &amp; Plan</Text>
+        {/* ZONE 1: Identity & Entity Routing */}
+        <View style={[styles.clientSectionCard, styles.zoneCard1]}>
+          <View style={styles.zoneHeaderRow}>
+            <View style={styles.zoneTitleWrap}>
+              <View style={[styles.zoneNumberBadge, styles.zoneBadge1]}>
+                <Text style={styles.zoneNumberText}>1</Text>
+              </View>
+              <Text style={styles.zoneTitleText} numberOfLines={2}>Zone 1: Identity &amp; Entity Routing</Text>
+            </View>
+            <View style={styles.zoneSubBadgeWrap}>
+              <Text style={[styles.zoneSubtitleBadge, styles.zoneSubBadge1]}>pyacc: Entity &amp; Receivable</Text>
+            </View>
+          </View>
           <View style={styles.clientGrid2}>
-            <View style={styles.clientGridItem}><Text style={styles.detailKey}>Rate List</Text><Text style={styles.detailValue}>{c.RATE_LIST || 'STANDARD'}</Text></View>
-            <View style={styles.clientGridItem}><Text style={styles.detailKey}>Subscription</Text><Text style={styles.detailValue}>{c.SUBSCRIPTION_TYPE || 'BASIC'}</Text></View>
-            <View style={styles.clientGridItem}><Text style={styles.detailKey}>Bill Cycle</Text><Text style={styles.detailValue}>{c.BILL_CYCLE || '—'}</Text></View>
-            <View style={styles.clientGridItem}><Text style={styles.detailKey}>Users / Logins</Text><Text style={styles.detailValue}>{c.MAX_USERS_ALLOWED || 1} users · {c.MAX_LOGINS_PER_USER || 1} logins</Text></View>
+            <View style={styles.clientGridItem}><Text style={styles.detailKey}>Client Code</Text><Text style={styles.detailValue}>{c.CODE || '—'}</Text></View>
+            <View style={styles.clientGridItem}><Text style={styles.detailKey}>B2B Name</Text><Text style={styles.detailValue}>{c.B2B_NAME || '—'}</Text></View>
+            <View style={styles.clientGridItem}><Text style={styles.detailKey}>Branch</Text><Text style={styles.detailValue}>{c.BRANCH || '—'}</Text></View>
+            <View style={styles.clientGridItem}><Text style={styles.detailKey}>B2B Type</Text><Text style={styles.detailValue}>{c.B2B_TYPE || 'CLIENT'}</Text></View>
+            <View style={styles.clientGridItem}><Text style={styles.detailKey}>Status</Text><Text style={styles.detailValue}>{c.STATUS || 'ACTIVE'}</Text></View>
+            <View style={styles.clientGridItem}><Text style={styles.detailKey}>Rate List Type</Text><Text style={styles.detailValue}>{c.RATE_LIST || 'STANDARD'}</Text></View>
           </View>
         </View>
 
-        {/* Section 2: Contact & Location */}
-        <View style={styles.clientSectionCard}>
-          <Text style={styles.sectionHeaderTitle}>📍 Contact &amp; Location</Text>
+        {/* ZONE 2: Address, Contact & Alerts */}
+        <View style={[styles.clientSectionCard, styles.zoneCard2]}>
+          <View style={styles.zoneHeaderRow}>
+            <View style={styles.zoneTitleWrap}>
+              <View style={[styles.zoneNumberBadge, styles.zoneBadge2]}>
+                <Text style={styles.zoneNumberText}>2</Text>
+              </View>
+              <Text style={styles.zoneTitleText} numberOfLines={2}>Zone 2: Address, Contact &amp; Alerts</Text>
+            </View>
+            <View style={styles.zoneSubBadgeWrap}>
+              <Text style={[styles.zoneSubtitleBadge, styles.zoneSubBadge2]}>pyacc: Contact Metadata</Text>
+            </View>
+          </View>
           <View style={styles.detailPair}><Text style={styles.detailKey}>Mobile</Text><Text style={styles.detailValue}>{c.MOBILE_NUMBER || '—'}</Text></View>
           <View style={styles.detailPair}><Text style={styles.detailKey}>Email</Text><Text style={styles.detailValue}>{c.EMAIL || '—'}</Text></View>
           <View style={styles.detailPair}><Text style={styles.detailKey}>Address</Text><Text style={styles.detailValue}>{c.B2B_ADDRESS || '—'}</Text></View>
@@ -847,24 +1562,52 @@ export default function AdminScreen({
             <View style={styles.clientGridItem}><Text style={styles.detailKey}>Pincode</Text><Text style={styles.detailValue}>{c.B2B_PINCODE || '—'}</Text></View>
             <View style={styles.clientGridItem}><Text style={styles.detailKey}>City / State</Text><Text style={styles.detailValue}>{c.B2B_CITY || '—'}, {c.B2B_STATE || '—'} ({c.CODE_STATE || '—'})</Text></View>
           </View>
+          <View style={[styles.detailPair, { marginTop: 6 }]}><Text style={styles.detailKey}>WP Alerts</Text><Text style={styles.detailValue}>{Array.isArray(c.WP_ALERTS) && c.WP_ALERTS.length ? c.WP_ALERTS.join(', ') : (c.WP_ALERTS || '—')}</Text></View>
         </View>
 
-        {/* Section 3: Tax & Identifiers */}
-        <View style={styles.clientSectionCard}>
-          <Text style={styles.sectionHeaderTitle}>📑 Tax &amp; Identifiers</Text>
+        {/* ZONE 3: Statutory & GST Compliance */}
+        <View style={[styles.clientSectionCard, styles.zoneCard3]}>
+          <View style={styles.zoneHeaderRow}>
+            <View style={styles.zoneTitleWrap}>
+              <View style={[styles.zoneNumberBadge, styles.zoneBadge3]}>
+                <Text style={styles.zoneNumberText}>3</Text>
+              </View>
+              <Text style={styles.zoneTitleText} numberOfLines={2}>Zone 3: Statutory &amp; GST Compliance</Text>
+            </View>
+            <View style={styles.zoneSubBadgeWrap}>
+              <Text style={[styles.zoneSubtitleBadge, styles.zoneSubBadge3]}>pyacc: Tax Ledger Rules</Text>
+            </View>
+          </View>
           <View style={styles.clientGrid2}>
-            <View style={styles.clientGridItem}><Text style={styles.detailKey}>GSTIN</Text><Text style={styles.detailValue}>{c.GSTIN || '—'}</Text></View>
             <View style={styles.clientGridItem}><Text style={styles.detailKey}>GST Code</Text><Text style={styles.detailValue}>{c.GST_CODE || '—'}</Text></View>
+            <View style={styles.clientGridItem}><Text style={styles.detailKey}>GSTIN</Text><Text style={styles.detailValue}>{c.GSTIN || '—'}</Text></View>
             <View style={styles.clientGridItem}><Text style={styles.detailKey}>PAN</Text><Text style={styles.detailValue}>{c.PAN || '—'}</Text></View>
             <View style={styles.clientGridItem}><Text style={styles.detailKey}>Aadhaar</Text><Text style={styles.detailValue}>{c.AADHAAR || '—'}</Text></View>
             <View style={styles.clientGridItem}><Text style={styles.detailKey}>GST Included</Text><Text style={styles.detailValue}>{c.GST_INC === 'Y' ? 'Yes (Inclusive)' : 'No (Exclusive)'}</Text></View>
-            <View style={styles.clientGridItem}><Text style={styles.detailKey}>Credit Limit</Text><Text style={styles.detailValue}>₹{Number(c.CREDIT_LIMIT || 0).toLocaleString()}</Text></View>
           </View>
         </View>
 
-        {/* Section 4: Charges & Surcharges */}
-        <View style={styles.clientSectionCard}>
-          <Text style={styles.sectionHeaderTitle}>⚡ Charges &amp; Rates</Text>
+        {/* ZONE 4: Commercials, Limits & pyacc Account Binding */}
+        <View style={[styles.clientSectionCard, styles.zoneCard4]}>
+          <View style={styles.zoneHeaderRow}>
+            <View style={styles.zoneTitleWrap}>
+              <View style={[styles.zoneNumberBadge, styles.zoneBadge4]}>
+                <Text style={styles.zoneNumberText}>4</Text>
+              </View>
+              <Text style={styles.zoneTitleText} numberOfLines={2}>Zone 4: Commercials &amp; pyacc</Text>
+            </View>
+            <View style={styles.zoneSubBadgeWrap}>
+              <Text style={[styles.zoneSubtitleBadge, styles.zoneSubBadge4]}>pyacc: Double-Entry</Text>
+            </View>
+          </View>
+          <View style={styles.clientGrid2}>
+            <View style={styles.clientGridItem}><Text style={styles.detailKey}>Bill Cycle</Text><Text style={styles.detailValue}>{billCycleLabel}</Text></View>
+            <View style={styles.clientGridItem}><Text style={styles.detailKey}>Subscription</Text><Text style={styles.detailValue}>{c.SUBSCRIPTION_TYPE || 'BASIC'}</Text></View>
+            <View style={styles.clientGridItem}><Text style={styles.detailKey}>Credit Limit</Text><Text style={styles.detailValue}>₹{Number(c.CREDIT_LIMIT || 0).toLocaleString()}</Text></View>
+            <View style={styles.clientGridItem}><Text style={styles.detailKey}>Users / Logins</Text><Text style={styles.detailValue}>{c.MAX_USERS_ALLOWED || 1} users · {c.MAX_LOGINS_PER_USER || 1} logins</Text></View>
+          </View>
+
+          <Text style={[styles.sectionSubHeading, { marginTop: 10 }]}>Surcharges &amp; Rates</Text>
           <View style={styles.chargeGrid}>
             <View style={styles.chargePill}><Text style={styles.chargeLabel}>Fuel Surcharge</Text><Text style={styles.chargeValue}>{formatPct(c.FUEL_CHARGES)}</Text></View>
             <View style={styles.chargePill}><Text style={styles.chargeLabel}>Development</Text><Text style={styles.chargeValue}>{formatPct(c.DEV_CHARGES)}</Text></View>
@@ -877,6 +1620,25 @@ export default function AdminScreen({
             <View style={styles.chargePill}><Text style={styles.chargeLabel}>E-Way Charge</Text><Text style={styles.chargeValue}>₹{c.EWAY_IF || 0}</Text></View>
             <View style={styles.chargePill}><Text style={styles.chargeLabel}>Weight Change</Text><Text style={styles.chargeValue}>₹{c.WEIGHT_CHANGE || 0}</Text></View>
           </View>
+
+          {/* pyacc Ledger Integration Badge Block */}
+          <View style={styles.pyaccBindingBox}>
+            <Text style={styles.pyaccBindingTitle}>pyacc Double-Entry Ledger Binding</Text>
+            <View style={styles.pyaccGrid}>
+              <View style={styles.pyaccItem}>
+                <Text style={styles.pyaccKey}>Account Code</Text>
+                <Text style={styles.pyaccValue} numberOfLines={2}>{c.ACCOUNT_CODE ? `${c.ACCOUNT_CODE} (Receivable)` : 'Auto (on write)'}</Text>
+              </View>
+              <View style={styles.pyaccItem}>
+                <Text style={styles.pyaccKey}>Account ID</Text>
+                <Text style={styles.pyaccValue} numberOfLines={1}>{c.ACCOUNT_ID || 'Auto'}</Text>
+              </View>
+              <View style={styles.pyaccItem}>
+                <Text style={styles.pyaccKey}>Branch Entity ID</Text>
+                <Text style={styles.pyaccValue} numberOfLines={1}>{c.ENTITY_ID || 'Auto'}</Text>
+              </View>
+            </View>
+          </View>
         </View>
       </View>
     );
@@ -885,12 +1647,25 @@ export default function AdminScreen({
   const renderClientForm = () => {
     return (
       <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={styles.formWrap}>
-        <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingBottom: 40 }}>
-          <Text style={styles.formHeading}>{selected ? 'Edit Customer' : 'New Customer'}</Text>
+        <ScrollView
+          keyboardShouldPersistTaps="handled"
+          contentContainerStyle={{ paddingBottom: 60 }}
+          automaticallyAdjustKeyboardInsets={true}
+        >
+          {/* ZONE 1: Identity & Entity Routing */}
+          <View style={[styles.formSectionCard, styles.zoneCard1]}>
+            <View style={styles.zoneHeaderRow}>
+              <View style={styles.zoneTitleWrap}>
+                <View style={[styles.zoneNumberBadge, styles.zoneBadge1]}>
+                  <Text style={styles.zoneNumberText}>1</Text>
+                </View>
+                <Text style={styles.zoneTitleText} numberOfLines={2}>Zone 1: Identity &amp; Entity Routing</Text>
+              </View>
+              <View style={styles.zoneSubBadgeWrap}>
+                <Text style={[styles.zoneSubtitleBadge, styles.zoneSubBadge1]}>pyacc: Entity &amp; Receivable</Text>
+              </View>
+            </View>
 
-          {/* Section 1: Basic Information */}
-          <View style={styles.formSectionCard}>
-            <Text style={styles.sectionHeaderTitle}>🏢 Basic Details</Text>
             <View style={styles.formRow2}>
               <View style={styles.formCol}>
                 <Text style={styles.fieldLabel}>Client Code* (4 Letters)</Text>
@@ -928,7 +1703,7 @@ export default function AdminScreen({
               />
             </View>
 
-            <View style={styles.formRow2}>
+            <View style={styles.formRow3}>
               <View style={styles.formCol}>
                 <Dropdown
                   label="B2B Type"
@@ -945,33 +1720,33 @@ export default function AdminScreen({
                   onChange={v => setForm(c => ({ ...c, STATUS: v }))}
                 />
               </View>
-            </View>
-
-            <View style={styles.formRow2}>
               <View style={styles.formCol}>
                 <Dropdown
-                  label="Rate List Type"
+                  label="Rate List"
                   value={form.RATE_LIST || 'STANDARD'}
                   options={B2B_RATE_LIST_OPTIONS}
                   onChange={v => setForm(c => ({ ...c, RATE_LIST: v }))}
                 />
               </View>
-              <View style={styles.formCol}>
-                <Dropdown
-                  label="Subscription"
-                  value={form.SUBSCRIPTION_TYPE || 'BASIC'}
-                  options={B2B_SUBSCRIPTION_OPTIONS}
-                  onChange={v => setForm(c => ({ ...c, SUBSCRIPTION_TYPE: v }))}
-                />
-              </View>
             </View>
           </View>
 
-          {/* Section 2: Contact & Location */}
-          <View style={styles.formSectionCard}>
-            <Text style={styles.sectionHeaderTitle}>📍 Contact &amp; Location</Text>
+          {/* ZONE 2: Address, Contact & Alerts */}
+          <View style={[styles.formSectionCard, styles.zoneCard2]}>
+            <View style={styles.zoneHeaderRow}>
+              <View style={styles.zoneTitleWrap}>
+                <View style={[styles.zoneNumberBadge, styles.zoneBadge2]}>
+                  <Text style={styles.zoneNumberText}>2</Text>
+                </View>
+                <Text style={styles.zoneTitleText} numberOfLines={2}>Zone 2: Address, Contact &amp; Alerts</Text>
+              </View>
+              <View style={styles.zoneSubBadgeWrap}>
+                <Text style={[styles.zoneSubtitleBadge, styles.zoneSubBadge2]}>pyacc: Contact Metadata</Text>
+              </View>
+            </View>
+
             <View style={styles.formRow2}>
-              <View style={[styles.formCol, { flex: 0.3 }]}>
+              <View style={[styles.formCol, { flex: 0.3, minWidth: 70 }]}>
                 <Text style={styles.fieldLabel}>CC</Text>
                 <TextInput
                   style={styles.input}
@@ -982,7 +1757,7 @@ export default function AdminScreen({
                   keyboardType="numeric"
                 />
               </View>
-              <View style={[styles.formCol, { flex: 0.7 }]}>
+              <View style={[styles.formCol, { flex: 0.7, minWidth: 140 }]}>
                 <Text style={styles.fieldLabel}>Mobile Number</Text>
                 <TextInput
                   style={styles.input}
@@ -1008,7 +1783,7 @@ export default function AdminScreen({
             </View>
 
             <View style={styles.field}>
-              <Text style={styles.fieldLabel}>Address</Text>
+              <Text style={styles.fieldLabel}>B2B Address</Text>
               <TextInput
                 style={styles.input}
                 value={String(form.B2B_ADDRESS || '')}
@@ -1076,11 +1851,32 @@ export default function AdminScreen({
                 />
               </View>
             </View>
+
+            <View style={styles.field}>
+              <Text style={styles.fieldLabel}>WP Alerts (Comma-separated)</Text>
+              <TextInput
+                style={styles.input}
+                value={String(form.WP_ALERTS || '')}
+                onChangeText={val => setForm(c => ({ ...c, WP_ALERTS: val }))}
+                placeholder="91-9876543210, 91-9123456789"
+              />
+            </View>
           </View>
 
-          {/* Section 3: Tax & Identifiers */}
-          <View style={styles.formSectionCard}>
-            <Text style={styles.sectionHeaderTitle}>📑 Tax &amp; Identifiers</Text>
+          {/* ZONE 3: Statutory & GST Compliance */}
+          <View style={[styles.formSectionCard, styles.zoneCard3]}>
+            <View style={styles.zoneHeaderRow}>
+              <View style={styles.zoneTitleWrap}>
+                <View style={[styles.zoneNumberBadge, styles.zoneBadge3]}>
+                  <Text style={styles.zoneNumberText}>3</Text>
+                </View>
+                <Text style={styles.zoneTitleText} numberOfLines={2}>Zone 3: Statutory &amp; GST Compliance</Text>
+              </View>
+              <View style={styles.zoneSubBadgeWrap}>
+                <Text style={[styles.zoneSubtitleBadge, styles.zoneSubBadge3]}>pyacc: Tax Ledger Rules</Text>
+              </View>
+            </View>
+
             <View style={styles.formRow2}>
               <View style={styles.formCol}>
                 <Text style={styles.fieldLabel}>GST Code</Text>
@@ -1131,15 +1927,50 @@ export default function AdminScreen({
               </View>
             </View>
 
+            <View style={styles.field}>
+              <Dropdown
+                label="GST Included?"
+                value={form.GST_INC || 'N'}
+                options={GST_INC_OPTIONS}
+                onChange={v => setForm(c => ({ ...c, GST_INC: v }))}
+              />
+            </View>
+          </View>
+
+          {/* ZONE 4: Commercials, Limits & pyacc Account Binding */}
+          <View style={[styles.formSectionCard, styles.zoneCard4]}>
+            <View style={styles.zoneHeaderRow}>
+              <View style={styles.zoneTitleWrap}>
+                <View style={[styles.zoneNumberBadge, styles.zoneBadge4]}>
+                  <Text style={styles.zoneNumberText}>4</Text>
+                </View>
+                <Text style={styles.zoneTitleText} numberOfLines={2}>Zone 4: Commercials &amp; pyacc</Text>
+              </View>
+              <View style={styles.zoneSubBadgeWrap}>
+                <Text style={[styles.zoneSubtitleBadge, styles.zoneSubBadge4]}>pyacc: Double-Entry</Text>
+              </View>
+            </View>
+
             <View style={styles.formRow2}>
               <View style={styles.formCol}>
                 <Dropdown
-                  label="GST Included"
-                  value={form.GST_INC || 'N'}
-                  options={GST_INC_OPTIONS}
-                  onChange={v => setForm(c => ({ ...c, GST_INC: v }))}
+                  label="Bill Cycle"
+                  value={form.BILL_CYCLE || 'M'}
+                  options={B2B_BILL_CYCLE_OPTIONS}
+                  onChange={v => setForm(c => ({ ...c, BILL_CYCLE: v }))}
                 />
               </View>
+              <View style={styles.formCol}>
+                <Dropdown
+                  label="Subscription"
+                  value={form.SUBSCRIPTION_TYPE || 'BASIC'}
+                  options={B2B_SUBSCRIPTION_OPTIONS}
+                  onChange={v => setForm(c => ({ ...c, SUBSCRIPTION_TYPE: v }))}
+                />
+              </View>
+            </View>
+
+            <View style={styles.formRow3}>
               <View style={styles.formCol}>
                 <Text style={styles.fieldLabel}>Credit Limit (₹)</Text>
                 <TextInput
@@ -1150,15 +1981,32 @@ export default function AdminScreen({
                   keyboardType="numeric"
                 />
               </View>
+              <View style={styles.formCol}>
+                <Text style={styles.fieldLabel}>Max Users</Text>
+                <TextInput
+                  style={styles.input}
+                  value={String(form.MAX_USERS_ALLOWED ?? '1')}
+                  onChangeText={val => setForm(c => ({ ...c, MAX_USERS_ALLOWED: val }))}
+                  placeholder="1"
+                  keyboardType="numeric"
+                />
+              </View>
+              <View style={styles.formCol}>
+                <Text style={styles.fieldLabel}>Max Logins/User</Text>
+                <TextInput
+                  style={styles.input}
+                  value={String(form.MAX_LOGINS_PER_USER ?? '1')}
+                  onChangeText={val => setForm(c => ({ ...c, MAX_LOGINS_PER_USER: val }))}
+                  placeholder="1"
+                  keyboardType="numeric"
+                />
+              </View>
             </View>
-          </View>
 
-          {/* Section 4: Charges & Surcharges (Percentages entered in natural % format) */}
-          <View style={styles.formSectionCard}>
-            <Text style={styles.sectionHeaderTitle}>⚡ Charges &amp; Settings</Text>
+            <Text style={[styles.sectionSubHeading, { marginTop: 10 }]}>Percentage Surcharges (Enter % value)</Text>
             <View style={styles.formRow2}>
               <View style={styles.formCol}>
-                <Text style={styles.fieldLabel}>Fuel Surcharge % (e.g. 10)</Text>
+                <Text style={styles.fieldLabel}>Fuel Charge % (e.g. 10)</Text>
                 <TextInput
                   style={styles.input}
                   value={String(form.FUEL_CHARGES ?? '10')}
@@ -1168,7 +2016,7 @@ export default function AdminScreen({
                 />
               </View>
               <View style={styles.formCol}>
-                <Text style={styles.fieldLabel}>Development Charge % (e.g. 5)</Text>
+                <Text style={styles.fieldLabel}>Dev Charge % (e.g. 5)</Text>
                 <TextInput
                   style={styles.input}
                   value={String(form.DEV_CHARGES ?? '5')}
@@ -1184,9 +2032,9 @@ export default function AdminScreen({
                 <Text style={styles.fieldLabel}>% TO-PAY</Text>
                 <TextInput
                   style={styles.input}
-                  value={String(form.PCT_TOPAY_IF ?? '0.3')}
+                  value={String(form.PCT_TOPAY_IF ?? '3')}
                   onChangeText={val => setForm(c => ({ ...c, PCT_TOPAY_IF: val }))}
-                  placeholder="0.3"
+                  placeholder="3"
                   keyboardType="numeric"
                 />
               </View>
@@ -1194,9 +2042,9 @@ export default function AdminScreen({
                 <Text style={styles.fieldLabel}>% COD</Text>
                 <TextInput
                   style={styles.input}
-                  value={String(form.PCT_COD_IF ?? '0.3')}
+                  value={String(form.PCT_COD_IF ?? '0.5')}
                   onChangeText={val => setForm(c => ({ ...c, PCT_COD_IF: val }))}
-                  placeholder="0.3"
+                  placeholder="0.5"
                   keyboardType="numeric"
                 />
               </View>
@@ -1204,14 +2052,15 @@ export default function AdminScreen({
                 <Text style={styles.fieldLabel}>% FOV</Text>
                 <TextInput
                   style={styles.input}
-                  value={String(form.PCT_FOV_IF ?? '0.02')}
+                  value={String(form.PCT_FOV_IF ?? '0.2')}
                   onChangeText={val => setForm(c => ({ ...c, PCT_FOV_IF: val }))}
-                  placeholder="0.02"
+                  placeholder="0.2"
                   keyboardType="numeric"
                 />
               </View>
             </View>
 
+            <Text style={[styles.sectionSubHeading, { marginTop: 10 }]}>Flat Charges &amp; Add-ons (₹)</Text>
             <View style={styles.formRow3}>
               <View style={styles.formCol}>
                 <Text style={styles.fieldLabel}>AWB Charge (₹)</Text>
@@ -1245,7 +2094,7 @@ export default function AdminScreen({
               </View>
             </View>
 
-            <View style={styles.formRow3}>
+            <View style={styles.formRow2}>
               <View style={styles.formCol}>
                 <Text style={styles.fieldLabel}>E-Way Charge (₹)</Text>
                 <TextInput
@@ -1266,16 +2115,6 @@ export default function AdminScreen({
                   keyboardType="numeric"
                 />
               </View>
-              <View style={styles.formCol}>
-                <Text style={styles.fieldLabel}>Max Users</Text>
-                <TextInput
-                  style={styles.input}
-                  value={String(form.MAX_USERS_ALLOWED ?? '1')}
-                  onChangeText={val => setForm(c => ({ ...c, MAX_USERS_ALLOWED: val }))}
-                  placeholder="1"
-                  keyboardType="numeric"
-                />
-              </View>
             </View>
           </View>
 
@@ -1284,7 +2123,10 @@ export default function AdminScreen({
             <Button
               variant="secondary"
               size="md"
-              onPress={() => { setShowForm(false); }}
+              onPress={() => {
+                setShowForm(false);
+                if (!selected) setMobileDetailVisible(false);
+              }}
             >
               Cancel
             </Button>
@@ -1303,193 +2145,3306 @@ export default function AdminScreen({
     );
   };
 
+  const renderRateCardView = () => {
+    if (!selected) return null;
+    const isSimplified = selected.RATE_LIST === 'SIMPLIFIED';
+
+    const modesInRates = [...new Set(rateRows.map(r => r.MODE || 'EXPRESS'))];
+    const displayedModes = rateActiveMode === 'ALL'
+      ? modesInRates
+      : modesInRates.filter(m => m === rateActiveMode);
+
+    return (
+      <View style={styles.rateCardContainer}>
+        {/* Rate Card Header / Hero Card */}
+        <View style={styles.rateCardHero}>
+          <View style={styles.rateHeroRow}>
+            <View style={{ flex: 1, minWidth: 160 }}>
+              <Text style={styles.rateHeroTitle}>Rate Matrix: {selected.B2B_NAME || selected.CODE}</Text>
+              <Text style={styles.rateHeroSubtitle}>
+                Code: <Text style={styles.clientCodeText}>{selected.CODE}</Text> · Branch: {selected.BRANCH || '—'}
+              </Text>
+            </View>
+            <View style={styles.rateHeroBadges}>
+              <View style={[styles.rateMatrixBadge, isSimplified ? styles.matrixSimplified : styles.matrixStandard]}>
+                <Text style={[styles.rateMatrixBadgeText, isSimplified ? styles.matrixTextSimplified : styles.matrixTextStandard]}>
+                  {isSimplified ? 'SIMPLIFIED (6 ZONES)' : 'STANDARD (14 ZONES)'}
+                </Text>
+              </View>
+              <View style={styles.rateViewBadge}>
+                <Text style={styles.rateViewBadgeText}>VIEW MODE</Text>
+              </View>
+              <View style={styles.rateCountBadge}>
+                <Text style={styles.rateCountBadgeText}>{rateRows.length} Tiers</Text>
+              </View>
+            </View>
+          </View>
+
+          {/* Quick actions row */}
+          <View style={styles.rateHeroActions}>
+            <Button
+              variant="primary"
+              size="sm"
+              icon="pen-to-square"
+              onPress={() => enterEditMode(false)}
+            >
+              Edit Rates
+            </Button>
+            <Button
+              variant="secondary"
+              size="sm"
+              icon="plus"
+              onPress={() => enterEditMode(true)}
+            >
+              + New Tier
+            </Button>
+            <Button
+              variant="secondary"
+              size="sm"
+              icon="rotate"
+              onPress={setDefaultRates}
+            >
+              Load Defaults
+            </Button>
+          </View>
+        </View>
+
+        {/* Empty State when no rates configured */}
+        {rateRows.length === 0 ? (
+          <View style={styles.rateEmptyCard}>
+            <GradientGlyph name="airplane-takeoff" size={36} colors={['#64748b', '#94a3b8']} />
+            <Text style={styles.rateEmptyTitle}>No Rate Card Configured</Text>
+            <Text style={styles.rateEmptySub}>
+              This client does not have custom rate tiers yet. You can initialize it from branch defaults or create custom tiers.
+            </Text>
+            <View style={styles.rateEmptyActions}>
+              <Button
+                variant="primary"
+                size="sm"
+                icon="rotate"
+                onPress={setDefaultRates}
+              >
+                Load Branch Defaults
+              </Button>
+              <Button
+                variant="secondary"
+                size="sm"
+                icon="plus"
+                onPress={() => enterEditMode(true)}
+              >
+                Create Custom Rates
+              </Button>
+            </View>
+          </View>
+        ) : (
+          <>
+            {/* Mode Filter Chips */}
+            <View style={styles.modeFilterContainer}>
+              <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.modeFilterScroll}>
+                <TouchableOpacity
+                  style={[styles.modeChip, rateActiveMode === 'ALL' && styles.modeChipActive]}
+                  onPress={() => setRateActiveMode('ALL')}
+                >
+                  <Text style={[styles.modeChipText, rateActiveMode === 'ALL' && styles.modeChipTextActive]}>
+                    All Modes ({rateRows.length})
+                  </Text>
+                </TouchableOpacity>
+                {modesInRates.map(m => {
+                  const count = rateRows.filter(r => r.MODE === m).length;
+                  return (
+                    <TouchableOpacity
+                      key={m}
+                      style={[styles.modeChip, rateActiveMode === m && styles.modeChipActive]}
+                      onPress={() => setRateActiveMode(m)}
+                    >
+                      <Text style={[styles.modeChipText, rateActiveMode === m && styles.modeChipTextActive]}>
+                        {m} ({count})
+                      </Text>
+                    </TouchableOpacity>
+                  );
+                })}
+              </ScrollView>
+            </View>
+
+            {/* Read-only Mode & Weight Cards */}
+            {displayedModes.map(modeName => {
+              const modeRows = rateRows.filter(r => r.MODE === modeName);
+              const shortCode = modeName.toLowerCase() === 'express' ? 'E' : modeName.toLowerCase() === 'premium' ? 'P' : (modeName.charAt(0) || 'M');
+
+              return (
+                <View key={modeName} style={styles.modeCard}>
+                  {/* Mode Card Header */}
+                  <View style={styles.modeCardHeader}>
+                    <View style={styles.modeCardTitleWrap}>
+                      <GradientGlyph name="airplane-takeoff" size={18} colors={['#9C2007', '#ef4444']} />
+                      <Text style={styles.modeCardTitle}>{modeName} MODE</Text>
+                      <View style={styles.modeShortPill}>
+                        <Text style={styles.modeShortPillText}>{shortCode}</Text>
+                      </View>
+                    </View>
+                    <View style={styles.modeTierCountBadge}>
+                      <Text style={styles.modeTierCountText}>{modeRows.length} brackets</Text>
+                    </View>
+                  </View>
+
+                  {/* Weight Bracket Cards */}
+                  <View style={styles.weightCardList}>
+                    {modeRows.map(rate => {
+                      const uid = rate.UID || `${selected.CODE}${shortCode}${rate.WEIGHT}`;
+                      const isBase = String(rate.WEIGHT) === '0.5';
+                      const isAddl = String(rate.WEIGHT) === '0.5A';
+
+                      return (
+                        <View key={uid} style={styles.weightCard}>
+                          {/* Weight Card Subheader */}
+                          <View style={styles.weightCardHeader}>
+                            <View style={styles.weightBadgeRow}>
+                              <View style={[styles.weightPill, isBase ? styles.weightPillBase : (isAddl ? styles.weightPillAddl : styles.weightPillDyn)]}>
+                                <Text style={styles.weightPillText}>
+                                  {rate.WEIGHT} kg {isBase ? '(Base)' : isAddl ? '(Addl 0.5kg)' : ''}
+                                </Text>
+                              </View>
+                              <Text style={styles.weightUidText}>UID: {uid}</Text>
+                            </View>
+                          </View>
+
+                          {/* Zone Rate Display Grid (Read-only) */}
+                          {isSimplified ? (
+                            <View style={styles.simplifiedGrid}>
+                              {SIMPLIFIED_ZONES.map(sz => {
+                                const val = rate[`Z${sz.zones[0]}`];
+                                const hasVal = val != null && val !== '';
+                                return (
+                                  <View key={sz.label} style={styles.simplifiedZoneCell}>
+                                    <View style={[styles.zoneTag, { backgroundColor: sz.badgeBg }]}>
+                                      <Text style={[styles.zoneTagText, { color: sz.badgeColor }]}>{sz.label}</Text>
+                                      <Text style={styles.zoneTagSub}>(Z{sz.zones.join(',')})</Text>
+                                    </View>
+                                    <Text style={[styles.rateViewZoneVal, !hasVal && styles.rateViewZoneValEmpty]}>
+                                      {hasVal ? `₹ ${val}` : '—'}
+                                    </Text>
+                                  </View>
+                                );
+                              })}
+                            </View>
+                          ) : (
+                            <View style={styles.standardGrid}>
+                              {Array.from({ length: 14 }, (_, i) => i + 1).map(zNum => {
+                                const val = rate[`Z${zNum}`];
+                                const hasVal = val != null && val !== '';
+                                return (
+                                  <View key={`Z${zNum}`} style={styles.standardZoneCell}>
+                                    <Text style={styles.standardZoneLabel}>Z{zNum}</Text>
+                                    <Text style={[styles.rateStandardViewVal, !hasVal && styles.rateStandardViewValEmpty]}>
+                                      {hasVal ? `₹${val}` : '—'}
+                                    </Text>
+                                  </View>
+                                );
+                              })}
+                            </View>
+                          )}
+                        </View>
+                      );
+                    })}
+                  </View>
+                </View>
+              );
+            })}
+
+            {/* Bottom View Bar */}
+            <View style={styles.rateCardBottomBar}>
+              <Button
+                variant="primary"
+                size="md"
+                icon="pen-to-square"
+                onPress={() => enterEditMode(false)}
+              >
+                Edit Rate Card ({rateRows.length} Tiers)
+              </Button>
+            </View>
+          </>
+        )}
+      </View>
+    );
+  };
+
+  const renderRateCardEdit = () => {
+    if (!selected) return null;
+    const isSimplified = selected.RATE_LIST === 'SIMPLIFIED';
+
+    const modesInRates = [...new Set(rateRows.map(r => r.MODE || 'EXPRESS'))];
+    const displayedModes = rateActiveMode === 'ALL'
+      ? modesInRates
+      : modesInRates.filter(m => m === rateActiveMode);
+
+    return (
+      <View style={styles.rateCardContainer}>
+        {/* Rate Card Header / Hero Card */}
+        <View style={styles.rateCardHero}>
+          <View style={styles.rateHeroRow}>
+            <View style={{ flex: 1, minWidth: 160 }}>
+              <Text style={styles.rateHeroTitle}>Edit Rates: {selected.B2B_NAME || selected.CODE}</Text>
+              <Text style={styles.rateHeroSubtitle}>
+                Code: <Text style={styles.clientCodeText}>{selected.CODE}</Text> · Branch: {selected.BRANCH || '—'}
+              </Text>
+            </View>
+            <View style={styles.rateHeroBadges}>
+              <View style={[styles.rateMatrixBadge, isSimplified ? styles.matrixSimplified : styles.matrixStandard]}>
+                <Text style={[styles.rateMatrixBadgeText, isSimplified ? styles.matrixTextSimplified : styles.matrixTextStandard]}>
+                  {isSimplified ? 'SIMPLIFIED (6 ZONES)' : 'STANDARD (14 ZONES)'}
+                </Text>
+              </View>
+              <View style={styles.rateEditBadge}>
+                <Text style={styles.rateEditBadgeText}>EDITING</Text>
+              </View>
+              <View style={styles.rateCountBadge}>
+                <Text style={styles.rateCountBadgeText}>{rateRows.length} Tiers</Text>
+              </View>
+            </View>
+          </View>
+
+          {/* Quick actions row */}
+          <View style={styles.rateHeroActions}>
+            <Button
+              variant="secondary"
+              size="sm"
+              icon="xmark"
+              onPress={cancelEditMode}
+            >
+              Discard Changes
+            </Button>
+            <Button
+              variant="secondary"
+              size="sm"
+              icon="rotate"
+              onPress={setDefaultRates}
+            >
+              Load Defaults
+            </Button>
+            <Button
+              variant="primary"
+              size="sm"
+              icon="check"
+              loading={saving}
+              onPress={saveRates}
+            >
+              Save Rates
+            </Button>
+          </View>
+        </View>
+
+        {/* Mode Filter Chips */}
+        <View style={styles.modeFilterContainer}>
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.modeFilterScroll}>
+            <TouchableOpacity
+              style={[styles.modeChip, rateActiveMode === 'ALL' && styles.modeChipActive]}
+              onPress={() => setRateActiveMode('ALL')}
+            >
+              <Text style={[styles.modeChipText, rateActiveMode === 'ALL' && styles.modeChipTextActive]}>
+                All Modes ({rateRows.length})
+              </Text>
+            </TouchableOpacity>
+            {modesInRates.map(m => {
+              const count = rateRows.filter(r => r.MODE === m).length;
+              return (
+                <TouchableOpacity
+                  key={m}
+                  style={[styles.modeChip, rateActiveMode === m && styles.modeChipActive]}
+                  onPress={() => setRateActiveMode(m)}
+                >
+                  <Text style={[styles.modeChipText, rateActiveMode === m && styles.modeChipTextActive]}>
+                    {m} ({count})
+                  </Text>
+                </TouchableOpacity>
+              );
+            })}
+          </ScrollView>
+        </View>
+
+        {/* Mode & Weight Cards */}
+        {displayedModes.map(modeName => {
+          const modeRows = rateRows.filter(r => r.MODE === modeName);
+          const isExpressOrPrem = modeName.toLowerCase() === 'express' || modeName.toLowerCase() === 'premium';
+          const shortCode = modeName.toLowerCase() === 'express' ? 'E' : modeName.toLowerCase() === 'premium' ? 'P' : (modeName.charAt(0) || 'M');
+
+          return (
+            <View key={modeName} style={styles.modeCard}>
+              {/* Mode Card Header */}
+              <View style={styles.modeCardHeader}>
+                <View style={styles.modeCardTitleWrap}>
+                  <GradientGlyph name="airplane-takeoff" size={18} colors={['#9C2007', '#ef4444']} />
+                  <Text style={styles.modeCardTitle}>{modeName} MODE</Text>
+                  <View style={styles.modeShortPill}>
+                    <Text style={styles.modeShortPillText}>{shortCode}</Text>
+                  </View>
+                </View>
+                <TouchableOpacity
+                  style={styles.addWeightBtn}
+                  onPress={() => {
+                    const existingWeights = modeRows.map(r => String(r.WEIGHT));
+                    const pool = isExpressOrPrem ? STATIC_WEIGHTS : DYNAMIC_WEIGHTS;
+                    const nextW = pool.find(w => !existingWeights.includes(w)) || `${parseFloat(pool[pool.length - 1] || '10') + 5}`;
+                    addWeightBracket(modeName, shortCode, nextW);
+                  }}
+                >
+                  <Icon name="plus" size={14} color="#059669" />
+                  <Text style={styles.addWeightBtnText}>Add Weight</Text>
+                </TouchableOpacity>
+              </View>
+
+              {/* Weight Bracket Cards */}
+              <View style={styles.weightCardList}>
+                {modeRows.map(rate => {
+                  const uid = rate.UID || `${selected.CODE}${shortCode}${rate.WEIGHT}`;
+                  const isBase = String(rate.WEIGHT) === '0.5';
+                  const isAddl = String(rate.WEIGHT) === '0.5A';
+
+                  return (
+                    <View key={uid} style={styles.weightCard}>
+                      {/* Weight Card Subheader */}
+                      <View style={styles.weightCardHeader}>
+                        <View style={styles.weightBadgeRow}>
+                          <View style={[styles.weightPill, isBase ? styles.weightPillBase : (isAddl ? styles.weightPillAddl : styles.weightPillDyn)]}>
+                            <Text style={styles.weightPillText}>
+                              {rate.WEIGHT} kg {isBase ? '(Base)' : isAddl ? '(Addl 0.5kg)' : ''}
+                            </Text>
+                          </View>
+                          <Text style={styles.weightUidText}>UID: {uid}</Text>
+                        </View>
+                        <TouchableOpacity
+                          style={styles.removeWeightBtn}
+                          onPress={() => removeWeightBracket(uid)}
+                        >
+                          <Icon name="trash-can" size={14} color="#ef4444" />
+                        </TouchableOpacity>
+                      </View>
+
+                      {/* Zone Rate Input Cards */}
+                      {isSimplified ? (
+                        <View style={styles.simplifiedGrid}>
+                          {SIMPLIFIED_ZONES.map(sz => {
+                            const currentVal = rate[`Z${sz.zones[0]}`] != null ? String(rate[`Z${sz.zones[0]}`]) : '';
+                            return (
+                              <View key={sz.label} style={styles.simplifiedZoneCell}>
+                                <View style={[styles.zoneTag, { backgroundColor: sz.badgeBg }]}>
+                                  <Text style={[styles.zoneTagText, { color: sz.badgeColor }]}>{sz.label}</Text>
+                                  <Text style={styles.zoneTagSub}>(Z{sz.zones.join(', Z')})</Text>
+                                </View>
+                                <View style={styles.zoneInputWrap}>
+                                  <Text style={styles.rupeeSymbol}>₹</Text>
+                                  <TextInput
+                                    style={styles.rateNumberInput}
+                                    value={currentVal}
+                                    placeholder="0"
+                                    placeholderTextColor="#94a3b8"
+                                    keyboardType="numeric"
+                                    onChangeText={val => handleRateFieldChange(uid, 'SIMPLIFIED_ZONE', { zones: sz.zones, rate: val })}
+                                  />
+                                </View>
+                              </View>
+                            );
+                          })}
+                        </View>
+                      ) : (
+                        <View style={styles.standardGrid}>
+                          {Array.from({ length: 14 }, (_, i) => i + 1).map(zNum => {
+                            const zKey = `Z${zNum}`;
+                            const currentVal = rate[zKey] != null ? String(rate[zKey]) : '';
+                            return (
+                              <View key={zKey} style={styles.standardZoneCell}>
+                                <Text style={styles.standardZoneLabel}>Z{zNum}</Text>
+                                <View style={styles.standardInputWrap}>
+                                  <Text style={styles.rupeeSymbolSmall}>₹</Text>
+                                  <TextInput
+                                    style={styles.standardRateInput}
+                                    value={currentVal}
+                                    placeholder="0"
+                                    placeholderTextColor="#94a3b8"
+                                    keyboardType="numeric"
+                                    onChangeText={val => handleRateFieldChange(uid, zKey, val)}
+                                  />
+                                </View>
+                              </View>
+                            );
+                          })}
+                        </View>
+                      )}
+                    </View>
+                  );
+                })}
+              </View>
+            </View>
+          );
+        })}
+
+        {/* Bottom Save Bar */}
+        <View style={styles.rateCardBottomBar}>
+          <Button
+            variant="secondary"
+            size="md"
+            onPress={cancelEditMode}
+          >
+            Discard Changes
+          </Button>
+          <Button
+            variant="primary"
+            size="md"
+            icon="check"
+            loading={saving}
+            onPress={saveRates}
+          >
+            Save All Rates ({rateRows.length} Tiers)
+          </Button>
+        </View>
+      </View>
+    );
+  };
+
+  const renderRateCard = () => {
+    if (!selected) return null;
+    return rateMode === 'EDIT' ? renderRateCardEdit() : renderRateCardView();
+  };
+
   const renderDetails = () => {
     if (!selected) return <View style={styles.empty}><Text style={styles.emptyText}>Select an item to view details.</Text></View>;
-    if (activeTile === 'registrations') return <View style={styles.detailCard}><Text style={styles.detailHeading}>{displayValue(selected.USER || selected.EMAIL)}</Text>{Object.entries(selected).filter(([key]) => !['PASS', 'RESET_TOKEN', 'id', 'created', 'updated'].includes(key)).map(([key, value]) => <View style={styles.detailPair} key={key}><Text style={styles.detailKey}>{key}</Text><Text style={styles.detailValue}>{displayValue(value)}</Text></View>)}{can(role, 'ADMIN') && <View style={styles.formActions}><TouchableOpacity style={styles.dangerButton} onPress={async () => { try { await apiCall('/api/declineRegistration', { record_id: selected.id }); setMessage('Registration declined.'); await reload(); setSelected(null); } catch (e) { setMessage(e.message); } }}><Text style={styles.dangerText}>Decline</Text></TouchableOpacity><TouchableOpacity style={styles.primaryButton} onPress={async () => { try { const sudoToken = await getSudoToken(); const fields = { ...selected }; delete fields.id; delete fields.created; delete fields.updated; delete fields.PASS; delete fields.RESET_TOKEN; await apiCall('/api/approveRegistration', { record_id: selected.id, sudo_token: sudoToken, fields }); setMessage('Registration approved.'); await reload(); setSelected(null); } catch (e) { setMessage(e.message); } }}><Text style={styles.primaryText}>Quick approve</Text></TouchableOpacity></View>}</View>;
-    if (activeTile === 'attendance' || activeTile === 'shifts') return <View style={styles.detailCard}><Text style={styles.detailHeading}>🧑‍💼 {displayValue(selected.STAFF_NAME || selected.STAFF_CODE)}</Text><Text style={styles.detailDescription}>{displayValue(selected.BRANCH)} · {activeTile === 'shifts' ? 'Shifts & leaves' : 'Today attendance'}</Text><TouchableOpacity style={styles.primaryButton} onPress={() => startForm(selected)}><Text style={styles.primaryText}>{activeTile === 'shifts' ? 'Record shift / leave' : 'Record attendance'}</Text></TouchableOpacity></View>;
-    if (activeTile === 'users') return <View style={styles.detailCard}><View style={styles.detailHeader}><Text style={styles.detailHeading}>{displayValue(selected.USER)}</Text><View style={styles.headerButtons}>{can(role, 'ADMIN') && <TouchableOpacity style={styles.smallButton} onPress={() => startForm(selected)}><Text style={styles.smallButtonText}>Edit</Text></TouchableOpacity>}{can(role, 'MASTER') && <TouchableOpacity style={styles.dangerButton} onPress={() => deleteRecord(selected)}><Text style={styles.dangerText}>Delete</Text></TouchableOpacity>}</View></View>{Object.entries(selected).filter(([key]) => !['PASS', 'RESET_TOKEN', 'id', 'created', 'updated'].includes(key)).map(([key, value]) => <View style={styles.detailPair} key={key}><Text style={styles.detailKey}>{key}</Text><Text style={styles.detailValue}>{displayValue(value)}</Text></View>)}{can(role, 'ADMIN') && selected.USER !== user?.USER && <TouchableOpacity style={styles.secondaryButton} onPress={async () => { try { const sudoToken = await getSudoToken(); const status = selected.STATUS === 'ACTIVE' ? 'INACTIVE' : 'ACTIVE'; await apiCall('/api/adminUpdateUser', { username: selected.USER, sudo_token: sudoToken, fields: { STATUS: status, CASCADED_BLOCK: false } }, 'PATCH'); setMessage(`User ${status.toLowerCase()}.`); await reload(); } catch (e) { setMessage(e.message); } }}><Text style={styles.secondaryText}>{selected.STATUS === 'ACTIVE' ? 'Deactivate user' : 'Activate user'}</Text></TouchableOpacity>}</View>;
-    if (activeTile === 'clients' && editingRates) return <View style={styles.detailCard}><View style={styles.detailHeader}><Text style={styles.detailHeading}>Rates: {selected.CODE}</Text><Button variant="secondary" size="sm" onPress={() => setEditingRates(false)}>Back</Button></View>{rateRows.map((rate, index) => <View key={`${rate.UID || index}`} style={styles.rateRow}><TextInput style={[styles.input, styles.rateInput]} value={String(rate.MODE || '')} placeholder="MODE" onChangeText={value => setRateRows(rows => rows.map((row, i) => i === index ? { ...row, MODE: value } : row))} autoCapitalize="characters" /><TextInput style={[styles.input, styles.rateInput]} value={String(rate.WEIGHT || '')} placeholder="WEIGHT" onChangeText={value => setRateRows(rows => rows.map((row, i) => i === index ? { ...row, WEIGHT: value } : row))} /><TextInput style={[styles.input, styles.rateInput]} value={String(rate.Z1 || '')} placeholder="Z1" onChangeText={value => setRateRows(rows => rows.map((row, i) => i === index ? { ...row, Z1: value } : row))} keyboardType="numeric" /><TouchableOpacity style={styles.dangerSmall} onPress={() => setRateRows(rows => rows.filter((_, i) => i !== index))}><Text style={styles.dangerText}>×</Text></TouchableOpacity></View>)}<View style={styles.formActions}><Button variant="secondary" size="sm" icon="plus" onPress={() => setRateRows(rows => [...rows, { CODE: selected.CODE, MODE: 'EXPRESS', WEIGHT: '0.5', Z1: '' }])}>Add rate</Button><Button variant="primary" size="sm" icon="check" loading={saving} onPress={saveRates}>Save all rates</Button></View></View>;
-    if (activeTile === 'services') return <View style={styles.detailCard}>
-      <Text style={styles.detailHeading}>{selected.icon} {selected.name}</Text>
-      <Text style={styles.detailDescription}>{selected.desc}</Text>
-      <Text style={styles.detailRow}>Status: {displayValue(selected.status)}{selected.latency_ms != null ? ` · ${selected.latency_ms}ms` : ''}</Text>
-      <View style={styles.serviceActions}>
-        <TouchableOpacity style={styles.secondaryButton} onPress={() => runServiceAction('ping')} disabled={saving}><Text style={styles.secondaryText}>Ping</Text></TouchableOpacity>
-        {selected.id === 'tracking' && <TouchableOpacity style={styles.secondaryButton} onPress={() => runServiceAction('worker')} disabled={saving}><Text style={styles.secondaryText}>⚡ Run worker</Text></TouchableOpacity>}
-        {(selected.id === 'render' || selected.id === 'whatsapp') && <TouchableOpacity style={styles.secondaryButton} onPress={() => runServiceAction('restart')} disabled={saving}><Text style={styles.secondaryText}>Restart</Text></TouchableOpacity>}
-        {selected.id === 'whatsapp' && <><TouchableOpacity style={styles.secondaryButton} onPress={() => runServiceAction('waStatus')} disabled={saving}><Text style={styles.secondaryText}>WA status</Text></TouchableOpacity><TouchableOpacity style={styles.dangerButton} onPress={() => runServiceAction('waLogout')} disabled={saving}><Text style={styles.dangerText}>WA logout</Text></TouchableOpacity></>}
-        {selected.id === 'managerio' && <TouchableOpacity style={styles.secondaryButton} onPress={() => runServiceAction('managerToggle')} disabled={saving}><Text style={styles.secondaryText}>{selected.enabled ? 'Pause sync' : 'Enable sync'}</Text></TouchableOpacity>}
-        <TouchableOpacity style={styles.secondaryButton} onPress={loadServiceLogs} disabled={serviceLogLoading}><Text style={styles.secondaryText}>{serviceLogLoading ? 'Loading…' : 'View logs'}</Text></TouchableOpacity>
-        <TouchableOpacity style={styles.secondaryButton} onPress={() => openTile('services')}><Text style={styles.secondaryText}>Refresh statuses</Text></TouchableOpacity>
-      </View>
-      {serviceLog ? <ScrollView style={styles.serviceLog}><Text style={styles.serviceLogText}>{JSON.stringify(serviceLog, null, 2)}</Text></ScrollView> : null}
-    </View>;
+    if (activeTile === 'clients' && editingRates) {
+      return renderRateCard();
+    }
+    if (activeTile === 'registrations') {
+      return (
+        <View style={styles.detailCard}>
+          <Text style={styles.detailHeading}>{displayValue(selected.USER || selected.EMAIL)}</Text>
+          {Object.entries(selected).filter(([key]) => !['PASS', 'RESET_TOKEN', 'id', 'created', 'updated'].includes(key)).map(([key, value]) => (
+            <View style={styles.detailPair} key={key}>
+              <Text style={styles.detailKey}>{key}</Text>
+              <Text style={styles.detailValue}>{displayValue(value)}</Text>
+            </View>
+          ))}
+          {can(role, 'ADMIN') && (
+            <View style={styles.formActions}>
+              <Button
+                variant="danger"
+                size="md"
+                onPress={async () => {
+                  try {
+                    await apiCall('/api/declineRegistration', { record_id: selected.id });
+                    setMessage('Registration declined.');
+                    await reload();
+                    setSelected(null);
+                  } catch (e) {
+                    setMessage(e.message);
+                  }
+                }}
+              >
+                Decline
+              </Button>
+              <Button
+                variant="primary"
+                size="md"
+                icon="check"
+                onPress={async () => {
+                  try {
+                    const sudoToken = await getSudoToken();
+                    const fields = { ...selected };
+                    delete fields.id; delete fields.created; delete fields.updated; delete fields.PASS; delete fields.RESET_TOKEN;
+                    await apiCall('/api/approveRegistration', { record_id: selected.id, sudo_token: sudoToken, fields });
+                    setMessage('Registration approved.');
+                    await reload();
+                    setSelected(null);
+                  } catch (e) {
+                    setMessage(e.message);
+                  }
+                }}
+              >
+                Quick approve
+              </Button>
+            </View>
+          )}
+        </View>
+      );
+    }
+    if (activeTile === 'attendance' || activeTile === 'shifts') {
+      return (
+        <View style={styles.detailCard}>
+          <View style={styles.detailHeaderRow}>
+            <GradientGlyph name="account-multiple" size={30} colors={['#f59e0b', '#d97706']} />
+            <View style={styles.detailHeaderText}>
+              <Text style={styles.detailHeading}>{displayValue(selected.STAFF_NAME || selected.STAFF_CODE)}</Text>
+              <Text style={styles.detailDescription}>{displayValue(selected.BRANCH)} · {activeTile === 'shifts' ? 'Shifts & leaves' : 'Today attendance'}</Text>
+            </View>
+          </View>
+          <Button
+            variant="primary"
+            size="md"
+            icon="pen-to-square"
+            onPress={() => startForm(selected)}
+          >
+            {activeTile === 'shifts' ? 'Record shift / leave' : 'Record attendance'}
+          </Button>
+        </View>
+      );
+    }
+    if (activeTile === 'services') {
+      return (
+        <View style={styles.detailCard}>
+          <View style={styles.detailHeaderRow}>
+            <GradientGlyph name={selected.icon} size={30} colors={[ADMIN.from, ADMIN.to]} />
+            <View style={styles.detailHeaderText}>
+              <Text style={styles.detailHeading}>{selected.name}</Text>
+              <Text style={styles.detailDescription}>{selected.desc}</Text>
+            </View>
+          </View>
+          <Text style={styles.detailRow}>Status: {displayValue(selected.status)}{selected.latency_ms != null ? ` · ${selected.latency_ms}ms` : ''}</Text>
+          <View style={styles.serviceActions}>
+            <Button variant="secondary" size="sm" onPress={() => runServiceAction('ping')} disabled={saving}>Ping</Button>
+            {selected.id === 'tracking' && <Button variant="secondary" size="sm" onPress={() => runServiceAction('worker')} disabled={saving}>Run worker</Button>}
+            {(selected.id === 'render' || selected.id === 'whatsapp') && <Button variant="secondary" size="sm" onPress={() => runServiceAction('restart')} disabled={saving}>Restart</Button>}
+            {selected.id === 'whatsapp' && (
+              <>
+                <Button variant="secondary" size="sm" onPress={() => runServiceAction('waStatus')} disabled={saving}>WA status</Button>
+                <Button variant="danger" size="sm" onPress={() => runServiceAction('waLogout')} disabled={saving}>WA logout</Button>
+              </>
+            )}
+            <Button variant="secondary" size="sm" onPress={loadServiceLogs} disabled={serviceLogLoading}>{serviceLogLoading ? 'Loading…' : 'View logs'}</Button>
+            <Button variant="secondary" size="sm" onPress={() => openTile('services')}>Refresh statuses</Button>
+          </View>
+          {serviceLog ? <ScrollView style={styles.serviceLog}><Text style={styles.serviceLogText}>{JSON.stringify(serviceLog, null, 2)}</Text></ScrollView> : null}
+        </View>
+      );
+    }
     if (activeTile === 'clients') return renderClientDetails();
-    return <View style={styles.detailCard}><View style={styles.detailHeader}><Text style={styles.detailHeading}>{displayValue(keyFor(activeTile, selected))}</Text>{FORM_FIELDS[activeTile] && can(role, activeTile === 'clients' || activeTile === 'branches' || activeTile === 'staff' || activeTile === 'holidays' || activeTile === 'users' ? 'ADMIN' : 'MASTER') && <TouchableOpacity style={styles.smallButton} onPress={() => startForm(selected)}><Text style={styles.smallButtonText}>Edit</Text></TouchableOpacity>}</View>{Object.entries(selected).filter(([key]) => !['id', 'created', 'updated'].includes(key)).map(([key, value]) => <View style={styles.detailPair} key={key}><Text style={styles.detailKey}>{key}</Text><Text style={styles.detailValue}>{displayValue(value)}</Text></View>)}{FORM_FIELDS[activeTile] && can(role, activeTile === 'users' || activeTile === 'clients' || activeTile === 'staff' || activeTile === 'holidays' ? 'ADMIN' : 'MASTER') && <TouchableOpacity style={styles.dangerButton} onPress={() => deleteRecord(selected)}><Text style={styles.dangerText}>Delete</Text></TouchableOpacity>}</View>;
+    if (activeTile === 'branches') return renderBranchDetails();
+    if (activeTile === 'users') return renderUserDetails();
+    if (activeTile === 'carriers') return renderCarrierDetails();
+    return (
+      <View style={styles.detailCard}>
+        <View style={styles.detailHeader}>
+          <Text style={styles.detailHeading} numberOfLines={1}>{displayValue(keyFor(activeTile, selected))}</Text>
+          <View style={styles.headerButtons}>
+            {FORM_FIELDS[activeTile] && can(role, activeTile === 'clients' || activeTile === 'branches' || activeTile === 'staff' || activeTile === 'holidays' || activeTile === 'users' ? 'ADMIN' : 'MASTER') && (
+              <Button variant="secondary" size="sm" icon="pen-to-square" onPress={() => startForm(selected)}>
+                Edit
+              </Button>
+            )}
+            {FORM_FIELDS[activeTile] && can(role, activeTile === 'users' || activeTile === 'clients' || activeTile === 'staff' || activeTile === 'holidays' ? 'ADMIN' : 'MASTER') && (
+              <Button variant="danger" size="sm" icon="trash-can" onPress={() => deleteRecord(selected)}>
+                Delete
+              </Button>
+            )}
+          </View>
+        </View>
+        {Object.entries(selected).filter(([key]) => !SENSITIVE_OR_INTERNAL_KEYS.includes(key)).map(([key, value]) => (
+          <View style={styles.detailPair} key={key}>
+            <Text style={styles.detailKey}>{humanizeFieldLabel(key)}</Text>
+            <Text style={styles.detailValue}>{formatFieldValue(key, value)}</Text>
+          </View>
+        ))}
+      </View>
+    );
+  };
+
+  const renderUserDetails = () => {
+    const u = selected;
+    if (!u) return null;
+    const is2faActive = u.IS_TOTP_ENABLED === true || u.IS_TOTP_ENABLED === 'true' || u.IS_TOTP_ENABLED === 1 || u.IS_TOTP_ENABLED === '1';
+    const isCascadedBlocked = u.CASCADED_BLOCK === true || u.CASCADED_BLOCK === 'true' || u.CASCADED_BLOCK === 1 || u.CASCADED_BLOCK === '1';
+
+    return (
+      <View style={styles.detailCard}>
+        {/* User Detail Header */}
+        <View style={styles.detailHeader}>
+          <View style={styles.detailHeaderText}>
+            <Text style={styles.detailHeading} numberOfLines={1}>{u.NAME || u.USER}</Text>
+            <View style={styles.clientBadgeWrap}>
+              <Text style={[styles.badge, u.STATUS === 'ACTIVE' ? styles.good : styles.neutral]}>
+                {u.STATUS || 'ACTIVE'}
+              </Text>
+              <Text style={[styles.badge, styles.roleBadge]}>
+                {u.ROLE || 'CLIENT'}
+              </Text>
+              {u.BRANCH ? (
+                <Text style={[styles.badge, styles.branchBadge]}>
+                  {u.BRANCH}
+                </Text>
+              ) : null}
+              <Text style={[styles.badge, is2faActive ? styles.good : styles.neutral]}>
+                {is2faActive ? '2FA Active' : '2FA Off'}
+              </Text>
+            </View>
+          </View>
+          <View style={styles.headerButtons}>
+            {can(role, 'ADMIN') && (
+              <Button
+                variant="secondary"
+                size="sm"
+                icon="pen-to-square"
+                onPress={() => startForm(u)}
+              >
+                Edit
+              </Button>
+            )}
+            {can(role, 'ADMIN') && (
+              <Button
+                variant="danger"
+                size="sm"
+                icon="trash-can"
+                onPress={() => deleteRecord(u)}
+              >
+                Delete
+              </Button>
+            )}
+          </View>
+        </View>
+
+        {/* Section 1: Account & Profile */}
+        <View style={styles.clientSectionCard}>
+          <Text style={styles.sectionHeaderTitle}>Account & Profile</Text>
+          <View style={styles.clientGrid2}>
+            <View style={styles.clientGridItem}>
+              <Text style={styles.detailKey}>Username</Text>
+              <Text style={styles.detailValue}>{u.USER || '—'}</Text>
+            </View>
+            <View style={styles.clientGridItem}>
+              <Text style={styles.detailKey}>Full Name</Text>
+              <Text style={styles.detailValue}>{u.NAME || '—'}</Text>
+            </View>
+            <View style={styles.clientGridItem}>
+              <Text style={styles.detailKey}>Role</Text>
+              <Text style={styles.detailValue}>{u.ROLE || 'CLIENT'}</Text>
+            </View>
+            <View style={styles.clientGridItem}>
+              <Text style={styles.detailKey}>Status</Text>
+              <Text style={styles.detailValue}>{u.STATUS || 'ACTIVE'}</Text>
+            </View>
+          </View>
+        </View>
+
+        {/* Section 2: Contact & Access Control */}
+        <View style={[styles.clientSectionCard, { marginTop: 12 }]}>
+          <Text style={styles.sectionHeaderTitle}>Contact & Access Control</Text>
+          <View style={styles.clientGrid2}>
+            <View style={styles.clientGridItem}>
+              <Text style={styles.detailKey}>Email Address</Text>
+              <Text style={styles.detailValue}>{u.EMAIL || '—'}</Text>
+            </View>
+            <View style={styles.clientGridItem}>
+              <Text style={styles.detailKey}>Mobile Number</Text>
+              <Text style={styles.detailValue}>{u.MOBILE || '—'}</Text>
+            </View>
+            <View style={styles.clientGridItem}>
+              <Text style={styles.detailKey}>Assigned Branch</Text>
+              <Text style={styles.detailValue}>{u.BRANCH || '—'}</Text>
+            </View>
+            <View style={styles.clientGridItem}>
+              <Text style={styles.detailKey}>Client Code</Text>
+              <Text style={styles.detailValue}>{u.CODE || '—'}</Text>
+            </View>
+            <View style={styles.clientGridItem}>
+              <Text style={styles.detailKey}>Column Filter</Text>
+              <Text style={styles.detailValue}>{u.COL_FILTER || '—'}</Text>
+            </View>
+            <View style={styles.clientGridItem}>
+              <Text style={styles.detailKey}>Filter Value</Text>
+              <Text style={styles.detailValue}>{u.FILTER_VALUE || '—'}</Text>
+            </View>
+          </View>
+        </View>
+
+        {/* Section 3: Security & 2FA */}
+        <View style={[styles.clientSectionCard, { marginTop: 12 }]}>
+          <Text style={styles.sectionHeaderTitle}>Security & Audit</Text>
+          <View style={styles.clientGrid2}>
+            <View style={styles.clientGridItem}>
+              <Text style={styles.detailKey}>Two-Factor Auth (2FA)</Text>
+              <Text style={[styles.detailValue, { fontWeight: '700', color: is2faActive ? '#166534' : '#64748b' }]}>
+                {is2faActive ? 'Enabled (2FA Active)' : 'Disabled'}
+              </Text>
+            </View>
+            <View style={styles.clientGridItem}>
+              <Text style={styles.detailKey}>Cascaded Block</Text>
+              <Text style={styles.detailValue}>{isCascadedBlocked ? 'Blocked (Cascaded)' : 'No'}</Text>
+            </View>
+            {(u.created || u.created_at) ? (
+              <View style={styles.clientGridItem}>
+                <Text style={styles.detailKey}>Created At</Text>
+                <Text style={styles.detailValue}>{fmtDate(u.created || u.created_at, 'full')}</Text>
+              </View>
+            ) : null}
+            {(u.updated || u.updated_at) ? (
+              <View style={styles.clientGridItem}>
+                <Text style={styles.detailKey}>Updated At</Text>
+                <Text style={styles.detailValue}>{fmtDate(u.updated || u.updated_at, 'full')}</Text>
+              </View>
+            ) : null}
+          </View>
+        </View>
+      </View>
+    );
+  };
+
+  const renderUserForm = () => {
+    return (
+      <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={styles.formWrap}>
+        <ScrollView
+          keyboardShouldPersistTaps="handled"
+          contentContainerStyle={{ paddingBottom: 60 }}
+          automaticallyAdjustKeyboardInsets={true}
+        >
+          <View style={styles.formSectionCard}>
+            <Text style={styles.sectionHeaderTitle}>{selected ? 'Edit User' : 'New User'}</Text>
+            <View style={styles.formRow2}>
+              <View style={styles.formCol}>
+                <Text style={styles.fieldLabel}>Username*</Text>
+                <TextInput
+                  style={[styles.input, selected && styles.readOnlyInput]}
+                  value={String(form.USER || '')}
+                  onChangeText={val => setForm(c => ({ ...c, USER: val }))}
+                  placeholder="e.g. john_doe"
+                  autoCapitalize="none"
+                  editable={!selected}
+                />
+              </View>
+              <View style={styles.formCol}>
+                <Text style={styles.fieldLabel}>Full Name*</Text>
+                <TextInput
+                  style={styles.input}
+                  value={String(form.NAME || '')}
+                  onChangeText={val => setForm(c => ({ ...c, NAME: val }))}
+                  placeholder="e.g. John Doe"
+                  autoCapitalize="words"
+                />
+              </View>
+            </View>
+
+            <View style={styles.formRow2}>
+              <View style={styles.formCol}>
+                <Text style={styles.fieldLabel}>Email</Text>
+                <TextInput
+                  style={styles.input}
+                  value={String(form.EMAIL || '')}
+                  onChangeText={val => setForm(c => ({ ...c, EMAIL: val.trim().toLowerCase() }))}
+                  placeholder="user@example.com"
+                  keyboardType="email-address"
+                  autoCapitalize="none"
+                />
+              </View>
+              <View style={styles.formCol}>
+                <Text style={styles.fieldLabel}>Mobile (10/12 Digits)</Text>
+                <TextInput
+                  style={styles.input}
+                  value={String(form.MOBILE || '')}
+                  onChangeText={val => setForm(c => ({ ...c, MOBILE: val.replace(/[^0-9]/g, '') }))}
+                  placeholder="91XXXXXXXXXX"
+                  keyboardType="phone-pad"
+                  maxLength={12}
+                />
+              </View>
+            </View>
+
+            <View style={styles.formRow2}>
+              <View style={styles.formCol}>
+                <Dropdown
+                  label="Role*"
+                  value={form.ROLE || 'CLIENT'}
+                  options={assignableRoles}
+                  onChange={v => setForm(c => ({ ...c, ROLE: v }))}
+                />
+              </View>
+              <View style={styles.formCol}>
+                <Dropdown
+                  label="Status"
+                  value={form.STATUS || 'ACTIVE'}
+                  options={USER_STATUS_OPTIONS}
+                  onChange={v => setForm(c => ({ ...c, STATUS: v }))}
+                />
+              </View>
+            </View>
+
+            <View style={styles.formRow2}>
+              <View style={styles.formCol}>
+                <Text style={styles.fieldLabel}>Branch (3 Letters)</Text>
+                <TextInput
+                  style={styles.input}
+                  value={String(form.BRANCH || '')}
+                  onChangeText={val => setForm(c => ({ ...c, BRANCH: val.toUpperCase() }))}
+                  placeholder="e.g. DDN"
+                  maxLength={3}
+                  autoCapitalize="characters"
+                />
+              </View>
+              <View style={styles.formCol}>
+                <Text style={styles.fieldLabel}>Client Code (4 Letters)</Text>
+                <TextInput
+                  style={styles.input}
+                  value={String(form.CODE || '')}
+                  onChangeText={val => setForm(c => ({ ...c, CODE: val.toUpperCase() }))}
+                  placeholder="e.g. AGWL"
+                  maxLength={4}
+                  autoCapitalize="characters"
+                />
+              </View>
+            </View>
+
+            <View style={styles.formRow2}>
+              <View style={styles.formCol}>
+                <Text style={styles.fieldLabel}>Column Filter</Text>
+                <TextInput
+                  style={styles.input}
+                  value={String(form.COL_FILTER || '')}
+                  onChangeText={val => setForm(c => ({ ...c, COL_FILTER: val.toUpperCase() }))}
+                  placeholder="e.g. BRANCH or CODE"
+                  autoCapitalize="characters"
+                />
+              </View>
+              <View style={styles.formCol}>
+                <Text style={styles.fieldLabel}>Filter Value</Text>
+                <TextInput
+                  style={styles.input}
+                  value={String(form.FILTER_VALUE || '')}
+                  onChangeText={val => setForm(c => ({ ...c, FILTER_VALUE: val.toUpperCase() }))}
+                  placeholder="e.g. DDN or AGWL"
+                  autoCapitalize="characters"
+                />
+              </View>
+            </View>
+          </View>
+          <View style={styles.formActions}>
+            <Button
+              variant="secondary"
+              size="md"
+              onPress={() => {
+                setShowForm(false);
+                if (!selected) setMobileDetailVisible(false);
+              }}
+            >
+              Cancel
+            </Button>
+            <Button variant="primary" size="md" icon="check" loading={saving} onPress={saveRecord}>
+              Save User
+            </Button>
+          </View>
+        </ScrollView>
+      </KeyboardAvoidingView>
+    );
+  };
+
+  const renderBranchDetails = () => {
+    if (!selected) return <View style={styles.empty}><Text style={styles.emptyText}>Select a branch to view details.</Text></View>;
+    const b = selected;
+    const isOverLimit = b.STATUS === 'Over Limit' || b.STATUS === 'OVER_LIMIT';
+    const isInactiveOrClosed = b.BRANCH_STATUS === 'Inactive' || b.BRANCH_STATUS === 'Closed' || b.STATUS === 'Inactive' || b.STATUS === 'Closed';
+    const statusStyle = isInactiveOrClosed ? styles.dangerBadge : (isOverLimit ? styles.warningBadge : styles.good);
+
+    return (
+      <View style={styles.clientDetailWrap}>
+        {/* Header Card */}
+        <View style={styles.clientHeaderCard}>
+          <View style={styles.clientHeaderRow}>
+            <View style={{ flex: 1 }}>
+              <Text style={styles.clientTitle}>{displayValue(b.BRANCH_NAME || b.BRANCH_CODE)}</Text>
+              <Text style={styles.clientSubtitle}>Code: <Text style={styles.clientCodeText}>{b.BRANCH_CODE || '—'}</Text> · City: {b.BRANCH_CITY || '—'}</Text>
+            </View>
+            <View style={styles.clientBadgeWrap}>
+              <Text style={[styles.badge, statusStyle]}>
+                {b.STATUS || b.BRANCH_STATUS || 'Active'}
+              </Text>
+              {b.BRANCH_MANAGER ? (
+                <Text style={[styles.badge, styles.branchBadge]}>
+                  Mgr: {b.BRANCH_MANAGER}
+                </Text>
+              ) : null}
+            </View>
+          </View>
+
+          {/* Action buttons */}
+          <View style={styles.clientActionRow}>
+            {can(role, 'ADMIN') && (
+              <Button
+                variant="primary"
+                size="sm"
+                icon="pen-to-square"
+                onPress={() => startForm(b)}
+              >
+                Edit Branch
+              </Button>
+            )}
+            {can(role, 'ADMIN') && (
+              <Button
+                variant="danger"
+                size="sm"
+                icon="trash-can"
+                onPress={() => deleteRecord(b)}
+              >
+                Delete
+              </Button>
+            )}
+          </View>
+        </View>
+
+        {/* Section 1: Overview & Management */}
+        <View style={styles.clientSectionCard}>
+          <Text style={styles.sectionHeaderTitle}>Overview & Management</Text>
+          <View style={styles.clientGrid2}>
+            <View style={styles.clientGridItem}>
+              <Text style={styles.detailKey}>Branch Code</Text>
+              <Text style={styles.detailValue}>{b.BRANCH_CODE || '—'}</Text>
+            </View>
+            <View style={styles.clientGridItem}>
+              <Text style={styles.detailKey}>Branch Name</Text>
+              <Text style={styles.detailValue}>{b.BRANCH_NAME || '—'}</Text>
+            </View>
+            <View style={styles.clientGridItem}>
+              <Text style={styles.detailKey}>Branch Manager</Text>
+              <Text style={styles.detailValue}>{b.BRANCH_MANAGER || '—'}</Text>
+            </View>
+            <View style={styles.clientGridItem}>
+              <Text style={styles.detailKey}>Manager Phone</Text>
+              <Text style={styles.detailValue}>{b.BRANCH_MANAGER_PHONE || '—'}</Text>
+            </View>
+            <View style={styles.clientGridItem}>
+              <Text style={styles.detailKey}>Branch Mobile</Text>
+              <Text style={styles.detailValue}>{b.BRANCH_MOBILE || '—'}</Text>
+            </View>
+            <View style={styles.clientGridItem}>
+              <Text style={styles.detailKey}>Branch Email</Text>
+              <Text style={styles.detailValue}>{b.BRANCH_EMAIL || '—'}</Text>
+            </View>
+            <View style={styles.clientGridItem}>
+              <Text style={styles.detailKey}>Operating Hours</Text>
+              <Text style={styles.detailValue}>{(b.BRANCH_OPEN_TIME || '09:00') + ' – ' + (b.BRANCH_CLOSE_TIME || '20:00')}</Text>
+            </View>
+            <View style={styles.clientGridItem}>
+              <Text style={styles.detailKey}>Configured Status</Text>
+              <Text style={styles.detailValue}>{b.BRANCH_STATUS || 'Active'}</Text>
+            </View>
+          </View>
+        </View>
+
+        {/* Section 2: Location & Tax Registration */}
+        <View style={styles.clientSectionCard}>
+          <Text style={styles.sectionHeaderTitle}>Location & Tax Registration</Text>
+          <View style={styles.detailPair}>
+            <Text style={styles.detailKey}>Address</Text>
+            <Text style={styles.detailValue}>{b.BRANCH_ADDRESS || '—'}</Text>
+          </View>
+          <View style={styles.detailPair}>
+            <Text style={styles.detailKey}>Landmark</Text>
+            <Text style={styles.detailValue}>{b.BRANCH_LANDMARK || '—'}</Text>
+          </View>
+          <View style={styles.clientGrid2}>
+            <View style={styles.clientGridItem}>
+              <Text style={styles.detailKey}>Pincode</Text>
+              <Text style={styles.detailValue}>{b.BRANCH_PINCODE || '—'}</Text>
+            </View>
+            <View style={styles.clientGridItem}>
+              <Text style={styles.detailKey}>City / State</Text>
+              <Text style={styles.detailValue}>{[b.BRANCH_CITY, b.BRANCH_STATE].filter(Boolean).join(', ') || '—'} {b.CODE_STATE ? `(${b.CODE_STATE})` : ''}</Text>
+            </View>
+            <View style={styles.clientGridItem}>
+              <Text style={styles.detailKey}>GSTIN</Text>
+              <Text style={styles.detailValue}>{b.BRANCH_GSTIN || '—'}</Text>
+            </View>
+            <View style={styles.clientGridItem}>
+              <Text style={styles.detailKey}>GST Code</Text>
+              <Text style={styles.detailValue}>{b.GST_CODE || '—'}</Text>
+            </View>
+            <View style={styles.clientGridItem}>
+              <Text style={styles.detailKey}>PAN</Text>
+              <Text style={styles.detailValue}>{b.BRANCH_PAN || '—'}</Text>
+            </View>
+            <View style={styles.clientGridItem}>
+              <Text style={styles.detailKey}>GPS Coordinates</Text>
+              <Text style={styles.detailValue}>{b.BRANCH_GEO_TEG || '—'}</Text>
+            </View>
+            {b.BRANCH_GEO_TEG ? (
+              <View style={styles.clientGridItemFull}>
+                <Text style={styles.detailKey}>Address from Coordinates</Text>
+                <Text style={styles.detailValue}>{resolvedGeoAddress || 'Resolving coordinates…'}</Text>
+                {resolvedGeoAddress ? (
+                  <View style={styles.gpsAddressCard}>
+                    <Text style={styles.gpsAddressLabel}>📍 Live Reverse Geocoded Address</Text>
+                    <Text style={styles.gpsAddressText}>{resolvedGeoAddress}</Text>
+                  </View>
+                ) : null}
+              </View>
+            ) : null}
+          </View>
+        </View>
+
+        {/* Section 3: Credit Exposure & Limits */}
+        <View style={styles.clientSectionCard}>
+          <Text style={styles.sectionHeaderTitle}>Credit Exposure & Limits</Text>
+          <View style={styles.chargeGrid}>
+            <View style={styles.chargePill}>
+              <Text style={styles.chargeLabel}>Credit Limit</Text>
+              <Text style={styles.chargeValue}>₹{Number(b.CREDIT_LIMIT || 0).toLocaleString()}</Text>
+            </View>
+            <View style={styles.chargePill}>
+              <Text style={styles.chargeLabel}>Cross Limit</Text>
+              <Text style={styles.chargeValue}>₹{Number(b.CROSS_LIMIT || 0).toLocaleString()}</Text>
+            </View>
+            <View style={styles.chargePill}>
+              <Text style={styles.chargeLabel}>Used Limit</Text>
+              <Text style={styles.chargeValue}>₹{Number(b.USED_LIMIT || 0).toLocaleString()}</Text>
+            </View>
+            <View style={styles.chargePill}>
+              <Text style={styles.chargeLabel}>Unbilled Usage</Text>
+              <Text style={styles.chargeValue}>₹{Number(b.UNBILLED_USAGE || 0).toLocaleString()}</Text>
+            </View>
+            <View style={styles.chargePill}>
+              <Text style={styles.chargeLabel}>Crossover Balance</Text>
+              <Text style={styles.chargeValue}>₹{Number(b.CROSSOVER || 0).toLocaleString()}</Text>
+            </View>
+            <View style={styles.chargePill}>
+              <Text style={styles.chargeLabel}>Operational Status</Text>
+              <Text style={[styles.chargeValue, { color: isInactiveOrClosed ? '#b91c1c' : '#166534' }]}>{b.STATUS || b.BRANCH_STATUS || 'Active'}</Text>
+            </View>
+          </View>
+        </View>
+
+        {/* Section 4: Banking & pyacc Integration */}
+        <View style={styles.clientSectionCard}>
+          <Text style={styles.sectionHeaderTitle}>Banking & pyacc Integration</Text>
+          <View style={styles.clientGrid2}>
+            <View style={styles.clientGridItem}>
+              <Text style={styles.detailKey}>Bank Name</Text>
+              <Text style={styles.detailValue}>{b.BRANCH_BANK_NAME || '—'}</Text>
+            </View>
+            <View style={styles.clientGridItem}>
+              <Text style={styles.detailKey}>Account Number</Text>
+              <Text style={styles.detailValue}>{b.BRANCH_BANK_AC || '—'}</Text>
+            </View>
+            <View style={styles.clientGridItem}>
+              <Text style={styles.detailKey}>IFSC Code</Text>
+              <Text style={styles.detailValue}>{b.BRANCH_IFSC || '—'}</Text>
+            </View>
+            <View style={styles.clientGridItem}>
+              <Text style={styles.detailKey}>UPI ID</Text>
+              <Text style={styles.detailValue}>{b.BRANCH_UPI || '—'}</Text>
+            </View>
+            <View style={styles.clientGridItem}>
+              <Text style={styles.detailKey}>UPI Account Name</Text>
+              <Text style={styles.detailValue}>{b.BRANCH_UPI_NAME || '—'}</Text>
+            </View>
+            <View style={styles.clientGridItem}>
+              <Text style={styles.detailKey}>Counter Cash in Hand</Text>
+              <Text style={[styles.detailValue, { fontWeight: '800', color: COLORS.primary }]}>₹{Number(b.CASH_IN_HAND || 0).toLocaleString()}</Text>
+            </View>
+            {b.ENTITY_ID ? (
+              <View style={styles.clientGridItem}>
+                <Text style={styles.detailKey}>Accounting Entity ID</Text>
+                <Text style={styles.detailValue}>#{b.ENTITY_ID}</Text>
+              </View>
+            ) : null}
+            {b.BANK_AC_ID ? (
+              <View style={styles.clientGridItem}>
+                <Text style={styles.detailKey}>Bank Account ID</Text>
+                <Text style={styles.detailValue}>#{b.BANK_AC_ID}</Text>
+              </View>
+            ) : null}
+            {b.CASH_AC_ID ? (
+              <View style={styles.clientGridItem}>
+                <Text style={styles.detailKey}>Cash Account ID</Text>
+                <Text style={styles.detailValue}>#{b.CASH_AC_ID}</Text>
+              </View>
+            ) : null}
+            {(b.created || b.created_at) ? (
+              <View style={styles.clientGridItem}>
+                <Text style={styles.detailKey}>Created At</Text>
+                <Text style={styles.detailValue}>{fmtDate(b.created || b.created_at, 'full')}</Text>
+              </View>
+            ) : null}
+            {(b.updated || b.updated_at) ? (
+              <View style={styles.clientGridItem}>
+                <Text style={styles.detailKey}>Updated At</Text>
+                <Text style={styles.detailValue}>{fmtDate(b.updated || b.updated_at, 'full')}</Text>
+              </View>
+            ) : null}
+          </View>
+        </View>
+      </View>
+    );
+  };
+
+  const renderCarrierDetails = () => {
+    if (!selected) return <View style={styles.empty}><Text style={styles.emptyText}>Select a carrier to view details.</Text></View>;
+    const c = selected;
+    const isRcm = c.IS_RCM === 'Y' || c.IS_RCM === true;
+    const accountCode = c.ACCOUNT_CODE || '—';
+
+    return (
+      <View style={styles.clientDetailWrap}>
+        {/* Header Card */}
+        <View style={styles.clientHeaderCard}>
+          <View style={styles.clientHeaderRow}>
+            <View style={{ flex: 1 }}>
+              <Text style={styles.clientTitle}>{displayValue(c.COMPANY_NAME || c.COMPANY_CODE)}</Text>
+              <Text style={styles.clientSubtitle}>Code: <Text style={styles.clientCodeText}>{c.COMPANY_CODE || '—'}</Text> · City: {c.COMPANY_CITY || '—'}</Text>
+            </View>
+            <View style={styles.clientBadgeWrap}>
+              {c.ACCOUNT_CODE ? (
+                <Text style={[styles.badge, { backgroundColor: '#f3e8ff', color: '#7e22ce', borderColor: '#d8b4fe' }]}>
+                  A/P #{c.ACCOUNT_CODE}
+                </Text>
+              ) : null}
+              {isRcm ? (
+                <Text style={[styles.badge, styles.warningBadge]}>
+                  RCM
+                </Text>
+              ) : null}
+              {c.GSTIN ? (
+                <Text style={[styles.badge, styles.good]}>
+                  GSTIN Reg.
+                </Text>
+              ) : null}
+            </View>
+          </View>
+
+          {/* Action buttons */}
+          <View style={styles.clientActionRow}>
+            {can(role, 'ADMIN') && (
+              <Button
+                variant="primary"
+                size="sm"
+                icon="pen-to-square"
+                onPress={() => startForm(c)}
+              >
+                Edit Carrier
+              </Button>
+            )}
+            {can(role, 'MASTER') && (
+              <Button
+                variant="danger"
+                size="sm"
+                icon="trash-can"
+                onPress={() => deleteRecord(c)}
+              >
+                Delete
+              </Button>
+            )}
+          </View>
+        </View>
+
+        {/* Section 1: Company Profile & Transport */}
+        <View style={styles.clientSectionCard}>
+          <Text style={styles.sectionHeaderTitle}>Company Profile & Transport</Text>
+          <View style={styles.clientGrid2}>
+            <View style={styles.clientGridItem}>
+              <Text style={styles.detailKey}>Company Code</Text>
+              <Text style={styles.detailValue}>{c.COMPANY_CODE || '—'}</Text>
+            </View>
+            <View style={styles.clientGridItem}>
+              <Text style={styles.detailKey}>Company Name</Text>
+              <Text style={styles.detailValue}>{c.COMPANY_NAME || '—'}</Text>
+            </View>
+            <View style={styles.clientGridItem}>
+              <Text style={styles.detailKey}>GSTIN</Text>
+              <Text style={styles.detailValue}>{c.GSTIN || '—'}</Text>
+            </View>
+            <View style={styles.clientGridItem}>
+              <Text style={styles.detailKey}>PAN Number</Text>
+              <Text style={styles.detailValue}>{c.PAN || '—'}</Text>
+            </View>
+            <View style={styles.clientGridItem}>
+              <Text style={styles.detailKey}>Transport ID</Text>
+              <Text style={styles.detailValue}>{c.TRANSPORT_ID || '—'}</Text>
+            </View>
+            <View style={styles.clientGridItem}>
+              <Text style={styles.detailKey}>Address</Text>
+              <Text style={styles.detailValue}>{c.COMPANY_ADDRESS || '—'}</Text>
+            </View>
+            <View style={styles.clientGridItem}>
+              <Text style={styles.detailKey}>Pincode</Text>
+              <Text style={styles.detailValue}>{c.COMPANY_PINCODE || '—'}</Text>
+            </View>
+            <View style={styles.clientGridItem}>
+              <Text style={styles.detailKey}>City / State</Text>
+              <Text style={styles.detailValue}>{[c.COMPANY_CITY, c.COMPANY_STATE].filter(Boolean).join(', ') || '—'}</Text>
+            </View>
+          </View>
+        </View>
+
+        {/* Section 2: Contact Details */}
+        <View style={styles.clientSectionCard}>
+          <Text style={styles.sectionHeaderTitle}>Contact Details</Text>
+          <View style={styles.clientGrid2}>
+            <View style={styles.clientGridItem}>
+              <Text style={styles.detailKey}>Email Address</Text>
+              <Text style={styles.detailValue}>{c.EMAIL || '—'}</Text>
+            </View>
+            <View style={styles.clientGridItem}>
+              <Text style={styles.detailKey}>Company Mobile</Text>
+              <Text style={styles.detailValue}>{c.MOBILE || '—'}</Text>
+            </View>
+            <View style={styles.clientGridItem}>
+              <Text style={styles.detailKey}>Contact Person</Text>
+              <Text style={styles.detailValue}>{c.CONTACT_PERSON || '—'}</Text>
+            </View>
+            <View style={styles.clientGridItem}>
+              <Text style={styles.detailKey}>Contact Mobile</Text>
+              <Text style={styles.detailValue}>{c.CONTACT_MOBILE || '—'}</Text>
+            </View>
+          </View>
+        </View>
+
+        {/* Section 3: Banking & Payout */}
+        <View style={styles.clientSectionCard}>
+          <Text style={styles.sectionHeaderTitle}>Banking & Payout Details</Text>
+          <View style={styles.clientGrid2}>
+            <View style={styles.clientGridItem}>
+              <Text style={styles.detailKey}>Bank Name</Text>
+              <Text style={styles.detailValue}>{c.BANK_NAME || '—'}</Text>
+            </View>
+            <View style={styles.clientGridItem}>
+              <Text style={styles.detailKey}>Bank Account Number</Text>
+              <Text style={styles.detailValue}>{c.BANK_AC || '—'}</Text>
+            </View>
+            <View style={styles.clientGridItem}>
+              <Text style={styles.detailKey}>IFSC Code</Text>
+              <Text style={styles.detailValue}>{c.IFSC || '—'}</Text>
+            </View>
+            <View style={styles.clientGridItem}>
+              <Text style={styles.detailKey}>Beneficiary Name</Text>
+              <Text style={styles.detailValue}>{c.BENEFICIARY_NAME || '—'}</Text>
+            </View>
+            <View style={styles.clientGridItem}>
+              <Text style={styles.detailKey}>UPI ID</Text>
+              <Text style={styles.detailValue}>{c.UPI || '—'}</Text>
+            </View>
+          </View>
+        </View>
+
+        {/* Section 4: Taxation & pyacc Accounting */}
+        <View style={styles.clientSectionCard}>
+          <Text style={styles.sectionHeaderTitle}>Taxation & pyacc Accounting</Text>
+          <View style={styles.clientGrid2}>
+            <View style={styles.clientGridItem}>
+              <Text style={styles.detailKey}>A/P Account Code (Pyacc)</Text>
+              <Text style={[styles.detailValue, { fontWeight: '800', color: '#7e22ce' }]}>{accountCode}</Text>
+            </View>
+            <View style={styles.clientGridItem}>
+              <Text style={styles.detailKey}>Reverse Charge (RCM)</Text>
+              <Text style={styles.detailValue}>{isRcm ? 'Yes (GTA / Carrier)' : 'No (Standard ITC)'}</Text>
+            </View>
+            <View style={styles.clientGridItem}>
+              <Text style={styles.detailKey}>TDS Section</Text>
+              <Text style={styles.detailValue}>{c.TDS_SECTION || '—'}</Text>
+            </View>
+            <View style={styles.clientGridItem}>
+              <Text style={styles.detailKey}>Accounting Entity ID</Text>
+              <Text style={styles.detailValue}>#{c.ENTITY_ID || 1}</Text>
+            </View>
+          </View>
+        </View>
+      </View>
+    );
+  };
+
+  const renderBranchForm = () => {
+    return (
+      <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={styles.formWrap}>
+        <ScrollView
+          keyboardShouldPersistTaps="handled"
+          contentContainerStyle={{ paddingBottom: 60 }}
+          automaticallyAdjustKeyboardInsets={true}
+        >
+          {/* Section 1: Overview & Management */}
+          <View style={styles.formSectionCard}>
+            <Text style={styles.sectionHeaderTitle}>{selected ? 'Edit Branch' : 'New Branch'}</Text>
+            <View style={styles.formRow2}>
+              <View style={styles.formCol}>
+                <Text style={styles.fieldLabel}>Branch Code* (3 Letters)</Text>
+                <TextInput
+                  style={[styles.input, selected && styles.readOnlyInput]}
+                  value={String(form.BRANCH_CODE || '')}
+                  onChangeText={val => handleFormChange('BRANCH_CODE', val.toUpperCase())}
+                  placeholder="e.g. DDN"
+                  maxLength={3}
+                  autoCapitalize="characters"
+                  editable={!selected}
+                />
+              </View>
+              <View style={styles.formCol}>
+                <Dropdown
+                  label="Status"
+                  value={form.BRANCH_STATUS || 'Active'}
+                  options={BRANCH_STATUS_OPTIONS}
+                  onChange={v => setForm(c => ({ ...c, BRANCH_STATUS: v }))}
+                />
+              </View>
+            </View>
+
+            <View style={styles.field}>
+              <Text style={styles.fieldLabel}>Branch Name*</Text>
+              <TextInput
+                style={styles.input}
+                value={String(form.BRANCH_NAME || '')}
+                onChangeText={val => setForm(c => ({ ...c, BRANCH_NAME: val }))}
+                onBlur={() => setForm(c => ({ ...c, BRANCH_NAME: InputValidator.titleCase(c.BRANCH_NAME || '') }))}
+                placeholder="Full Branch Name (e.g. Dehradun Main Hub)"
+              />
+            </View>
+
+            <View style={styles.formRow2}>
+              <View style={styles.formCol}>
+                <Text style={styles.fieldLabel}>Branch Manager</Text>
+                <TextInput
+                  style={styles.input}
+                  value={String(form.BRANCH_MANAGER || '')}
+                  onChangeText={val => setForm(c => ({ ...c, BRANCH_MANAGER: val }))}
+                  onBlur={() => setForm(c => ({ ...c, BRANCH_MANAGER: InputValidator.titleCase(c.BRANCH_MANAGER || '') }))}
+                  placeholder="Manager Full Name"
+                />
+              </View>
+              <View style={styles.formCol}>
+                <Text style={styles.fieldLabel}>Manager Phone (10 Digits)</Text>
+                <TextInput
+                  style={styles.input}
+                  value={String(form.BRANCH_MANAGER_PHONE || '')}
+                  onChangeText={val => setForm(c => ({ ...c, BRANCH_MANAGER_PHONE: val }))}
+                  placeholder="9876543210"
+                  maxLength={12}
+                  keyboardType="phone-pad"
+                />
+              </View>
+            </View>
+
+            <View style={styles.formRow2}>
+              <View style={styles.formCol}>
+                <Text style={styles.fieldLabel}>Branch Mobile (10 Digits)</Text>
+                <TextInput
+                  style={styles.input}
+                  value={String(form.BRANCH_MOBILE || '')}
+                  onChangeText={val => setForm(c => ({ ...c, BRANCH_MOBILE: val }))}
+                  placeholder="9876543210"
+                  maxLength={12}
+                  keyboardType="phone-pad"
+                />
+              </View>
+              <View style={styles.formCol}>
+                <Text style={styles.fieldLabel}>Branch Email</Text>
+                <TextInput
+                  style={styles.input}
+                  value={String(form.BRANCH_EMAIL || '')}
+                  onChangeText={val => setForm(c => ({ ...c, BRANCH_EMAIL: val }))}
+                  placeholder="branch@post4ex.com"
+                  keyboardType="email-address"
+                  autoCapitalize="none"
+                />
+              </View>
+            </View>
+
+            <View style={styles.formRow2}>
+              <View style={styles.formCol}>
+                <Text style={styles.fieldLabel}>Open Time</Text>
+                <TextInput
+                  style={styles.input}
+                  value={String(form.BRANCH_OPEN_TIME || '09:00')}
+                  onChangeText={val => setForm(c => ({ ...c, BRANCH_OPEN_TIME: val }))}
+                  placeholder="09:00"
+                />
+              </View>
+              <View style={styles.formCol}>
+                <Text style={styles.fieldLabel}>Close Time</Text>
+                <TextInput
+                  style={styles.input}
+                  value={String(form.BRANCH_CLOSE_TIME || '20:00')}
+                  onChangeText={val => setForm(c => ({ ...c, BRANCH_CLOSE_TIME: val }))}
+                  placeholder="20:00"
+                />
+              </View>
+            </View>
+          </View>
+
+          {/* Section 2: Location & GPS */}
+          <View style={styles.formSectionCard}>
+            <Text style={styles.sectionHeaderTitle}>Location & GPS</Text>
+            <View style={styles.field}>
+              <Text style={styles.fieldLabel}>Address</Text>
+              <TextInput
+                style={styles.input}
+                value={String(form.BRANCH_ADDRESS || '')}
+                onChangeText={val => setForm(c => ({ ...c, BRANCH_ADDRESS: val }))}
+                onBlur={() => setForm(c => ({ ...c, BRANCH_ADDRESS: InputValidator.titleCase(c.BRANCH_ADDRESS || '') }))}
+                placeholder="Building, Street Name"
+              />
+            </View>
+
+            <View style={styles.field}>
+              <Text style={styles.fieldLabel}>Landmark</Text>
+              <TextInput
+                style={styles.input}
+                value={String(form.BRANCH_LANDMARK || '')}
+                onChangeText={val => setForm(c => ({ ...c, BRANCH_LANDMARK: val }))}
+                onBlur={() => setForm(c => ({ ...c, BRANCH_LANDMARK: InputValidator.titleCase(c.BRANCH_LANDMARK || '') }))}
+                placeholder="Near Landmark"
+              />
+            </View>
+
+            <View style={styles.formRow2}>
+              <View style={styles.formCol}>
+                <Text style={styles.fieldLabel}>Pincode* (6 Digits)</Text>
+                <TextInput
+                  style={styles.input}
+                  value={String(form.BRANCH_PINCODE || '')}
+                  onChangeText={val => handleFormChange('BRANCH_PINCODE', val)}
+                  placeholder="e.g. 248001"
+                  maxLength={6}
+                  keyboardType="numeric"
+                />
+              </View>
+              <View style={styles.formCol}>
+                <Text style={styles.fieldLabel}>City</Text>
+                <TextInput
+                  style={styles.input}
+                  value={String(form.BRANCH_CITY || '')}
+                  onChangeText={val => setForm(c => ({ ...c, BRANCH_CITY: val }))}
+                  onBlur={() => setForm(c => ({ ...c, BRANCH_CITY: InputValidator.titleCase(c.BRANCH_CITY || '') }))}
+                  placeholder="City"
+                />
+              </View>
+            </View>
+
+            <View style={styles.formRow2}>
+              <View style={styles.formCol}>
+                <Text style={styles.fieldLabel}>State</Text>
+                <TextInput
+                  style={styles.input}
+                  value={String(form.BRANCH_STATE || '')}
+                  onChangeText={val => setForm(c => ({ ...c, BRANCH_STATE: val }))}
+                  onBlur={() => setForm(c => ({ ...c, BRANCH_STATE: InputValidator.titleCase(c.BRANCH_STATE || '') }))}
+                  placeholder="State"
+                />
+              </View>
+              <View style={styles.formCol}>
+                <Text style={styles.fieldLabel}>State Code (2 Letters)</Text>
+                <TextInput
+                  style={styles.input}
+                  value={String(form.CODE_STATE || '')}
+                  onChangeText={val => setForm(c => ({ ...c, CODE_STATE: val.toUpperCase() }))}
+                  placeholder="e.g. UT"
+                  maxLength={2}
+                  autoCapitalize="characters"
+                />
+              </View>
+            </View>
+
+            <View style={styles.field}>
+              <Text style={styles.fieldLabel}>GPS Coordinates (Lat, Lng)</Text>
+              <View style={styles.geoInputRow}>
+                <TextInput
+                  style={[styles.input, styles.geoInput]}
+                  value={String(form.BRANCH_GEO_TEG || '')}
+                  onChangeText={val => {
+                    setForm(c => ({ ...c, BRANCH_GEO_TEG: val }));
+                    if (val && val.includes(',')) {
+                      reverseGeocodeCoords(val).then(res => {
+                        if (res?.formattedAddress) {
+                          setForm(c => ({ ...c, RESOLVED_ADDRESS: res.formattedAddress }));
+                          setResolvedGeoAddress(res.formattedAddress);
+                        }
+                      }).catch(() => {});
+                    }
+                  }}
+                  placeholder="e.g. 30.316496,78.032188"
+                />
+                <TouchableOpacity style={styles.gpsButton} onPress={() => captureLocation('BRANCH_GEO_TEG')} disabled={locationLoading}>
+                  <Text style={styles.gpsText}>{locationLoading ? '…' : 'Fetch GPS'}</Text>
+                </TouchableOpacity>
+              </View>
+              {(form.RESOLVED_ADDRESS || resolvedGeoAddress) ? (
+                <View style={styles.gpsAddressCard}>
+                  <Text style={styles.gpsAddressLabel}>📍 Fetched Address from Coordinates:</Text>
+                  <Text style={styles.gpsAddressText}>{form.RESOLVED_ADDRESS || resolvedGeoAddress}</Text>
+                </View>
+              ) : null}
+            </View>
+          </View>
+
+          {/* Section 3: Tax & Limits */}
+          <View style={styles.formSectionCard}>
+            <Text style={styles.sectionHeaderTitle}>Tax & Limits</Text>
+            <View style={styles.formRow2}>
+              <View style={styles.formCol}>
+                <Text style={styles.fieldLabel}>GST Code</Text>
+                <TextInput
+                  style={styles.input}
+                  value={String(form.GST_CODE || '')}
+                  onChangeText={val => setForm(c => ({ ...c, GST_CODE: val }))}
+                  placeholder="e.g. 05"
+                  maxLength={2}
+                  keyboardType="numeric"
+                />
+              </View>
+              <View style={styles.formCol}>
+                <Text style={styles.fieldLabel}>GSTIN (15 Chars)</Text>
+                <TextInput
+                  style={styles.input}
+                  value={String(form.BRANCH_GSTIN || '')}
+                  onChangeText={val => setForm(c => ({ ...c, BRANCH_GSTIN: val.toUpperCase() }))}
+                  placeholder="05AAAAA0000A1Z5"
+                  maxLength={15}
+                  autoCapitalize="characters"
+                />
+              </View>
+            </View>
+
+            <View style={styles.formRow2}>
+              <View style={styles.formCol}>
+                <Text style={styles.fieldLabel}>PAN (10 Chars)</Text>
+                <TextInput
+                  style={styles.input}
+                  value={String(form.BRANCH_PAN || '')}
+                  onChangeText={val => setForm(c => ({ ...c, BRANCH_PAN: val.toUpperCase() }))}
+                  placeholder="AAAAA0000A"
+                  maxLength={10}
+                  autoCapitalize="characters"
+                />
+              </View>
+              <View style={styles.formCol}>
+                <Text style={styles.fieldLabel}>Credit Limit (₹)</Text>
+                <TextInput
+                  style={styles.input}
+                  value={String(form.CREDIT_LIMIT ?? '0')}
+                  onChangeText={val => setForm(c => ({ ...c, CREDIT_LIMIT: val }))}
+                  placeholder="0"
+                  keyboardType="numeric"
+                />
+              </View>
+            </View>
+
+            <View style={styles.field}>
+              <Text style={styles.fieldLabel}>Cross Limit</Text>
+              <TextInput
+                style={styles.input}
+                value={String(form.CROSS_LIMIT ?? '0')}
+                onChangeText={val => setForm(c => ({ ...c, CROSS_LIMIT: val }))}
+                placeholder="0"
+                keyboardType="numeric"
+              />
+            </View>
+          </View>
+
+          {/* Section 4: Banking & pyacc Integration */}
+          <View style={styles.formSectionCard}>
+            <Text style={styles.sectionHeaderTitle}>Banking & pyacc Integration</Text>
+            <View style={styles.formRow2}>
+              <View style={styles.formCol}>
+                <Text style={styles.fieldLabel}>Bank Name</Text>
+                <TextInput
+                  style={styles.input}
+                  value={String(form.BRANCH_BANK_NAME || '')}
+                  onChangeText={val => setForm(c => ({ ...c, BRANCH_BANK_NAME: val }))}
+                  onBlur={() => setForm(c => ({ ...c, BRANCH_BANK_NAME: InputValidator.titleCase(c.BRANCH_BANK_NAME || '') }))}
+                  placeholder="e.g. HDFC Bank"
+                />
+              </View>
+              <View style={styles.formCol}>
+                <Text style={styles.fieldLabel}>Bank Account Number</Text>
+                <TextInput
+                  style={styles.input}
+                  value={String(form.BRANCH_BANK_AC || '')}
+                  onChangeText={val => setForm(c => ({ ...c, BRANCH_BANK_AC: val }))}
+                  placeholder="Account Number"
+                  keyboardType="numeric"
+                />
+              </View>
+            </View>
+
+            <View style={styles.formRow2}>
+              <View style={styles.formCol}>
+                <Text style={styles.fieldLabel}>IFSC Code</Text>
+                <TextInput
+                  style={styles.input}
+                  value={String(form.BRANCH_IFSC || '')}
+                  onChangeText={val => setForm(c => ({ ...c, BRANCH_IFSC: val.toUpperCase() }))}
+                  placeholder="e.g. HDFC0001234"
+                  maxLength={11}
+                  autoCapitalize="characters"
+                />
+              </View>
+              <View style={styles.formCol}>
+                <Text style={styles.fieldLabel}>UPI ID</Text>
+                <TextInput
+                  style={styles.input}
+                  value={String(form.BRANCH_UPI || '')}
+                  onChangeText={val => setForm(c => ({ ...c, BRANCH_UPI: val.toLowerCase() }))}
+                  placeholder="branch@upi"
+                  autoCapitalize="none"
+                />
+              </View>
+            </View>
+
+            <View style={styles.field}>
+              <Text style={styles.fieldLabel}>UPI Account Display Name</Text>
+              <TextInput
+                style={styles.input}
+                value={String(form.BRANCH_UPI_NAME || '')}
+                onChangeText={val => setForm(c => ({ ...c, BRANCH_UPI_NAME: val }))}
+                onBlur={() => setForm(c => ({ ...c, BRANCH_UPI_NAME: InputValidator.titleCase(c.BRANCH_UPI_NAME || '') }))}
+                placeholder="e.g. Post4ex Dehradun Hub"
+              />
+            </View>
+          </View>
+
+          {/* Form Action Buttons */}
+          <View style={styles.clientFormActions}>
+            <Button
+              variant="secondary"
+              size="md"
+              onPress={() => {
+                setShowForm(false);
+                if (!selected) setMobileDetailVisible(false);
+              }}
+            >
+              Cancel
+            </Button>
+            <Button
+              variant="primary"
+              size="md"
+              icon="check"
+              loading={saving}
+              onPress={saveRecord}
+            >
+              {selected ? 'Update Branch' : 'Save Branch'}
+            </Button>
+          </View>
+        </ScrollView>
+      </KeyboardAvoidingView>
+    );
+  };
+
+  const renderGenericField = (fieldSpec) => {
+    const [name, label, keyboardType] = fieldSpec;
+    const isGeo = (activeTile === 'branches' && name === 'BRANCH_GEO_TEG') || (activeTile === 'attendance' && ['GEO_TAG_IN', 'GEO_TAG_OUT'].includes(name));
+    const isReadOnly = (activeTile === 'branches' && ['BRANCH_CITY', 'BRANCH_STATE', 'CODE_STATE', 'GST_CODE'].includes(name))
+      || (activeTile === 'staff' && ['CITY', 'STATE'].includes(name))
+      || (activeTile === 'carriers' && ['COMPANY_CITY', 'COMPANY_STATE'].includes(name));
+    return (
+      <View key={name} style={styles.formCol}>
+        <Text style={styles.fieldLabel}>{label}{isReadOnly ? ' (auto)' : ''}</Text>
+        <View style={isGeo ? styles.geoInputRow : null}>
+          <TextInput
+            style={[styles.input, isGeo && styles.geoInput, isReadOnly && styles.readOnlyInput]}
+            value={String(form[name] ?? '')}
+            onChangeText={value => handleFormChange(name, value)}
+            placeholder={label}
+            placeholderTextColor="#94a3b8"
+            keyboardType={keyboardType}
+            autoCapitalize={['EMAIL', 'BRANCH_EMAIL'].includes(name) ? 'none' : 'characters'}
+            editable={!isReadOnly}
+            returnKeyType="next"
+          />
+          {isGeo ? (
+            <TouchableOpacity style={styles.gpsButton} onPress={() => captureLocation(name)} disabled={locationLoading}>
+              <Text style={styles.gpsText}>{locationLoading ? '…' : 'GPS'}</Text>
+            </TouchableOpacity>
+          ) : null}
+        </View>
+      </View>
+    );
   };
 
   const renderForm = () => {
     if (activeTile === 'clients') {
       return renderClientForm();
     }
+    if (activeTile === 'branches') {
+      return renderBranchForm();
+    }
+    if (activeTile === 'users') {
+      return renderUserForm();
+    }
+    const fields = FORM_FIELDS[activeTile] || [];
+    const elements = [];
+    let i = 0;
+    while (i < fields.length) {
+      const current = fields[i];
+      if (FULL_WIDTH_FIELDS.includes(current[0])) {
+        elements.push(
+          <View key={current[0]} style={styles.field}>
+            {renderGenericField(current)}
+          </View>
+        );
+        i++;
+      } else {
+        const next = (i + 1 < fields.length && !FULL_WIDTH_FIELDS.includes(fields[i + 1][0])) ? fields[i + 1] : null;
+        if (next) {
+          elements.push(
+            <View key={`${current[0]}-${next[0]}`} style={styles.formRow2}>
+              {renderGenericField(current)}
+              {renderGenericField(next)}
+            </View>
+          );
+          i += 2;
+        } else {
+          elements.push(
+            <View key={current[0]} style={styles.formRow2}>
+              {renderGenericField(current)}
+              <View style={styles.formCol} />
+            </View>
+          );
+          i++;
+        }
+      }
+    }
     return (
       <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={styles.formWrap}>
-        <ScrollView keyboardShouldPersistTaps="handled">
-          <Text style={styles.formHeading}>{selected ? 'Edit' : 'New'} {TILES.find(t => t[0] === activeTile)?.[2]}</Text>
-          {(FORM_FIELDS[activeTile] || []).map(([name, label, keyboardType]) => {
-            const isGeo = (activeTile === 'branches' && name === 'BRANCH_GEO_TEG') || (activeTile === 'attendance' && ['GEO_TAG_IN', 'GEO_TAG_OUT'].includes(name));
-            const isReadOnly = (activeTile === 'branches' && ['BRANCH_CITY', 'BRANCH_STATE', 'CODE_STATE', 'GST_CODE'].includes(name))
-              || (activeTile === 'staff' && ['CITY', 'STATE'].includes(name))
-              || (activeTile === 'carriers' && ['COMPANY_CITY', 'COMPANY_STATE'].includes(name));
-            return <View key={name} style={styles.field}>
-              <Text style={styles.fieldLabel}>{label}{isReadOnly ? ' (from pincode)' : ''}</Text>
-              <View style={isGeo ? styles.geoInputRow : null}>
-                <TextInput
-                  style={[styles.input, isGeo && styles.geoInput, isReadOnly && styles.readOnlyInput]}
-                  value={String(form[name] ?? '')}
-                  onChangeText={value => handleFormChange(name, value)}
-                  placeholder={label}
-                  placeholderTextColor="#94a3b8"
-                  keyboardType={keyboardType}
-                  autoCapitalize={['EMAIL'].includes(name) ? 'none' : 'characters'}
-                  editable={!isReadOnly}
-                  returnKeyType="next"
-                />
-                {isGeo ? <TouchableOpacity style={styles.gpsButton} onPress={() => captureLocation(name)} disabled={locationLoading}>
-                  <Text style={styles.gpsText}>{locationLoading ? '…' : '📍 GPS'}</Text>
-                </TouchableOpacity> : null}
-              </View>
-            </View>;
-          })}
-          <View style={styles.formActions}><TouchableOpacity style={styles.secondaryButton} onPress={() => { setShowForm(false); }}><Text style={styles.secondaryText}>Cancel</Text></TouchableOpacity><TouchableOpacity style={styles.primaryButton} disabled={saving} onPress={saveRecord}>{saving ? <ActivityIndicator color="#fff" /> : <Text style={styles.primaryText}>Save</Text>}</TouchableOpacity></View>
+        <ScrollView
+          keyboardShouldPersistTaps="handled"
+          contentContainerStyle={{ paddingBottom: 60 }}
+          automaticallyAdjustKeyboardInsets={true}
+        >
+          <View style={styles.formSectionCard}>
+            <Text style={styles.sectionHeaderTitle}>{selected ? 'Edit' : 'New'} {tileById(activeTile)?.label}</Text>
+            {elements}
+          </View>
+          <View style={styles.formActions}>
+            <Button
+              variant="secondary"
+              size="md"
+              onPress={() => {
+                setShowForm(false);
+                if (!selected) setMobileDetailVisible(false);
+              }}
+            >
+              Cancel
+            </Button>
+            <Button variant="primary" size="md" icon="check" loading={saving} onPress={saveRecord}>
+              Save
+            </Button>
+          </View>
         </ScrollView>
       </KeyboardAvoidingView>
     );
   };
 
-  const renderPincode = () => <View style={styles.detailCard}><Text style={styles.detailHeading}>📍 Pincode lookup</Text><Text style={styles.detailDescription}>Read-only web parity lookup using the local network map with API fallback.</Text><View style={styles.pinSearch}><TextInput style={[styles.input, { flex: 1 }]} value={query} onChangeText={setQuery} placeholder="6-digit pincode" keyboardType="numeric" maxLength={6} onSubmitEditing={searchPincode} /><TouchableOpacity style={styles.primaryButton} onPress={searchPincode}>{pinLoading ? <ActivityIndicator color="#fff" /> : <Text style={styles.primaryText}>Search</Text>}</TouchableOpacity></View>{pinResult && <View style={styles.pinGrid}>{[['City', pinResult.CITY], ['State', pinResult.STATE_NAME || pinResult.STATE], ['State code', pinResult.STATE_CODE], ['GST code', pinResult.GST_CODE], ['Zone', pinResult.ZONE], ['ODA', pinResult.ODA], ['Express TAT', pinResult.EXPRESS_TAT], ['Airline TAT', pinResult.AIRLINE_TAT], ['Surface TAT', pinResult.SURFACE_TAT], ['Premium TAT', pinResult.PREMIUM_TAT]].map(([key, value]) => <View style={styles.pinCell} key={key}><Text style={styles.detailKey}>{key}</Text><Text style={styles.detailValue}>{displayValue(value)}</Text></View>)}</View>}</View>;
+  const renderPincode = () => (
+    <View style={styles.detailCard}>
+      <View style={styles.detailHeaderRow}>
+        <GradientGlyph name="map-marker-radius" size={28} colors={['#3b82f6', '#06b6d4']} />
+        <View style={styles.detailHeaderText}>
+          <Text style={styles.detailHeading}>Pincode lookup</Text>
+          <Text style={styles.detailDescription}>Read-only lookup using the local network map with API fallback.</Text>
+        </View>
+      </View>
+      <View style={styles.pinSearch}>
+        <TextInput
+          style={[styles.input, { flex: 1, marginBottom: 0 }]}
+          value={query}
+          onChangeText={setQuery}
+          placeholder="6-digit pincode"
+          keyboardType="numeric"
+          maxLength={6}
+          onSubmitEditing={searchPincode}
+        />
+        <Button variant="primary" size="md" icon="magnify" loading={pinLoading} onPress={searchPincode}>
+          Search
+        </Button>
+      </View>
+      {pinResult && (
+        <View style={styles.pinGrid}>
+          {[
+            ['City', pinResult.CITY], ['State', pinResult.STATE_NAME || pinResult.STATE],
+            ['State code', pinResult.STATE_CODE], ['GST code', pinResult.GST_CODE],
+            ['Zone', pinResult.ZONE], ['ODA', pinResult.ODA],
+            ['Express TAT', pinResult.EXPRESS_TAT], ['Airline TAT', pinResult.AIRLINE_TAT],
+            ['Surface TAT', pinResult.SURFACE_TAT], ['Premium TAT', pinResult.PREMIUM_TAT],
+          ].map(([key, value]) => (
+            <View style={styles.pinCell} key={key}>
+              <Text style={styles.detailKey}>{key}</Text>
+              <Text style={styles.detailValue}>{displayValue(value)}</Text>
+            </View>
+          ))}
+        </View>
+      )}
+    </View>
+  );
 
-  return <View style={styles.page}>
-    <View style={styles.pageHeader}><Text style={styles.pageTitle}>{activeTile ? TILES.find(t => t[0] === activeTile)?.[2] : 'Master Panel'}</Text>{activeTile && <TouchableOpacity style={styles.backButton} onPress={() => { setActiveTile(null); setSelected(null); setMobileDetailVisible(false); setShowForm(false); setEditingRates(false); }}><Text style={styles.backText}>‹ Tiles</Text></TouchableOpacity>}</View>
-    {!activeTile ? <FlatList key={`master-tiles-${isMobile ? 2 : 4}`} data={visibleTiles} renderItem={renderTile} keyExtractor={item => item[0]} numColumns={isMobile ? 2 : 4} contentContainerStyle={styles.tileGrid} columnWrapperStyle={styles.tileRow} ListHeaderComponent={<Text style={styles.subtitle}>Web-parity master data, administration and operational controls</Text>} /> : <View style={[styles.split, isMobile && styles.splitMobile]}>
-      {(!isMobile || !mobileDetailVisible) ? <View style={[styles.listPane, isMobile && styles.listPaneMobile]}><View style={styles.searchRow}><TextInput style={[styles.input, { flex: 1 }]} value={query} onChangeText={setQuery} placeholder={activeTile === 'pincodes' ? '6-digit pincode' : 'Search…'} placeholderTextColor="#94a3b8" autoCapitalize="characters" onSubmitEditing={activeTile === 'pincodes' ? searchPincode : undefined} />{activeTile !== 'pincodes' && activeTile !== 'attendance' && activeTile !== 'shifts' && FORM_FIELDS[activeTile] && can(role, activeTile === 'clients' ? 'MANAGER' : (activeTile === 'modes' || activeTile === 'carriers' ? 'MASTER' : 'ADMIN')) && <TouchableOpacity style={styles.addButton} onPress={() => { setSelected(null); startForm(); }}><Text style={styles.addText}>＋</Text></TouchableOpacity>}</View>{activeTile === 'pincodes' ? <Text style={styles.hint}>Enter a 6-digit pincode, then press Enter.</Text> : <FlatList data={filteredRecords} renderItem={renderListRecord} keyExtractor={(item, index) => `${String(keyFor(activeTile, item))}-${index}`} ListEmptyComponent={<Text style={styles.hint}>{loading ? 'Loading…' : 'No records found.'}</Text>} />}</View> : null}
-      {(!isMobile || mobileDetailVisible) ? <ScrollView nestedScrollEnabled={isMobile} style={[styles.detailPane, isMobile && styles.detailPaneMobile]} contentContainerStyle={styles.detailContent}>{isMobile ? <TouchableOpacity style={styles.backToListButton} onPress={() => { setMobileDetailVisible(false); setShowForm(false); setEditingRates(false); }}><Text style={styles.backText}>‹ List</Text></TouchableOpacity> : null}{message ? <Text style={styles.message}>{message}</Text> : null}{activeTile === 'pincodes' ? renderPincode() : showForm ? renderForm() : renderDetails()}</ScrollView> : null}
-    </View>}
+  // ────────────────────────────────────────────────────────────────────────────
+  // STAGE 1: MASTER TILES GRID (2-Tile Layout matching OrdersScreen sizing)
+  // ────────────────────────────────────────────────────────────────────────────
+  if (!activeTile) {
+    return (
+      <ScrollView
+        style={styles.container}
+        refreshControl={<RefreshControl refreshing={loading} onRefresh={reload} tintColor={COLORS.primary} />}
+      >
+        <PageHeader
+          title="Masters & Admin"
+          subtitle="Select a master category to manage records & operational controls"
+        />
 
-    {loading && <View style={styles.loadingBar}><ActivityIndicator color={COLORS.primary} /><Text style={styles.loadingText}>Loading master data…</Text></View>}
-    <Modal visible={sudoVisible} transparent animationType="fade" onRequestClose={closeSudo}><View style={styles.modalOverlay}><View style={styles.modalCard}><Text style={styles.modalTitle}>{sudoStep === 'credentials' ? 'Confirm identity' : 'Verify admin OTP'}</Text><Text style={styles.modalHint}>{sudoStep === 'credentials' ? 'The web admin flow requires a fresh identity check before protected mutations.' : `OTP sent for ${sudoUsername}`}</Text>{sudoError ? <Text style={styles.error}>{sudoError}</Text> : null}{sudoStep === 'credentials' ? <><TextInput style={styles.input} value={sudoUsername} onChangeText={setSudoUsername} placeholder="Username" autoCapitalize="none" /><TextInput style={styles.input} value={sudoPassword} onChangeText={setSudoPassword} placeholder="Password" secureTextEntry /><TouchableOpacity style={styles.primaryButton} onPress={submitSudoCredentials} disabled={sudoBusy}>{sudoBusy ? <ActivityIndicator color="#fff" /> : <Text style={styles.primaryText}>Send OTP</Text>}</TouchableOpacity></> : <><TextInput style={styles.input} value={sudoOtp} onChangeText={setSudoOtp} placeholder="6-digit OTP" keyboardType="numeric" maxLength={6} onSubmitEditing={submitSudoOtp} /><TouchableOpacity style={styles.primaryButton} onPress={submitSudoOtp} disabled={sudoBusy}>{sudoBusy ? <ActivityIndicator color="#fff" /> : <Text style={styles.primaryText}>Verify</Text>}</TouchableOpacity></>}<TouchableOpacity style={styles.secondaryButton} onPress={closeSudo}><Text style={styles.secondaryText}>Cancel</Text></TouchableOpacity></View></View></Modal>
-    <Modal visible={writeOtpVisible} transparent animationType="fade" onRequestClose={closeStaffOtp}><View style={styles.modalOverlay}><View style={styles.modalCard}><Text style={styles.modalTitle}>Verify staff write OTP</Text><Text style={styles.modalHint}>OTP sent for {writeOtpCode} ({writeOtpAction}).</Text>{writeOtpError ? <Text style={styles.error}>{writeOtpError}</Text> : null}<TextInput style={styles.input} value={writeOtp} onChangeText={setWriteOtp} placeholder="6-digit OTP" keyboardType="numeric" maxLength={6} onSubmitEditing={verifyStaffWriteOtp} /><TouchableOpacity style={styles.primaryButton} onPress={verifyStaffWriteOtp} disabled={writeOtpBusy}>{writeOtpBusy ? <ActivityIndicator color="#fff" /> : <Text style={styles.primaryText}>Verify</Text>}</TouchableOpacity><TouchableOpacity style={styles.secondaryButton} onPress={closeStaffOtp}><Text style={styles.secondaryText}>Cancel</Text></TouchableOpacity></View></View></Modal>
-    <Modal visible={b2bOtpVisible} transparent animationType="fade" onRequestClose={closeB2bOtp}><View style={styles.modalOverlay}><View style={styles.modalCard}><Text style={styles.modalTitle}>Verify client write OTP</Text><Text style={styles.modalHint}>OTP sent for {b2bOtpCode} ({b2bOtpAction}).</Text>{b2bOtpError ? <Text style={styles.error}>{b2bOtpError}</Text> : null}<TextInput style={styles.input} value={b2bOtp} onChangeText={setB2bOtp} placeholder="6-digit OTP" keyboardType="numeric" maxLength={6} onSubmitEditing={verifyB2bOtp} /><TouchableOpacity style={styles.primaryButton} onPress={verifyB2bOtp} disabled={b2bOtpBusy}>{b2bOtpBusy ? <ActivityIndicator color="#fff" /> : <Text style={styles.primaryText}>Verify</Text>}</TouchableOpacity><TouchableOpacity style={styles.secondaryButton} onPress={closeB2bOtp}><Text style={styles.secondaryText}>Cancel</Text></TouchableOpacity></View></View></Modal>
-    <Modal visible={addUserOtpVisible} transparent animationType="fade" onRequestClose={() => setAddUserOtpVisible(false)}><View style={styles.modalOverlay}><View style={styles.modalCard}><Text style={styles.modalTitle}>Verify add-user OTP</Text><Text style={styles.modalHint}>Enter the 6-digit OTP sent for {pendingUserPayload?.USER || 'this user'}.</Text>{addUserOtpError ? <Text style={styles.error}>{addUserOtpError}</Text> : null}<TextInput style={styles.input} value={addUserOtp} onChangeText={setAddUserOtp} placeholder="6-digit OTP" keyboardType="numeric" maxLength={6} onSubmitEditing={confirmAddUser} /><TouchableOpacity style={styles.primaryButton} onPress={confirmAddUser} disabled={addUserOtpBusy}>{addUserOtpBusy ? <ActivityIndicator color="#fff" /> : <Text style={styles.primaryText}>Confirm user</Text>}</TouchableOpacity><TouchableOpacity style={styles.secondaryButton} onPress={() => setAddUserOtpVisible(false)}><Text style={styles.secondaryText}>Cancel</Text></TouchableOpacity></View></View></Modal>
-    {otpGate.gate}
-  </View>;
+        <View style={styles.searchFilterRow}>
+          <SearchBar
+            placeholder="Search master categories…"
+            hints={['Try Users…', 'Try Clients…', 'Try Branches…', 'Try Carriers…']}
+            value={tileSearchQuery}
+            onChangeText={setTileSearchQuery}
+            style={styles.searchFilterInput}
+          />
+        </View>
+
+        <Tray title="Master & Control Tiles" icon="cog-outline" iconColors={[ADMIN.from, ADMIN.to]}>
+          <View style={styles.tileGrid}>
+            {filteredVisibleTiles.map(item => renderTile({ item }))}
+          </View>
+        </Tray>
+
+        {loading && (
+          <View style={styles.loadingBar}>
+            <ActivityIndicator color={COLORS.primary} size="small" />
+            <Text style={styles.loadingText}>Loading master data…</Text>
+          </View>
+        )}
+      </ScrollView>
+    );
+  }
+
+  // ────────────────────────────────────────────────────────────────────────────
+  // STAGE 2 & 3: LIST VIEW & DETAIL VIEW / FORMS (Split on desktop, layered on mobile)
+  // ────────────────────────────────────────────────────────────────────────────
+  const canAddRecord = activeTile !== 'pincodes' && activeTile !== 'attendance' && activeTile !== 'shifts' && FORM_FIELDS[activeTile] && can(role, activeTile === 'clients' ? 'MANAGER' : (activeTile === 'modes' || activeTile === 'carriers' ? 'MASTER' : 'ADMIN'));
+
+  return (
+    <View style={styles.page}>
+      <View style={[styles.split, isMobile && styles.splitMobile]}>
+        {/* STAGE 2: LIST VIEW PANE */}
+        {(!isMobile || !mobileDetailVisible) && (
+          <View style={[styles.listPane, isMobile && styles.listPaneMobile]}>
+            <View style={styles.searchFilterRow}>
+              <SearchBar
+                placeholder={activeTile === 'pincodes' ? '6-digit pincode...' : `Search ${activeTileObj.label}…`}
+                value={query}
+                onChangeText={setQuery}
+                onSubmitEditing={activeTile === 'pincodes' ? searchPincode : undefined}
+                style={styles.searchFilterInput}
+              />
+              {canAddRecord && (
+                <TouchableOpacity
+                  style={styles.squareAddBtn}
+                  onPress={() => { setSelected(null); startForm(); }}
+                  activeOpacity={0.8}
+                  accessibilityRole="button"
+                  accessibilityLabel={`Add ${activeTileObj.label}`}
+                >
+                  <LinearGradient
+                    colors={['#9C2007', '#ef4444']}
+                    start={{ x: 0, y: 0 }}
+                    end={{ x: 1, y: 1 }}
+                    style={styles.squareAddGradient}
+                  >
+                    <Icon name="plus" size={20} color="#ffffff" />
+                  </LinearGradient>
+                </TouchableOpacity>
+              )}
+            </View>
+
+            {activeTile === 'pincodes' ? (
+              <ScrollView style={{ flex: 1 }}>
+                <Text style={styles.hint}>Enter a 6-digit pincode above, then press search.</Text>
+                {renderPincode()}
+              </ScrollView>
+            ) : (
+              <Tray
+                title={`${activeTileObj.label} (${filteredRecords.length})`}
+                icon={activeTileObj.icon}
+                iconColors={activeTileObj.grad}
+                headerStyle={styles.listTrayHeader}
+                style={styles.listTrayFill}
+              >
+                <FlatList
+                  style={{ flex: 1 }}
+                  data={filteredRecords}
+                  renderItem={renderListRecord}
+                  keyExtractor={(item, index) => `${String(keyFor(activeTile, item))}-${index}`}
+                  refreshControl={<RefreshControl refreshing={loading} onRefresh={reload} tintColor={COLORS.primary} />}
+                  contentContainerStyle={{ paddingTop: 6, paddingBottom: 10, flexGrow: 1 }}
+                  initialNumToRender={15}
+                  maxToRenderPerBatch={15}
+                  windowSize={7}
+                  removeClippedSubviews={Platform.OS === 'android'}
+                  ListEmptyComponent={
+                    <View style={styles.emptyBox}>
+                      <GradientGlyph name={activeTileObj.icon} size={36} colors={activeTileObj.grad} />
+                      <Text style={styles.emptyTitle}>{loading ? 'Loading records…' : 'No records found.'}</Text>
+                      <Text style={styles.emptySub}>{query ? `No matches for "${query}"` : 'No data in this master'}</Text>
+                    </View>
+                  }
+                />
+              </Tray>
+            )}
+          </View>
+        )}
+
+        {/* STAGE 3: DETAIL VIEW / FORM PANE */}
+        {(!isMobile || mobileDetailVisible) && (
+          <ScrollView
+            nestedScrollEnabled={isMobile}
+            style={[styles.detailPane, isMobile && styles.detailPaneMobile]}
+            contentContainerStyle={styles.detailContent}
+          >
+            {/* Breadcrumb Navigation Header */}
+            <View style={styles.navHeader}>
+              <View style={styles.navTitleBlock}>
+                <Text style={styles.navCrumb}>Masters › {activeTileObj.label}</Text>
+                <GradientText colors={activeTileObj.grad} style={styles.navTitleGradient} numberOfLines={1}>
+                  {showForm ? `${selected ? 'Edit' : 'New'} ${activeTileObj.label}` : editingRates ? `Rate Card — ${selected?.CODE}` : selected ? displayValue(keyFor(activeTile, selected)) : activeTileObj.label}
+                </GradientText>
+                <Text style={styles.navSubtitle} numberOfLines={1}>
+                  {selected ? displayValue(selected.NAME || selected.B2B_NAME || selected.STAFF_NAME || selected.BRANCH_NAME || selected.desc || activeTileObj.label) : 'Master Record Details'}
+                </Text>
+              </View>
+
+              {selected?.STATUS && (
+                <View style={[styles.navStatusBadge, selected.STATUS === 'ACTIVE' ? styles.statusActive : styles.statusInactive]}>
+                  <Text style={[styles.navStatusText, selected.STATUS === 'ACTIVE' ? styles.statusActiveText : styles.statusInactiveText]}>{selected.STATUS}</Text>
+                </View>
+              )}
+            </View>
+
+            {message ? <Text style={styles.message}>{message}</Text> : null}
+            {activeTile === 'pincodes' ? renderPincode() : showForm ? renderForm() : renderDetails()}
+          </ScrollView>
+        )}
+      </View>
+
+      {loading && (
+        <View style={styles.loadingBar}>
+          <ActivityIndicator color={COLORS.primary} size="small" />
+          <Text style={styles.loadingText}>Loading master data…</Text>
+        </View>
+      )}
+
+      {/* Sudo Authentication Modal */}
+      <Modal visible={sudoVisible} transparent animationType="fade" onRequestClose={closeSudo}>
+        <View style={styles.modalOverlay}>
+          <View style={styles.modalCard}>
+            <Text style={styles.modalTitle}>{sudoStep === 'credentials' ? 'Confirm Identity' : 'Verify Admin OTP'}</Text>
+            <Text style={styles.modalHint}>{sudoStep === 'credentials' ? 'Administrative identity verification required before protected changes.' : `OTP sent for ${sudoUsername}`}</Text>
+            {sudoError ? <Text style={styles.error}>{sudoError}</Text> : null}
+            {sudoStep === 'credentials' ? (
+              <>
+                <TextInput style={styles.input} value={sudoUsername} onChangeText={setSudoUsername} placeholder="Username" autoCapitalize="none" />
+                <TextInput style={styles.input} value={sudoPassword} onChangeText={setSudoPassword} placeholder="Password" secureTextEntry />
+                <View style={styles.formActions}>
+                  <Button variant="secondary" size="md" onPress={closeSudo}>Cancel</Button>
+                  <Button variant="primary" size="md" icon="arrow-right" loading={sudoBusy} onPress={submitSudoCredentials}>Send OTP</Button>
+                </View>
+              </>
+            ) : (
+              <>
+                <TextInput style={styles.input} value={sudoOtp} onChangeText={setSudoOtp} placeholder="6-digit OTP" keyboardType="numeric" maxLength={6} onSubmitEditing={submitSudoOtp} />
+                <View style={styles.formActions}>
+                  <Button variant="secondary" size="md" onPress={closeSudo}>Cancel</Button>
+                  <Button variant="primary" size="md" icon="check" loading={sudoBusy} onPress={submitSudoOtp}>Verify</Button>
+                </View>
+              </>
+            )}
+          </View>
+        </View>
+      </Modal>
+
+
+
+      {/* Add User OTP Modal */}
+      <Modal visible={addUserOtpVisible} transparent animationType="fade" onRequestClose={() => setAddUserOtpVisible(false)}>
+        <View style={styles.modalOverlay}>
+          <View style={styles.modalCard}>
+            <Text style={styles.modalTitle}>Verify Add-User OTP</Text>
+            <Text style={styles.modalHint}>Enter the 6-digit OTP sent for {pendingUserPayload?.USER || 'this user'}.</Text>
+            {addUserOtpError ? <Text style={styles.error}>{addUserOtpError}</Text> : null}
+            <TextInput style={styles.input} value={addUserOtp} onChangeText={setAddUserOtp} placeholder="6-digit OTP" keyboardType="numeric" maxLength={6} onSubmitEditing={confirmAddUser} />
+            <View style={styles.formActions}>
+              <Button variant="secondary" size="md" onPress={() => setAddUserOtpVisible(false)}>Cancel</Button>
+              <Button variant="primary" size="md" icon="check" loading={addUserOtpBusy} onPress={confirmAddUser}>Confirm User</Button>
+            </View>
+          </View>
+        </View>
+      </Modal>
+
+      {otpGate.gate}
+    </View>
+  );
 }
 
 const styles = StyleSheet.create({
+  container: { flex: 1, backgroundColor: '#f8fafc', padding: 14 },
   page: { flex: 1, backgroundColor: '#f8fafc' },
-  pageHeader: { paddingHorizontal: 16, paddingTop: 14, paddingBottom: 10, flexDirection: 'row', alignItems: 'center', borderBottomWidth: 1, borderBottomColor: '#e2e8f0', backgroundColor: '#fff' },
-  pageTitle: { flex: 1, color: '#1e293b', fontSize: 21, fontWeight: '800' },
-  subtitle: { color: '#64748b', fontSize: 12, marginBottom: 12, paddingHorizontal: 2 },
-  backButton: { paddingHorizontal: 10, paddingVertical: 6, borderRadius: 8, backgroundColor: '#f1f5f9' },
-  backText: { color: COLORS.primary, fontSize: 13, fontWeight: '800' },
-  tileGrid: { padding: 12, paddingBottom: 30 },
-  tileRow: { gap: 10, marginBottom: 10 },
-  tile: { flex: 1, minHeight: 132, maxWidth: '48%', padding: 12, alignItems: 'center', justifyContent: 'center', borderRadius: 14, backgroundColor: '#fff', borderWidth: 1, borderColor: '#e2e8f0', shadowColor: '#0f172a', shadowOpacity: 0.06, shadowRadius: 5, elevation: 1 },
-  tileDesktop: { maxWidth: '23.5%' },
-  tileWrap: { flex: 1, maxWidth: '48%' },
-  tileWrapDesktop: { maxWidth: '23.5%' },
-  tileIcon: { fontSize: 27, marginBottom: 5 },
-  tileCount: { color: COLORS.primary, fontSize: 23, fontWeight: '800' },
-  tileLabel: { color: '#334155', fontSize: 11, fontWeight: '700', textAlign: 'center', marginTop: 4 },
-  tileRole: { color: '#94a3b8', fontSize: 8, marginTop: 4, letterSpacing: 0.5 },
-  split: { flex: 1, flexDirection: 'row' },
-  splitMobile: { flexDirection: 'column' },
-  listPane: { width: '38%', minWidth: 145, borderRightWidth: 1, borderRightColor: '#e2e8f0', backgroundColor: '#f1f5f9', padding: 8 },
-  listPaneMobile: { width: '100%', minWidth: 0, borderRightWidth: 0, padding: 10, backgroundColor: '#f1f5f9' },
-  detailPane: { flex: 1, backgroundColor: '#f8fafc' },
-  detailPaneMobile: { width: '100%', flex: 1, borderTopWidth: 1, borderTopColor: '#e2e8f0' },
-  backToListButton: { alignSelf: 'flex-start', minHeight: 38, paddingHorizontal: 11, paddingVertical: 8, borderRadius: 7, backgroundColor: '#fee2e2', marginBottom: 10 },
-  detailContent: { padding: 14, paddingBottom: 36 },
-  searchRow: { flexDirection: 'row', alignItems: 'center', gap: 6, marginBottom: 8 },
-  input: { minHeight: 42, borderWidth: 1, borderColor: '#cbd5e1', borderRadius: 8, backgroundColor: '#fff', paddingHorizontal: 10, color: '#1e293b', fontSize: 13, marginBottom: 8 },
-  addButton: { width: 42, height: 42, borderRadius: 8, backgroundColor: COLORS.primary, alignItems: 'center', justifyContent: 'center' },
-  addText: { color: '#fff', fontSize: 21, fontWeight: '700' },
-  listCard: { padding: 10, marginBottom: 7, borderRadius: 9, borderWidth: 1, borderColor: '#e2e8f0', backgroundColor: '#fff' },
-  selectedCard: { borderColor: COLORS.primary, backgroundColor: '#fff7f5' },
-  selectedListItem: { borderColor: COLORS.primary, backgroundColor: '#fff7f5' },
-  listTitle: { color: '#1e293b', fontSize: 13, fontWeight: '800' },
-  listSub: { color: '#64748b', fontSize: 11, marginTop: 2 },
-  listMeta: { color: '#94a3b8', fontSize: 10, marginTop: 4 },
-  badge: { alignSelf: 'flex-start', borderRadius: 10, paddingHorizontal: 7, paddingVertical: 2, marginTop: 6, fontSize: 10, overflow: 'hidden' },
-  good: { color: '#166534', backgroundColor: '#dcfce7' }, neutral: { color: '#64748b', backgroundColor: '#f1f5f9' },
-  detailCard: { backgroundColor: '#fff', borderRadius: 12, borderWidth: 1, borderColor: '#e2e8f0', padding: 14 },
-  detailHeader: { flexDirection: 'row', alignItems: 'center', borderBottomWidth: 1, borderBottomColor: '#f1f5f9', paddingBottom: 10, marginBottom: 10 },
-  headerButtons: { flexDirection: 'row', gap: 6 },
-  rateRow: { flexDirection: 'row', alignItems: 'center', gap: 5, marginBottom: 4 },
-  rateInput: { flex: 1, minHeight: 38, marginBottom: 0, paddingHorizontal: 6, fontSize: 11 },
-  dangerSmall: { width: 28, height: 36, borderRadius: 6, backgroundColor: '#fee2e2', alignItems: 'center', justifyContent: 'center' },
-  detailHeading: { flex: 1, color: '#1e293b', fontSize: 17, fontWeight: '800', marginBottom: 5 },
-  detailDescription: { color: '#64748b', fontSize: 12, marginBottom: 12 },
-  detailPair: { flexDirection: 'row', borderBottomWidth: 1, borderBottomColor: '#f8fafc', paddingVertical: 7 },
-  detailKey: { width: '42%', color: '#64748b', fontSize: 11, fontWeight: '700' },
-  detailValue: { flex: 1, color: '#1e293b', fontSize: 12 },
-  detailRow: { color: '#334155', fontSize: 13, marginVertical: 5 },
-  empty: { flex: 1, alignItems: 'center', justifyContent: 'center', minHeight: 180 },
-  emptyText: { color: '#94a3b8', fontSize: 13 },
-  formWrap: { flex: 1 },
-  formHeading: { color: '#1e293b', fontSize: 17, fontWeight: '800', marginBottom: 12 },
-  field: { marginBottom: 7 },
-  fieldLabel: { color: '#475569', fontSize: 11, fontWeight: '700', marginBottom: 3 },
-  formActions: { flexDirection: 'row', justifyContent: 'flex-end', gap: 8, marginTop: 8 },
-  primaryButton: { minHeight: 42, borderRadius: 8, paddingHorizontal: 15, alignItems: 'center', justifyContent: 'center', backgroundColor: COLORS.primary },
-  primaryText: { color: '#fff', fontSize: 13, fontWeight: '800' },
-  secondaryButton: { minHeight: 40, borderRadius: 8, borderWidth: 1, borderColor: '#cbd5e1', paddingHorizontal: 13, alignItems: 'center', justifyContent: 'center', marginTop: 9 },
-  secondaryText: { color: '#475569', fontSize: 12, fontWeight: '700' },
-  smallButton: { backgroundColor: COLORS.primary, borderRadius: 7, paddingHorizontal: 10, paddingVertical: 6 },
-  smallButtonText: { color: '#fff', fontSize: 11, fontWeight: '800' },
-  dangerButton: { backgroundColor: '#fee2e2', borderRadius: 8, padding: 10, marginTop: 14, alignItems: 'center' },
-  dangerText: { color: '#b91c1c', fontSize: 12, fontWeight: '800' },
-  pinSearch: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-  pinGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 14 },
-  pinCell: { width: '47%', backgroundColor: '#f8fafc', borderRadius: 8, padding: 9 },
-  hint: { color: '#94a3b8', textAlign: 'center', fontSize: 12, paddingVertical: 24 },
-  message: { color: '#9a3412', backgroundColor: '#ffedd5', borderRadius: 8, padding: 9, fontSize: 12, marginBottom: 10 },
-  loadingBar: { position: 'absolute', bottom: 8, left: 14, right: 14, padding: 8, borderRadius: 8, backgroundColor: '#fff', borderWidth: 1, borderColor: '#e2e8f0', flexDirection: 'row', alignItems: 'center', gap: 8 },
-  loadingText: { color: '#64748b', fontSize: 11 },
-  switchRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginVertical: 8 },
-  serviceActions: { flexDirection: 'row', flexWrap: 'wrap', gap: 7, marginTop: 8 },
-  serviceLog: { maxHeight: 260, marginTop: 12, padding: 10, borderRadius: 8, backgroundColor: '#0f172a' },
-  serviceLogText: { color: '#dbeafe', fontSize: 10, fontFamily: Platform.OS === 'web' ? 'monospace' : undefined },
-  geoInputRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
-  geoInput: { flex: 1, marginBottom: 0 },
-  gpsButton: { minHeight: 42, borderRadius: 8, paddingHorizontal: 10, alignItems: 'center', justifyContent: 'center', backgroundColor: '#e0f2fe', borderWidth: 1, borderColor: '#7dd3fc' },
-  gpsText: { color: '#0369a1', fontSize: 11, fontWeight: '800' },
-  readOnlyInput: { backgroundColor: '#f1f5f9', color: '#64748b' },
-  modalOverlay: { flex: 1, backgroundColor: 'rgba(15,23,42,.55)', justifyContent: 'center', padding: 20 },
-  modalCard: { backgroundColor: '#fff', borderRadius: 14, padding: 18 },
-  modalTitle: { color: '#1e293b', fontSize: 18, fontWeight: '800', marginBottom: 5 },
-  modalHint: { color: '#64748b', fontSize: 12, marginBottom: 12 },
-  error: { color: '#b91c1c', backgroundColor: '#fee2e2', padding: 8, borderRadius: 7, fontSize: 12, marginBottom: 8 },
-  clientDetailWrap: { gap: 12 },
-  clientHeaderCard: { backgroundColor: '#fff', borderRadius: 14, borderWidth: 1, borderColor: '#e2e8f0', padding: 16, shadowColor: '#0f172a', shadowOpacity: 0.04, shadowRadius: 6, elevation: 1 },
-  clientHeaderRow: { flexDirection: 'row', alignItems: 'flex-start', justifyContent: 'space-between', gap: 12, marginBottom: 14 },
-  clientTitle: { fontSize: 18, fontWeight: '800', color: '#0f172a' },
-  clientSubtitle: { fontSize: 12, color: '#64748b', marginTop: 3 },
-  clientCodeText: { fontWeight: '800', color: COLORS.primary },
-  clientBadgeWrap: { flexDirection: 'row', gap: 6, flexWrap: 'wrap' },
-  typeBadge: { color: '#0369a1', backgroundColor: '#e0f2fe' },
-  clientActionRow: { flexDirection: 'row', gap: 8, flexWrap: 'wrap', borderTopWidth: 1, borderTopColor: '#f1f5f9', paddingTop: 12 },
-  clientSectionCard: { backgroundColor: '#fff', borderRadius: 14, borderWidth: 1, borderColor: '#e2e8f0', padding: 14, shadowColor: '#0f172a', shadowOpacity: 0.03, shadowRadius: 5, elevation: 1 },
-  sectionHeaderTitle: { fontSize: 13, fontWeight: '800', color: '#1e293b', marginBottom: 10, letterSpacing: 0.3 },
-  clientGrid2: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
-  clientGridItem: { width: '48%', backgroundColor: '#f8fafc', borderRadius: 8, padding: 8, borderWidth: 1, borderColor: '#f1f5f9' },
-  chargeGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
-  chargePill: { width: '48%', backgroundColor: '#f8fafc', borderRadius: 8, padding: 8, borderWidth: 1, borderColor: '#f1f5f9' },
-  chargeLabel: { fontSize: 10, color: '#64748b', fontWeight: '700' },
-  chargeValue: { fontSize: 13, color: '#0f172a', fontWeight: '800', marginTop: 2 },
-  formSectionCard: { backgroundColor: '#fff', borderRadius: 14, borderWidth: 1, borderColor: '#e2e8f0', padding: 14, marginBottom: 14, shadowColor: '#0f172a', shadowOpacity: 0.03, shadowRadius: 5, elevation: 1 },
-  formRow2: { flexDirection: 'row', gap: 10, marginBottom: 8 },
-  formRow3: { flexDirection: 'row', gap: 8, marginBottom: 8 },
-  formCol: { flex: 1 },
-  clientFormActions: { flexDirection: 'row', justifyContent: 'flex-end', gap: 12, marginTop: 12 },
+  screenHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 4,
+    paddingTop: 4,
+    marginBottom: 4,
+  },
+  pageTitleBlock: {
+    alignItems: 'center',
+    marginBottom: 6,
+  },
+  pageTitle: {
+    fontSize: 24,
+    fontWeight: '900',
+    letterSpacing: 0.5,
+    textAlign: 'center',
+  },
+  pageTitleBar: {
+    height: 3,
+    width: 46,
+    borderRadius: 2,
+    marginTop: 8,
+    alignSelf: 'center',
+  },
+  pageSubtitle: {
+    fontSize: 12,
+    color: '#64748b',
+    textAlign: 'center',
+    marginBottom: 14,
+  },
+  backIconButton: {
+    width: 36,
+    height: 36,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: 10,
+    backgroundColor: '#f1f5f9',
+  },
+  searchFilterRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    marginBottom: 12,
+  },
+  searchFilterInput: {
+    flex: 1,
+    minWidth: 0,
+  },
+  // Exact OrdersScreen 2-Tile Grid dimensions
+  tileGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 10,
+    paddingBottom: 20,
+  },
+  gridTile: {
+    width: '48%',
+    borderRadius: 16,
+    borderWidth: 1.5,
+    padding: 14,
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+  },
+  gridTileCount: {
+    fontSize: 20,
+    fontWeight: '900',
+    letterSpacing: -0.5,
+  },
+  gridTileLabel: {
+    fontSize: 10,
+    fontWeight: '800',
+    textTransform: 'uppercase',
+    marginTop: 2,
+    color: '#475569',
+    textAlign: 'center',
+    letterSpacing: 0.5,
+  },
+  roleChip: {
+    borderWidth: 1,
+    borderRadius: 999,
+    paddingHorizontal: 8,
+    paddingVertical: 2,
+    backgroundColor: '#fff',
+    marginTop: 2,
+  },
+  roleChipText: {
+    fontSize: 8,
+    fontWeight: '800',
+    letterSpacing: 0.8,
+  },
+  split: {
+    flex: 1,
+    flexDirection: 'row',
+  },
+  splitMobile: {
+    flexDirection: 'column',
+  },
+  listPane: {
+    width: '38%',
+    minWidth: 280,
+    borderRightWidth: 1,
+    borderRightColor: '#e2e8f0',
+    backgroundColor: '#f8fafc',
+    padding: 12,
+  },
+  listPaneMobile: {
+    width: '100%',
+    minWidth: 0,
+    borderRightWidth: 0,
+    padding: 12,
+    flex: 1,
+  },
+  detailPane: {
+    flex: 1,
+    backgroundColor: '#f8fafc',
+  },
+  detailPaneMobile: {
+    width: '100%',
+    flex: 1,
+  },
+  detailContent: {
+    padding: 14,
+    paddingBottom: 40,
+    maxWidth: '100%',
+  },
+  listTrayHeader: {
+    marginBottom: 8,
+  },
+  listTrayFill: {
+    flex: 1,
+    marginBottom: 0,
+  },
+  selectedListItem: {
+    borderColor: COLORS.primary,
+    backgroundColor: '#fff7f5',
+  },
+  navHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 10,
+    paddingVertical: 10,
+    paddingHorizontal: 12,
+    backgroundColor: '#fff',
+    borderRadius: 14,
+    borderWidth: 1,
+    borderColor: '#e2e8f0',
+    marginBottom: 14,
+    flexWrap: 'wrap',
+  },
+  navTitleBlock: {
+    flex: 1,
+    minWidth: 140,
+  },
+  navCrumb: {
+    fontSize: 10,
+    fontWeight: '800',
+    textTransform: 'uppercase',
+    color: '#94a3b8',
+    letterSpacing: 0.6,
+    flexWrap: 'wrap',
+  },
+  navTitleGradient: {
+    fontSize: 16,
+    fontWeight: '900',
+    letterSpacing: -0.3,
+    flexWrap: 'wrap',
+  },
+  navSubtitle: {
+    fontSize: 11,
+    color: '#64748b',
+    marginTop: 1,
+    flexWrap: 'wrap',
+  },
+  navStatusBadge: {
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: 999,
+  },
+  navStatusText: {
+    fontSize: 11,
+    fontWeight: '800',
+    textTransform: 'uppercase',
+  },
+  statusActive: {
+    backgroundColor: '#dcfce7',
+  },
+  statusActiveText: {
+    color: '#15803d',
+  },
+  statusInactive: {
+    backgroundColor: '#f1f5f9',
+  },
+  statusInactiveText: {
+    color: '#64748b',
+  },
+  input: {
+    minHeight: 42,
+    borderWidth: 1,
+    borderColor: '#cbd5e1',
+    borderRadius: 8,
+    backgroundColor: '#fff',
+    paddingHorizontal: 10,
+    color: '#1e293b',
+    fontSize: 13,
+    marginBottom: 8,
+  },
+  detailCard: {
+    backgroundColor: '#fff',
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: '#e2e8f0',
+    padding: 14,
+    maxWidth: '100%',
+    overflow: 'hidden',
+  },
+  detailHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    marginBottom: 10,
+    flexWrap: 'wrap',
+  },
+  detailHeaderText: {
+    flex: 1,
+    minWidth: 140,
+  },
+  detailHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    borderBottomWidth: 1,
+    borderBottomColor: '#f1f5f9',
+    paddingBottom: 10,
+    marginBottom: 10,
+    flexWrap: 'wrap',
+    gap: 8,
+  },
+  headerButtons: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    alignItems: 'center',
+    gap: 6,
+  },
+  detailHeading: {
+    fontSize: 16,
+    fontWeight: '800',
+    color: '#1e293b',
+    flex: 1,
+    minWidth: 120,
+    flexWrap: 'wrap',
+  },
+  detailDescription: {
+    color: '#64748b',
+    fontSize: 12,
+    marginTop: 2,
+    flexWrap: 'wrap',
+  },
+  detailPair: {
+    flexDirection: 'row',
+    borderBottomWidth: 1,
+    borderBottomColor: '#f8fafc',
+    paddingVertical: 7,
+    alignItems: 'flex-start',
+    flexWrap: 'wrap',
+  },
+  detailKey: {
+    width: '38%',
+    minWidth: 90,
+    color: '#64748b',
+    fontSize: 11,
+    fontWeight: '700',
+    flexShrink: 0,
+  },
+  detailValue: {
+    flex: 1,
+    minWidth: 130,
+    color: '#1e293b',
+    fontSize: 12,
+    flexWrap: 'wrap',
+  },
+  detailRow: {
+    color: '#334155',
+    fontSize: 13,
+    marginVertical: 5,
+  },
+  empty: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    minHeight: 180,
+  },
+  emptyText: {
+    color: '#94a3b8',
+    fontSize: 13,
+  },
+  emptyBox: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingVertical: 40,
+    paddingHorizontal: 20,
+    gap: 6,
+  },
+  emptyTitle: {
+    fontSize: 15,
+    fontWeight: '800',
+    color: '#1e293b',
+  },
+  emptySub: {
+    fontSize: 12,
+    color: '#94a3b8',
+    textAlign: 'center',
+  },
+  formWrap: {
+    flex: 1,
+  },
+  field: {
+    marginBottom: 7,
+  },
+  fieldLabel: {
+    color: '#475569',
+    fontSize: 11,
+    fontWeight: '700',
+    marginBottom: 3,
+  },
+  formActions: {
+    flexDirection: 'row',
+    justifyContent: 'flex-end',
+    gap: 8,
+    marginTop: 12,
+  },
+  rateRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    marginBottom: 4,
+  },
+  rateInput: {
+    flex: 1,
+    minHeight: 38,
+    marginBottom: 0,
+    paddingHorizontal: 6,
+    fontSize: 11,
+  },
+  dangerSmall: {
+    width: 28,
+    height: 36,
+    borderRadius: 6,
+    backgroundColor: '#fee2e2',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  dangerText: {
+    color: '#b91c1c',
+    fontSize: 14,
+    fontWeight: '800',
+  },
+  pinSearch: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    marginTop: 10,
+  },
+  pinGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+    marginTop: 14,
+  },
+  pinCell: {
+    width: '48%',
+    backgroundColor: '#f8fafc',
+    borderRadius: 8,
+    padding: 9,
+    borderWidth: 1,
+    borderColor: '#e2e8f0',
+  },
+  hint: {
+    color: '#94a3b8',
+    textAlign: 'center',
+    fontSize: 12,
+    paddingVertical: 14,
+  },
+  message: {
+    color: '#9a3412',
+    backgroundColor: '#ffedd5',
+    borderRadius: 8,
+    padding: 9,
+    fontSize: 12,
+    marginBottom: 10,
+  },
+  loadingBar: {
+    position: 'absolute',
+    bottom: 8,
+    left: 14,
+    right: 14,
+    padding: 8,
+    borderRadius: 8,
+    backgroundColor: '#fff',
+    borderWidth: 1,
+    borderColor: '#e2e8f0',
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    elevation: 3,
+  },
+  loadingText: {
+    color: '#64748b',
+    fontSize: 11,
+    fontWeight: '600',
+  },
+  serviceActions: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 7,
+    marginTop: 8,
+  },
+  serviceLog: {
+    maxHeight: 260,
+    marginTop: 12,
+    padding: 10,
+    borderRadius: 8,
+    backgroundColor: '#0f172a',
+  },
+  serviceLogText: {
+    color: '#dbeafe',
+    fontSize: 10,
+    fontFamily: Platform.OS === 'web' ? 'monospace' : undefined,
+  },
+  geoInputRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  geoInput: {
+    flex: 1,
+    marginBottom: 0,
+  },
+  gpsButton: {
+    minHeight: 42,
+    borderRadius: 8,
+    paddingHorizontal: 12,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: '#e0f2fe',
+    borderWidth: 1,
+    borderColor: '#7dd3fc',
+  },
+  gpsText: {
+    color: '#0369a1',
+    fontSize: 11,
+    fontWeight: '800',
+  },
+  readOnlyInput: {
+    backgroundColor: '#f1f5f9',
+    color: '#64748b',
+  },
+  modalOverlay: {
+    flex: 1,
+    backgroundColor: 'rgba(15,23,42,.55)',
+    justifyContent: 'center',
+    padding: 20,
+  },
+  modalCard: {
+    backgroundColor: '#fff',
+    borderRadius: 14,
+    padding: 18,
+  },
+  modalTitle: {
+    color: '#1e293b',
+    fontSize: 18,
+    fontWeight: '800',
+    marginBottom: 5,
+  },
+  modalHint: {
+    color: '#64748b',
+    fontSize: 12,
+    marginBottom: 12,
+  },
+  error: {
+    color: '#b91c1c',
+    backgroundColor: '#fee2e2',
+    padding: 8,
+    borderRadius: 7,
+    fontSize: 12,
+    marginBottom: 8,
+  },
+  clientDetailWrap: {
+    gap: 12,
+    maxWidth: '100%',
+  },
+  clientHeaderCard: {
+    backgroundColor: '#fff',
+    borderRadius: 14,
+    borderWidth: 1,
+    borderColor: '#e2e8f0',
+    padding: 14,
+    shadowColor: '#0f172a',
+    shadowOpacity: 0.04,
+    shadowRadius: 6,
+    elevation: 1,
+    overflow: 'hidden',
+  },
+  clientHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    justifyContent: 'space-between',
+    flexWrap: 'wrap',
+    gap: 10,
+    marginBottom: 12,
+  },
+  clientTitle: {
+    fontSize: 17,
+    fontWeight: '800',
+    color: '#0f172a',
+    flexWrap: 'wrap',
+  },
+  clientSubtitle: {
+    fontSize: 12,
+    color: '#64748b',
+    marginTop: 3,
+    flexWrap: 'wrap',
+  },
+  clientCodeText: {
+    fontWeight: '800',
+    color: COLORS.primary,
+  },
+  clientBadgeWrap: {
+    flexDirection: 'row',
+    gap: 6,
+    flexWrap: 'wrap',
+    alignItems: 'center',
+    alignSelf: 'flex-start',
+  },
+  badge: {
+    alignSelf: 'flex-start',
+    borderRadius: 10,
+    paddingHorizontal: 7,
+    paddingVertical: 2,
+    fontSize: 10,
+    overflow: 'hidden',
+  },
+  good: {
+    color: '#166534',
+    backgroundColor: '#dcfce7',
+  },
+  neutral: {
+    color: '#64748b',
+    backgroundColor: '#f1f5f9',
+  },
+  typeBadge: {
+    color: '#0369a1',
+    backgroundColor: '#e0f2fe',
+  },
+  roleBadge: {
+    color: '#6b21a8',
+    backgroundColor: '#f3e8ff',
+  },
+  branchBadge: {
+    color: '#0f766e',
+    backgroundColor: '#ccfbf1',
+  },
+  dangerBadge: {
+    color: '#b91c1c',
+    backgroundColor: '#fee2e2',
+  },
+  warningBadge: {
+    color: '#c2410c',
+    backgroundColor: '#ffedd5',
+  },
+  squareAddBtn: {
+    width: 47,
+    height: 47,
+    borderRadius: 16,
+    overflow: 'hidden',
+    ...(Platform.OS === 'web'
+      ? { boxShadow: '0px 1px 3px rgba(15, 23, 42, 0.05), 0px 4px 14px rgba(156, 32, 7, 0.25)' }
+      : {
+          shadowColor: '#9C2007',
+          shadowOpacity: 0.25,
+          shadowRadius: 8,
+          shadowOffset: { width: 0, height: 3 },
+          elevation: 3,
+        }),
+  },
+  squareAddGradient: {
+    width: '100%',
+    height: '100%',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  clientActionRow: {
+    flexDirection: 'row',
+    gap: 8,
+    flexWrap: 'wrap',
+    borderTopWidth: 1,
+    borderTopColor: '#f1f5f9',
+    paddingTop: 12,
+  },
+  clientSectionCard: {
+    backgroundColor: '#fff',
+    borderRadius: 14,
+    borderWidth: 1,
+    borderColor: '#e2e8f0',
+    padding: 12,
+    shadowColor: '#0f172a',
+    shadowOpacity: 0.03,
+    shadowRadius: 5,
+    elevation: 1,
+    overflow: 'hidden',
+    maxWidth: '100%',
+  },
+  sectionHeaderTitle: {
+    fontSize: 13,
+    fontWeight: '800',
+    color: '#1e293b',
+    marginBottom: 10,
+    letterSpacing: 0.3,
+  },
+  clientGrid2: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+  },
+  clientGridItem: {
+    flexGrow: 1,
+    flexBasis: '47%',
+    minWidth: 130,
+    backgroundColor: '#f8fafc',
+    borderRadius: 8,
+    padding: 8,
+    borderWidth: 1,
+    borderColor: '#f1f5f9',
+  },
+  clientGridItemFull: {
+    width: '100%',
+    backgroundColor: '#f8fafc',
+    borderRadius: 8,
+    padding: 8,
+    borderWidth: 1,
+    borderColor: '#f1f5f9',
+  },
+  gpsAddressCard: {
+    marginTop: 6,
+    padding: 8,
+    borderRadius: 6,
+    backgroundColor: '#f0fdf4',
+    borderWidth: 1,
+    borderColor: '#bbf7d0',
+  },
+  gpsAddressLabel: {
+    fontSize: 10,
+    fontWeight: '700',
+    color: '#166534',
+    marginBottom: 2,
+  },
+  gpsAddressText: {
+    fontSize: 12,
+    color: '#14532d',
+    fontWeight: '500',
+    lineHeight: 16,
+  },
+  chargeGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+  },
+  chargePill: {
+    flexGrow: 1,
+    flexBasis: '47%',
+    minWidth: 130,
+    backgroundColor: '#f8fafc',
+    borderRadius: 8,
+    padding: 8,
+    borderWidth: 1,
+    borderColor: '#f1f5f9',
+  },
+  chargeLabel: {
+    fontSize: 10,
+    color: '#64748b',
+    fontWeight: '700',
+    flexWrap: 'wrap',
+  },
+  chargeValue: {
+    fontSize: 13,
+    color: '#0f172a',
+    fontWeight: '800',
+    marginTop: 2,
+    flexWrap: 'wrap',
+  },
+  formSectionCard: {
+    backgroundColor: '#fff',
+    borderRadius: 14,
+    borderWidth: 1,
+    borderColor: '#e2e8f0',
+    padding: 12,
+    marginBottom: 14,
+    shadowColor: '#0f172a',
+    shadowOpacity: 0.03,
+    shadowRadius: 5,
+    elevation: 1,
+    overflow: 'hidden',
+    maxWidth: '100%',
+  },
+  formRow2: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 10,
+    marginBottom: 8,
+  },
+  formRow3: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+    marginBottom: 8,
+  },
+  formCol: {
+    flex: 1,
+    minWidth: 95,
+  },
+  clientFormActions: {
+    flexDirection: 'row',
+    justifyContent: 'flex-end',
+    flexWrap: 'wrap',
+    gap: 10,
+    marginTop: 12,
+  },
+  zoneCard1: { borderColor: '#c7d2fe', backgroundColor: '#fdfdff' },
+  zoneCard2: { borderColor: '#bfdbfe', backgroundColor: '#fcfdff' },
+  zoneCard3: { borderColor: '#a7f3d0', backgroundColor: '#fdfffe' },
+  zoneCard4: { borderColor: '#e9d5ff', backgroundColor: '#fefdff' },
+  zoneHeaderRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    flexWrap: 'wrap',
+    gap: 6,
+    borderBottomWidth: 1,
+    borderBottomColor: '#f1f5f9',
+    paddingBottom: 8,
+    marginBottom: 10,
+  },
+  zoneTitleWrap: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    flex: 1,
+    minWidth: 170,
+  },
+  zoneNumberBadge: {
+    width: 20,
+    height: 20,
+    borderRadius: 10,
+    alignItems: 'center',
+    justifyContent: 'center',
+    flexShrink: 0,
+  },
+  zoneBadge1: { backgroundColor: '#4f46e5' },
+  zoneBadge2: { backgroundColor: '#2563eb' },
+  zoneBadge3: { backgroundColor: '#059669' },
+  zoneBadge4: { backgroundColor: '#7c3aed' },
+  zoneNumberText: { color: '#fff', fontSize: 11, fontWeight: '800' },
+  zoneTitleText: {
+    fontSize: 11,
+    fontWeight: '800',
+    color: '#1e293b',
+    textTransform: 'uppercase',
+    letterSpacing: 0.3,
+    flexShrink: 1,
+    flexWrap: 'wrap',
+  },
+  zoneSubBadgeWrap: {
+    alignSelf: 'flex-start',
+    flexShrink: 1,
+  },
+  zoneSubtitleBadge: {
+    fontSize: 9,
+    fontWeight: '700',
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+    borderRadius: 4,
+    flexWrap: 'wrap',
+  },
+  zoneSubBadge1: { backgroundColor: '#eef2ff', color: '#4338ca' },
+  zoneSubBadge2: { backgroundColor: '#eff6ff', color: '#1d4ed8' },
+  zoneSubBadge3: { backgroundColor: '#ecfdf5', color: '#047857' },
+  zoneSubBadge4: { backgroundColor: '#f5f3ff', color: '#6d28d9' },
+  sectionSubHeading: {
+    fontSize: 11,
+    fontWeight: '700',
+    color: '#64748b',
+    textTransform: 'uppercase',
+    letterSpacing: 0.4,
+    marginBottom: 6,
+    flexWrap: 'wrap',
+  },
+  pyaccBindingBox: {
+    marginTop: 12,
+    padding: 10,
+    borderRadius: 8,
+    backgroundColor: '#faf5ff',
+    borderWidth: 1,
+    borderColor: '#e9d5ff',
+    maxWidth: '100%',
+  },
+  pyaccBindingTitle: {
+    fontSize: 10,
+    fontWeight: '800',
+    color: '#6b21a8',
+    textTransform: 'uppercase',
+    marginBottom: 6,
+    flexWrap: 'wrap',
+  },
+  pyaccGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+  },
+  pyaccItem: {
+    flexGrow: 1,
+    flexBasis: '30%',
+    minWidth: 95,
+    backgroundColor: '#fff',
+    padding: 6,
+    borderRadius: 6,
+    borderWidth: 1,
+    borderColor: '#f3e8ff',
+  },
+  pyaccKey: {
+    fontSize: 9,
+    fontWeight: '700',
+    color: '#7e22ce',
+    flexWrap: 'wrap',
+  },
+  pyaccValue: {
+    fontSize: 11,
+    fontWeight: '800',
+    color: '#3b0764',
+    marginTop: 1,
+    flexWrap: 'wrap',
+  },
+  // Rate Card Styles
+  rateCardContainer: {
+    flex: 1,
+    paddingBottom: 24,
+  },
+  rateCardHero: {
+    backgroundColor: '#fff',
+    borderRadius: 12,
+    padding: 14,
+    borderWidth: 1,
+    borderColor: '#e2e8f0',
+    marginBottom: 12,
+    shadowColor: '#0f172a',
+    shadowOffset: { width: 0, height: 1 },
+    shadowOpacity: 0.05,
+    shadowRadius: 3,
+    elevation: 2,
+  },
+  rateHeroRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'flex-start',
+    flexWrap: 'wrap',
+    gap: 8,
+  },
+  rateHeroTitle: {
+    fontSize: 16,
+    fontWeight: '800',
+    color: '#0f172a',
+    marginBottom: 2,
+  },
+  rateHeroSubtitle: {
+    fontSize: 12,
+    color: '#64748b',
+  },
+  rateHeroBadges: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 6,
+    alignItems: 'center',
+  },
+  rateMatrixBadge: {
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 6,
+  },
+  matrixSimplified: {
+    backgroundColor: '#ecfdf5',
+    borderWidth: 1,
+    borderColor: '#a7f3d0',
+  },
+  matrixStandard: {
+    backgroundColor: '#eff6ff',
+    borderWidth: 1,
+    borderColor: '#bfdbfe',
+  },
+  rateMatrixBadgeText: {
+    fontSize: 10,
+    fontWeight: '800',
+  },
+  matrixTextSimplified: {
+    color: '#059669',
+  },
+  matrixTextStandard: {
+    color: '#2563eb',
+  },
+  rateCountBadge: {
+    backgroundColor: '#f1f5f9',
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 6,
+    borderWidth: 1,
+    borderColor: '#e2e8f0',
+  },
+  rateCountBadgeText: {
+    fontSize: 10,
+    fontWeight: '700',
+    color: '#475569',
+  },
+  rateHeroActions: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+    marginTop: 12,
+    paddingTop: 10,
+    borderTopWidth: 1,
+    borderTopColor: '#f1f5f9',
+  },
+  modeFilterContainer: {
+    marginBottom: 12,
+  },
+  modeFilterScroll: {
+    flexDirection: 'row',
+    gap: 8,
+    paddingVertical: 2,
+  },
+  modeChip: {
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 20,
+    backgroundColor: '#f1f5f9',
+    borderWidth: 1,
+    borderColor: '#e2e8f0',
+  },
+  modeChipActive: {
+    backgroundColor: '#9C2007',
+    borderColor: '#9C2007',
+  },
+  modeChipText: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: '#475569',
+  },
+  modeChipTextActive: {
+    color: '#ffffff',
+  },
+  modeCard: {
+    backgroundColor: '#ffffff',
+    borderRadius: 12,
+    padding: 12,
+    borderWidth: 1,
+    borderColor: '#e2e8f0',
+    marginBottom: 14,
+    shadowColor: '#0f172a',
+    shadowOffset: { width: 0, height: 1 },
+    shadowOpacity: 0.04,
+    shadowRadius: 2,
+    elevation: 1,
+  },
+  modeCardHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: 10,
+    paddingBottom: 8,
+    borderBottomWidth: 1,
+    borderBottomColor: '#f1f5f9',
+  },
+  modeCardTitleWrap: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  modeCardTitle: {
+    fontSize: 14,
+    fontWeight: '800',
+    color: '#0f172a',
+    letterSpacing: 0.3,
+  },
+  modeShortPill: {
+    backgroundColor: '#fee2e2',
+    paddingHorizontal: 6,
+    paddingVertical: 1,
+    borderRadius: 4,
+  },
+  modeShortPillText: {
+    fontSize: 11,
+    fontWeight: '800',
+    color: '#991b1b',
+  },
+  addWeightBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: 6,
+    backgroundColor: '#ecfdf5',
+    borderWidth: 1,
+    borderColor: '#a7f3d0',
+  },
+  addWeightBtnText: {
+    fontSize: 11,
+    fontWeight: '700',
+    color: '#059669',
+  },
+  weightCardList: {
+    gap: 10,
+  },
+  weightCard: {
+    backgroundColor: '#f8fafc',
+    borderRadius: 8,
+    padding: 10,
+    borderWidth: 1,
+    borderColor: '#e2e8f0',
+  },
+  weightCardHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: 8,
+  },
+  weightBadgeRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    flexWrap: 'wrap',
+  },
+  weightPill: {
+    paddingHorizontal: 8,
+    paddingVertical: 2,
+    borderRadius: 6,
+  },
+  weightPillBase: {
+    backgroundColor: '#e0e7ff',
+    borderWidth: 1,
+    borderColor: '#c7d2fe',
+  },
+  weightPillAddl: {
+    backgroundColor: '#fef3c7',
+    borderWidth: 1,
+    borderColor: '#fde68a',
+  },
+  weightPillDyn: {
+    backgroundColor: '#f3e8ff',
+    borderWidth: 1,
+    borderColor: '#e9d5ff',
+  },
+  weightPillText: {
+    fontSize: 11,
+    fontWeight: '800',
+    color: '#1e293b',
+  },
+  weightUidText: {
+    fontSize: 10,
+    fontWeight: '600',
+    color: '#64748b',
+  },
+  removeWeightBtn: {
+    padding: 4,
+    borderRadius: 4,
+    backgroundColor: '#fee2e2',
+  },
+  simplifiedGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+  },
+  simplifiedZoneCell: {
+    flexGrow: 1,
+    flexBasis: '30%',
+    minWidth: 100,
+    backgroundColor: '#ffffff',
+    borderRadius: 6,
+    padding: 6,
+    borderWidth: 1,
+    borderColor: '#e2e8f0',
+  },
+  zoneTag: {
+    borderRadius: 4,
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+    marginBottom: 4,
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+  },
+  zoneTagText: {
+    fontSize: 10,
+    fontWeight: '800',
+  },
+  zoneTagSub: {
+    fontSize: 8,
+    color: '#64748b',
+    fontWeight: '600',
+  },
+  zoneInputWrap: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#f8fafc',
+    borderWidth: 1,
+    borderColor: '#cbd5e1',
+    borderRadius: 4,
+    paddingHorizontal: 6,
+  },
+  rupeeSymbol: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: '#64748b',
+    marginRight: 2,
+  },
+  rateNumberInput: {
+    flex: 1,
+    height: 28,
+    fontSize: 12,
+    fontWeight: '700',
+    color: '#0f172a',
+    paddingVertical: 0,
+  },
+  standardGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 6,
+  },
+  standardZoneCell: {
+    flexGrow: 1,
+    flexBasis: '13%',
+    minWidth: 65,
+    backgroundColor: '#ffffff',
+    borderRadius: 6,
+    padding: 4,
+    borderWidth: 1,
+    borderColor: '#e2e8f0',
+    alignItems: 'center',
+  },
+  standardZoneLabel: {
+    fontSize: 9,
+    fontWeight: '800',
+    color: '#475569',
+    marginBottom: 2,
+  },
+  standardInputWrap: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#f8fafc',
+    borderWidth: 1,
+    borderColor: '#cbd5e1',
+    borderRadius: 4,
+    paddingHorizontal: 4,
+    width: '100%',
+  },
+  rupeeSymbolSmall: {
+    fontSize: 10,
+    fontWeight: '700',
+    color: '#94a3b8',
+    marginRight: 1,
+  },
+  standardRateInput: {
+    flex: 1,
+    height: 26,
+    fontSize: 11,
+    fontWeight: '700',
+    color: '#0f172a',
+    paddingVertical: 0,
+    textAlign: 'center',
+  },
+  rateCardBottomBar: {
+    flexDirection: 'row',
+    justifyContent: 'flex-end',
+    gap: 10,
+    marginTop: 16,
+    paddingVertical: 12,
+    borderTopWidth: 1,
+    borderTopColor: '#e2e8f0',
+  },
+  rateViewBadge: {
+    backgroundColor: '#eff6ff',
+    borderWidth: 1,
+    borderColor: '#bfdbfe',
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 6,
+  },
+  rateViewBadgeText: {
+    fontSize: 10,
+    fontWeight: '800',
+    color: '#1d4ed8',
+  },
+  rateEditBadge: {
+    backgroundColor: '#fef3c7',
+    borderWidth: 1,
+    borderColor: '#fde68a',
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 6,
+  },
+  rateEditBadgeText: {
+    fontSize: 10,
+    fontWeight: '800',
+    color: '#b45309',
+  },
+  rateEmptyCard: {
+    backgroundColor: '#ffffff',
+    borderRadius: 12,
+    padding: 24,
+    alignItems: 'center',
+    borderWidth: 1,
+    borderColor: '#e2e8f0',
+    marginVertical: 12,
+  },
+  rateEmptyTitle: {
+    fontSize: 16,
+    fontWeight: '800',
+    color: '#1e293b',
+    marginTop: 10,
+    marginBottom: 4,
+  },
+  rateEmptySub: {
+    fontSize: 13,
+    color: '#64748b',
+    textAlign: 'center',
+    marginBottom: 16,
+    maxWidth: 340,
+    lineHeight: 18,
+  },
+  rateEmptyActions: {
+    flexDirection: 'row',
+    gap: 10,
+    flexWrap: 'wrap',
+    justifyContent: 'center',
+  },
+  rateViewZoneVal: {
+    fontSize: 14,
+    fontWeight: '800',
+    color: '#0f172a',
+    marginTop: 4,
+  },
+  rateViewZoneValEmpty: {
+    color: '#94a3b8',
+    fontWeight: '500',
+  },
+  rateStandardViewVal: {
+    fontSize: 11,
+    fontWeight: '800',
+    color: '#0f172a',
+    marginTop: 2,
+  },
+  rateStandardViewValEmpty: {
+    color: '#94a3b8',
+    fontWeight: '500',
+  },
+  modeTierCountBadge: {
+    backgroundColor: '#f1f5f9',
+    paddingHorizontal: 8,
+    paddingVertical: 2,
+    borderRadius: 4,
+  },
+  modeTierCountText: {
+    fontSize: 10,
+    fontWeight: '700',
+    color: '#64748b',
+  },
 });

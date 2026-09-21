@@ -1,6 +1,6 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { StatusBar } from 'expo-status-bar';
-import { StyleSheet, View, Text, TouchableOpacity, Alert, AppState, Modal } from 'react-native';
+import { StyleSheet, View, Text, TouchableOpacity, Alert, AppState, Modal, BackHandler } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import {
   useFonts,
@@ -53,7 +53,6 @@ import BookOrderScreen from './screens/BookOrderScreen';
 import TrackingScreen from './screens/TrackingScreen';
 import TrackModal from './components/TrackModal';
 import PincodeScreen from './screens/PincodeScreen';
-import CalculatorScreen from './screens/CalculatorScreen';
 import ZipFinderScreen from './screens/ZipFinderScreen';
 import ComplaintScreen from './screens/ComplaintScreen';
 import VaultScreen from './screens/VaultScreen';
@@ -61,23 +60,38 @@ import UploaderScreen from './screens/UploaderScreen';
 import AdminScreen from './screens/AdminScreen';
 import StatusUpdateScreen from './screens/StatusUpdateScreen';
 import ScanScreen from './screens/ScanScreen';
+import MenuScreen from './screens/MenuScreen';
 import NotificationsPanel from './components/NotificationsPanel';
 import { useOtpGate } from './components/OtpGate';
 
 function MainApp() {
   const [user, setUser] = useState(null);
   const [token, setToken] = useState('');
-  const [activeTab, setActiveTab] = useState('dashboard'); // 'dashboard' | 'orders' | 'book' | 'track' | 'pincode' | 'calc' | 'zipfinder' | 'complaint' | 'uploader'
+  const [activeTab, _setActiveTab] = useState('dashboard'); // 'dashboard' | 'orders' | 'book' | 'track' | 'pincode' | 'zipfinder' | 'complaint' | 'uploader' | 'vault' | 'status' | 'scan' | 'admin' | 'menu'
+  const [visitedTabs, setVisitedTabs] = useState(() => new Set(['dashboard']));
+
+  const setActiveTab = useCallback((tab) => {
+    setVisitedTabs((prev) => {
+      if (prev.has(tab)) return prev;
+      const next = new Set(prev);
+      next.add(tab);
+      return next;
+    });
+    _setActiveTab(tab);
+  }, []);
   const [ordersNavigation, setOrdersNavigation] = useState(null);
 
   const [orders, setOrders] = useState([]);
   const [refreshing, setRefreshing] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
 
-  const openOrdersFromDashboard = (request) => {
+  const openOrdersFromDashboard = useCallback((request) => {
     setOrdersNavigation({ ...request, requestId: Date.now() });
     setActiveTab('orders');
-  };
+  }, [setActiveTab]);
+
+  const handleOpenOrderTile = useCallback((tileId) => openOrdersFromDashboard({ type: 'tile', tileId }), [openOrdersFromDashboard]);
+  const handleOpenOrder = useCallback((order) => openOrdersFromDashboard({ type: 'detail', reference: order?.REFERENCE }), [openOrdersFromDashboard]);
 
   const [trackRef, setTrackRef] = useState('');
   const [trackResult, setTrackResult] = useState(null);
@@ -1023,7 +1037,7 @@ function MainApp() {
     setBookUploadTarget(null);
   };
 
-  const otpGate = useOtpGate({ apiBase: API_BASE, token });
+  const otpGate = useOtpGate({ apiBase: API_BASE, token, user });
 
   const handleBookOrder = async (payload) => {
     const order = payload.order || payload;
@@ -1091,6 +1105,30 @@ function MainApp() {
     });
   };
 
+  const handleBackToDashboard = useCallback(() => setActiveTab('dashboard'), [setActiveTab]);
+  const handleScan = useCallback(() => setActiveTab('scan'), [setActiveTab]);
+  const handleOpenTrackModal = useCallback(() => setTrackModalVisible(true), []);
+
+  useEffect(() => {
+    const onHardwareBack = () => {
+      if (notifModalVisible) {
+        setNotifModalVisible(false);
+        return true;
+      }
+      if (trackModalVisible) {
+        setTrackModalVisible(false);
+        return true;
+      }
+      if (bookUploadVisible) {
+        setBookUploadVisible(false);
+        return true;
+      }
+      return false;
+    };
+    const sub = BackHandler.addEventListener('hardwareBackPress', onHardwareBack);
+    return () => sub.remove();
+  }, [notifModalVisible, trackModalVisible, bookUploadVisible]);
+
   if (!user) {
     return (
       <View style={styles.webBody}>
@@ -1102,10 +1140,12 @@ function MainApp() {
 
   return (
     <View style={styles.container}>
-      <StatusBar style="dark" />
+      <StatusBar style="light" />
+
+      {/* Futuristic Branded Header */}
       <Header
         user={user}
-        onTrack={() => setTrackModalVisible(true)}
+        onTrack={handleOpenTrackModal}
         onRefresh={onRefresh}
         onNotif={() => setNotifModalVisible(true)}
         onLogout={handleLogout}
@@ -1138,111 +1178,162 @@ function MainApp() {
       {otpGate.gate}
 
       <View style={styles.mainContent}>
-        {activeTab === 'dashboard' && (
-          <DashboardScreen
-            orders={orders}
-            shipmentsMap={shipmentsMap}
-            b2b2cMap={b2b2cMap}
-            modesMap={modesMap}
-            refreshing={refreshing}
-            onRefresh={onRefresh}
-            onNavigate={setActiveTab}
-            onOpenOrdersTile={(tileId) => openOrdersFromDashboard({ type: 'tile', tileId })}
-            onOpenOrder={(order) => openOrdersFromDashboard({ type: 'detail', reference: order?.REFERENCE })}
-          />
+        {visitedTabs.has('dashboard') && (
+          <View style={[styles.screenContainer, { display: activeTab === 'dashboard' ? 'flex' : 'none' }]}>
+            <DashboardScreen
+              user={user}
+              orders={orders}
+              shipmentsMap={shipmentsMap}
+              b2b2cMap={b2b2cMap}
+              modesMap={modesMap}
+              refreshing={refreshing}
+              onRefresh={onRefresh}
+              onNavigate={setActiveTab}
+              onOpenOrdersTile={handleOpenOrderTile}
+              onOpenOrder={handleOpenOrder}
+            />
+          </View>
         )}
-        {activeTab === 'orders' && (
-          <OrdersScreen
-            orders={orders}
-            searchQuery={searchQuery}
-            setSearchQuery={setSearchQuery}
-            refreshing={refreshing}
-            onRefresh={onRefresh}
-            b2b2cMap={b2b2cMap}
-            b2bList={b2bList}
-            carriersMap={carriersMap}
-            onScan={() => setActiveTab('scan')}
-            modesMap={modesMap}
-            branchesMap={branchesMap}
-            productsMap={productsMap}
-            multiboxMap={multiboxMap}
-            uploadsMap={uploadsMap}
-            shipmentsMap={shipmentsMap}
-            token={token}
-            apiBase={API_BASE}
-            onEditOrder={handleEditOrder}
-            role={user?.ROLE || 'STAFF'}
-            navigationRequest={ordersNavigation}
-          />
+        {visitedTabs.has('orders') && (
+          <View style={[styles.screenContainer, { display: activeTab === 'orders' ? 'flex' : 'none' }]}>
+            <OrdersScreen
+              orders={orders}
+              searchQuery={searchQuery}
+              setSearchQuery={setSearchQuery}
+              refreshing={refreshing}
+              onRefresh={onRefresh}
+              b2b2cMap={b2b2cMap}
+              b2bList={b2bList}
+              carriersMap={carriersMap}
+              onScan={handleScan}
+              modesMap={modesMap}
+              branchesMap={branchesMap}
+              productsMap={productsMap}
+              multiboxMap={multiboxMap}
+              uploadsMap={uploadsMap}
+              shipmentsMap={shipmentsMap}
+              token={token}
+              apiBase={API_BASE}
+              user={user}
+              onEditOrder={handleEditOrder}
+              role={user?.ROLE || 'STAFF'}
+              navigationRequest={ordersNavigation}
+              onBackHome={handleBackToDashboard}
+            />
+          </View>
         )}
-        {activeTab === 'book' && (
-          <BookOrderScreen
-            bookForm={bookForm}
-            setBookForm={setBookForm}
-            onBookOrder={handleBookOrder}
-            bookingLoading={bookingLoading}
-            b2b2cMap={b2b2cMap}
-            b2bList={b2bList}
-            carriersMap={carriersMap}
-            modesMap={modesMap}
-            ratesMap={ratesMap}
-            branchesMap={branchesMap}
-            token={token}
-            apiBase={API_BASE}
-            onContactCreated={handleContactCreated}
-            editOrder={editOrder}
-            onEditDone={() => setEditOrder(null)}
-            onOpenUploader={openBookUploader}
-          />
+        {visitedTabs.has('book') && (
+          <View style={[styles.screenContainer, { display: activeTab === 'book' ? 'flex' : 'none' }]}>
+            <BookOrderScreen
+              bookForm={bookForm}
+              setBookForm={setBookForm}
+              onBookOrder={handleBookOrder}
+              bookingLoading={bookingLoading}
+              b2b2cMap={b2b2cMap}
+              b2bList={b2bList}
+              carriersMap={carriersMap}
+              modesMap={modesMap}
+              ratesMap={ratesMap}
+              branchesMap={branchesMap}
+              token={token}
+              apiBase={API_BASE}
+              user={user}
+              onContactCreated={handleContactCreated}
+              editOrder={editOrder}
+              onEditDone={() => setEditOrder(null)}
+              onOpenUploader={openBookUploader}
+              onBackHome={handleBackToDashboard}
+            />
+          </View>
         )}
-        {activeTab === 'track' && (
-          <TrackingScreen token={token} apiBase={API_BASE} orders={orders} shipmentsMap={shipmentsMap} />
+        {visitedTabs.has('track') && (
+          <View style={[styles.screenContainer, { display: activeTab === 'track' ? 'flex' : 'none' }]}>
+            <TrackingScreen
+              token={token}
+              apiBase={API_BASE}
+              orders={orders}
+              shipmentsMap={shipmentsMap}
+              onBackHome={handleBackToDashboard}
+            />
+          </View>
         )}
-        {activeTab === 'pincode' && <PincodeScreen />}
-        {activeTab === 'calc' && (
-          <CalculatorScreen
-            b2bList={b2bList}
-            modesMap={modesMap}
-            carriersMap={carriersMap}
-            ratesMap={ratesMap}
-            branchesMap={branchesMap}
-          />
+        {visitedTabs.has('pincode') && (
+          <View style={[styles.screenContainer, { display: activeTab === 'pincode' ? 'flex' : 'none' }]}>
+            <PincodeScreen onBackHome={handleBackToDashboard} />
+          </View>
         )}
-        {activeTab === 'zipfinder' && <ZipFinderScreen />}
-        {activeTab === 'complaint' && <ComplaintScreen />}
-        {activeTab === 'vault' && <VaultScreen token={token} apiBase={API_BASE} user={user} />}
-        {activeTab === 'status' && (
-          <StatusUpdateScreen
-            orders={orders}
-            b2b2cMap={b2b2cMap}
-            modesMap={modesMap}
-            shipmentsMap={shipmentsMap}
-            token={token}
-            apiBase={API_BASE}
-            role={user?.ROLE || 'STAFF'}
-            onRefresh={onRefresh}
-          />
+        {visitedTabs.has('zipfinder') && (
+          <View style={[styles.screenContainer, { display: activeTab === 'zipfinder' ? 'flex' : 'none' }]}>
+            <ZipFinderScreen onBackHome={handleBackToDashboard} />
+          </View>
         )}
-        {activeTab === 'scan' && <ScanScreen />}
-        {activeTab === 'uploader' && (
-          <UploaderScreen
-            orders={orders}
-            b2b2cMap={b2b2cMap}
-            productsMap={productsMap}
-            uploadsMap={uploadsMap}
-            token={token}
-            apiBase={API_BASE}
-            role={user?.ROLE || 'STAFF'}
-            onRefresh={onRefresh}
-          />
+        {visitedTabs.has('complaint') && (
+          <View style={[styles.screenContainer, { display: activeTab === 'complaint' ? 'flex' : 'none' }]}>
+            <ComplaintScreen onBackHome={handleBackToDashboard} />
+          </View>
         )}
-        {activeTab === 'admin' && (
-          <AdminScreen
-            token={token}
-            apiBase={API_BASE}
-            user={user}
-            onRefresh={onRefresh}
-          />
+        {visitedTabs.has('vault') && (
+          <View style={[styles.screenContainer, { display: activeTab === 'vault' ? 'flex' : 'none' }]}>
+            <VaultScreen token={token} apiBase={API_BASE} user={user} onBackHome={handleBackToDashboard} />
+          </View>
+        )}
+        {visitedTabs.has('status') && (
+          <View style={[styles.screenContainer, { display: activeTab === 'status' ? 'flex' : 'none' }]}>
+            <StatusUpdateScreen
+              orders={orders}
+              b2b2cMap={b2b2cMap}
+              carriersMap={carriersMap}
+              modesMap={modesMap}
+              shipmentsMap={shipmentsMap}
+              token={token}
+              apiBase={API_BASE}
+              role={user?.ROLE || 'STAFF'}
+              onRefresh={onRefresh}
+              onBackHome={handleBackToDashboard}
+            />
+          </View>
+        )}
+        {visitedTabs.has('scan') && (
+          <View style={[styles.screenContainer, { display: activeTab === 'scan' ? 'flex' : 'none' }]}>
+            <ScanScreen onBackHome={handleBackToDashboard} />
+          </View>
+        )}
+        {visitedTabs.has('uploader') && (
+          <View style={[styles.screenContainer, { display: activeTab === 'uploader' ? 'flex' : 'none' }]}>
+            <UploaderScreen
+              orders={orders}
+              b2b2cMap={b2b2cMap}
+              productsMap={productsMap}
+              uploadsMap={uploadsMap}
+              token={token}
+              apiBase={API_BASE}
+              user={user}
+              role={user?.ROLE || 'STAFF'}
+              onRefresh={onRefresh}
+              onBackHome={handleBackToDashboard}
+            />
+          </View>
+        )}
+        {visitedTabs.has('admin') && (
+          <View style={[styles.screenContainer, { display: activeTab === 'admin' ? 'flex' : 'none' }]}>
+            <AdminScreen
+              token={token}
+              apiBase={API_BASE}
+              user={user}
+              onRefresh={onRefresh}
+              onBackHome={handleBackToDashboard}
+            />
+          </View>
+        )}
+        {visitedTabs.has('menu') && (
+          <View style={[styles.screenContainer, { display: activeTab === 'menu' ? 'flex' : 'none' }]}>
+            <MenuScreen
+              user={user}
+              onNavigate={setActiveTab}
+              onTrack={handleOpenTrackModal}
+              onBackHome={handleBackToDashboard}
+            />
+          </View>
         )}
       </View>
 
@@ -1311,6 +1402,7 @@ const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: '#f8fafc' },
   webBody: { flex: 1, backgroundColor: '#f8fafc' },
   mainContent: { flex: 1 },
+  screenContainer: { flex: 1 },
   tabBar: { flexDirection: 'row', backgroundColor: '#ffffff', borderTopWidth: 1, borderTopColor: '#e2e8f0', paddingVertical: 6 },
   tabItem: { flex: 1, alignItems: 'center', paddingVertical: 4 },
   tabActive: { borderTopWidth: 2, borderTopColor: COLORS.primary },

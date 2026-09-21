@@ -272,7 +272,13 @@ export default function TrackModal({ visible, onClose, token, apiBase, orders = 
   return (
     <Modal visible={visible} transparent animationType="slide" onRequestClose={close}>
       <View style={styles.overlay}>
-        <Pressable style={StyleSheet.absoluteFill} onPress={Keyboard.dismiss} />
+        <TouchableOpacity
+          activeOpacity={1}
+          style={styles.backdrop}
+          onPress={close}
+          accessibilityRole="button"
+          accessibilityLabel="Dismiss modal backdrop"
+        />
         <KeyboardAvoidingView
           behavior={Platform.OS === 'ios' ? 'padding' : undefined}
           style={styles.sheetContainer}
@@ -295,7 +301,8 @@ export default function TrackModal({ visible, onClose, token, apiBase, orders = 
             <ScrollView
               style={styles.body}
               keyboardShouldPersistTaps="handled"
-              contentContainerStyle={{ paddingBottom: 18 }}
+              automaticallyAdjustKeyboardInsets={true}
+              contentContainerStyle={{ paddingBottom: 28 }}
             >
               {/* ── Joined segmented mode switch (shared SegmentedToggle) ── */}
               <SegmentedToggle
@@ -437,6 +444,10 @@ const styles = StyleSheet.create({
     justifyContent: 'flex-end',
     alignItems: 'center',
     width: '100%',
+  },
+  backdrop: {
+    ...StyleSheet.absoluteFillObject,
+    backgroundColor: 'transparent',
   },
   sheetContainer: {
     width: '100%',

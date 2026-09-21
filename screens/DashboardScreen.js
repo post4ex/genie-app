@@ -1,12 +1,12 @@
-import React from 'react';
+import React, { useMemo } from 'react';
 import { StyleSheet, Text, View, ScrollView, RefreshControl } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import Svg, { Circle, Line, Path, Polyline, Rect, Text as SvgText, G, Defs, LinearGradient as SvgLinearGradient, Stop } from 'react-native-svg';
 import { COLORS } from '../styles/theme';
 import Tile from '../components/Tile';
 import ListItem from '../components/ListItem';
-import GradientText from '../components/GradientText';
 import Tray from '../components/Tray';
+import PageHeader from '../components/PageHeader';
 
 // ── Gradient Chart Colors ───────────────────────────────────────────────────
 const CHART_PALETTE = [
@@ -260,7 +260,7 @@ function ServiceLevelChart({ data }) {
   );
 }
 
-export default function DashboardScreen({
+function DashboardScreen({
   orders = [],
   shipmentsMap = {},
   b2b2cMap = {},
@@ -271,123 +271,138 @@ export default function DashboardScreen({
   onOpenOrdersTile,
   onOpenOrder,
 }) {
+  const getShipmentState = (o) => {
+    const ref = o?.REFERENCE || o?.id;
+    const s = shipmentsMap[ref] || {};
+    return (s.state || s.STATE || o?.STATE || o?.STATUS || o?.DELIVERY_STATUS || '').toString().toLowerCase();
+  };
+
   // 1. Overall Stats linked with SHIPMENTS sheet state
   const totalOrders = orders.length;
 
-  const getShipmentState = (o) => {
-    const ref = o.REFERENCE || o.id;
-    const s = shipmentsMap[ref] || {};
-    return (s.state || s.STATE || o.STATE || o.STATUS || o.DELIVERY_STATUS || '').toString().toLowerCase();
-  };
-  
-  const inTransitCount = orders.filter(o => {
-    const st = getShipmentState(o);
-    return st === 'intransit' || st.includes('transit') || st.includes('dispatch') || st.includes('shipped') || st.includes('way') || st === 'outfordelivery' || st.includes('out for delivery');
-  }).length;
-
-  const deliveredCount = orders.filter(o => {
-    const st = getShipmentState(o);
-    return st === 'delivered' || st.includes('deliver') || st.includes('complete') || st.includes('success');
-  }).length;
+  const { inTransitCount, deliveredCount } = useMemo(() => {
+    let inTransit = 0;
+    let delivered = 0;
+    orders.forEach((o) => {
+      const st = getShipmentState(o);
+      if (st === 'delivered' || st.includes('deliver') || st.includes('complete') || st.includes('success')) {
+        delivered += 1;
+      } else if (st === 'intransit' || st.includes('transit') || st.includes('dispatch') || st.includes('shipped') || st.includes('way') || st === 'outfordelivery' || st.includes('out for delivery')) {
+        inTransit += 1;
+      }
+    });
+    return { inTransitCount: inTransit, deliveredCount: delivered };
+  }, [orders, shipmentsMap]);
 
   // 2. Bookings Last 7 Days Analysis
-  const today = new Date();
-  const last7Days = [];
-  for (let i = 6; i >= 0; i--) {
-    const d = new Date(today);
-    d.setDate(d.getDate() - i);
-    const dayLabel = d.toLocaleDateString('en-IN', { weekday: 'short' });
-    const isoDate = localISO(d);
-    
-    const count = orders.filter(o => {
-      const ts = o.ORDER_DATE || o.TIME_STAMP || o.REQ_TIME;
-      if (!ts) return false;
-      try {
-        const num = Number(ts);
-        const validTs = Number.isFinite(num) ? (num < 1e11 ? num * 1000 : num) : ts;
-        const orderDate = localISO(new Date(validTs));
-        return orderDate === isoDate;
-      } catch (e) {
-        return false;
-      }
-    }).length;
+  const { last7Days, max7DaysCount } = useMemo(() => {
+    const today = new Date();
+    const days = [];
+    for (let i = 6; i >= 0; i--) {
+      const d = new Date(today);
+      d.setDate(d.getDate() - i);
+      const dayLabel = d.toLocaleDateString('en-IN', { weekday: 'short' });
+      const isoDate = localISO(d);
 
-    last7Days.push({ label: dayLabel, count });
-  }
-  const max7DaysCount = Math.max(...last7Days.map(d => d.count), 1);
+      const count = orders.filter((o) => {
+        const ts = o.ORDER_DATE || o.TIME_STAMP || o.REQ_TIME;
+        if (!ts) return false;
+        try {
+          const num = Number(ts);
+          const validTs = Number.isFinite(num) ? (num < 1e11 ? num * 1000 : num) : ts;
+          const orderDate = localISO(new Date(validTs));
+          return orderDate === isoDate;
+        } catch (e) {
+          return false;
+        }
+      }).length;
+
+      days.push({ label: dayLabel, count });
+    }
+    const maxCount = Math.max(...days.map((d) => d.count), 1);
+    return { last7Days: days, max7DaysCount: maxCount };
+  }, [orders]);
 
   // 3. Top Destinations Analysis — grouped by destination pincode
   //    (Top 6 for compact mobile layout; x-axis shows the pin, tap shows the city)
-  const pinMap = {};
-  orders.forEach(o => {
-    const pin = String(o.DEST_PINCODE || o.CONSIGNEE_PINCODE || '').trim();
-    const city = String(o.DEST_CITY || 'DEHRADUN').trim().toUpperCase();
-    const key = pin || city || '—';
-    if (!pinMap[key]) pinMap[key] = { pin, city, count: 0 };
-    pinMap[key].count += 1;
-  });
-  const topDestinations = Object.values(pinMap)
-    .sort((a, b) => b.count - a.count)
-    .slice(0, 6);
+  const topDestinations = useMemo(() => {
+    const pinMap = {};
+    orders.forEach((o) => {
+      const pin = String(o.DEST_PINCODE || o.CONSIGNEE_PINCODE || '').trim();
+      const city = String(o.DEST_CITY || 'DEHRADUN').trim().toUpperCase();
+      const key = pin || city || '—';
+      if (!pinMap[key]) pinMap[key] = { pin, city, count: 0 };
+      pinMap[key].count += 1;
+    });
+    return Object.values(pinMap)
+      .sort((a, b) => b.count - a.count)
+      .slice(0, 6);
+  }, [orders]);
 
   // 4. Service Level — matured week (today-13 … today-7): dates vs ordered vs
   //    delivered vs in-transit vs out-for-delivery. The window stays 7+ days
   //    old so bookings have matured (e.g. today 16 Aug → shows 3 Aug – 9 Aug).
-  const serviceLevelDays = [];
-  for (let i = SLA_START_OFFSET; i >= SLA_END_OFFSET; i--) {
-    const d = new Date(today);
-    d.setDate(d.getDate() - i);
-    const isoDate = localISO(d);
-    let booked = 0;
-    let delivered = 0;
-    let inTransit = 0;
-    let outForDelivery = 0;
-    orders.forEach(o => {
-      const ts = o.ORDER_DATE || o.TIME_STAMP || o.REQ_TIME;
-      if (!ts) return;
-      try {
-        const num = Number(ts);
-        const validTs = Number.isFinite(num) ? (num < 1e11 ? num * 1000 : num) : ts;
-        if (localISO(new Date(validTs)) !== isoDate) return;
-      } catch (e) {
-        return;
-      }
-      booked += 1;
-      const st = getShipmentState(o);
-      if (st === 'delivered' || st.includes('deliver') || st.includes('complete') || st.includes('success')) delivered += 1;
-      else if (st === 'outfordelivery' || st.includes('out for delivery')) outForDelivery += 1;
-      else if (st === 'intransit' || st.includes('transit') || st.includes('dispatch') || st.includes('shipped') || st.includes('way')) inTransit += 1;
-    });
-    serviceLevelDays.push({
-      dateLabel: d.toLocaleDateString('en-IN', { day: 'numeric', month: 'short' }),
-      booked,
-      delivered,
-      inTransit,
-      outForDelivery,
-    });
-  }
-  const totalBooked = serviceLevelDays.reduce((acc, d) => acc + d.booked, 0);
-  const totalDelivered = serviceLevelDays.reduce((acc, d) => acc + d.delivered, 0);
-  const avgServiceLevel = totalBooked > 0 ? Math.round((totalDelivered / totalBooked) * 100) : 0;
-  const fmtOffsetDay = (offset) => {
-    const dd = new Date(today);
-    dd.setDate(dd.getDate() - offset);
-    return dd.toLocaleDateString('en-IN', { day: 'numeric', month: 'short' });
-  };
-  const slWindowLabel = `${fmtOffsetDay(SLA_START_OFFSET)} – ${fmtOffsetDay(SLA_END_OFFSET)}`;
+  const { serviceLevelDays, totalBooked, totalDelivered, avgServiceLevel, slWindowLabel } = useMemo(() => {
+    const today = new Date();
+    const days = [];
+    for (let i = SLA_START_OFFSET; i >= SLA_END_OFFSET; i--) {
+      const d = new Date(today);
+      d.setDate(d.getDate() - i);
+      const isoDate = localISO(d);
+      let booked = 0;
+      let delivered = 0;
+      let inTransit = 0;
+      let outForDelivery = 0;
+      orders.forEach((o) => {
+        const ts = o.ORDER_DATE || o.TIME_STAMP || o.REQ_TIME;
+        if (!ts) return;
+        try {
+          const num = Number(ts);
+          const validTs = Number.isFinite(num) ? (num < 1e11 ? num * 1000 : num) : ts;
+          if (localISO(new Date(validTs)) !== isoDate) return;
+        } catch (e) {
+          return;
+        }
+        booked += 1;
+        const ref = o.REFERENCE || o.id;
+        const s = shipmentsMap[ref] || {};
+        const st = (s.state || s.STATE || o.STATE || o.STATUS || o.DELIVERY_STATUS || '').toString().toLowerCase();
+        if (st === 'delivered' || st.includes('deliver') || st.includes('complete') || st.includes('success')) delivered += 1;
+        else if (st === 'outfordelivery' || st.includes('out for delivery')) outForDelivery += 1;
+        else if (st === 'intransit' || st.includes('transit') || st.includes('dispatch') || st.includes('shipped') || st.includes('way')) inTransit += 1;
+      });
+      days.push({
+        dateLabel: d.toLocaleDateString('en-IN', { day: 'numeric', month: 'short' }),
+        booked,
+        delivered,
+        inTransit,
+        outForDelivery,
+      });
+    }
+    const bookedSum = days.reduce((acc, d) => acc + d.booked, 0);
+    const delivSum = days.reduce((acc, d) => acc + d.delivered, 0);
+    const avgSL = bookedSum > 0 ? Math.round((delivSum / bookedSum) * 100) : 0;
+    const fmtOffsetDay = (offset) => {
+      const dd = new Date(today);
+      dd.setDate(dd.getDate() - offset);
+      return dd.toLocaleDateString('en-IN', { day: 'numeric', month: 'short' });
+    };
+    const windowLabel = `${fmtOffsetDay(SLA_START_OFFSET)} – ${fmtOffsetDay(SLA_END_OFFSET)}`;
+    return {
+      serviceLevelDays: days,
+      totalBooked: bookedSum,
+      totalDelivered: delivSum,
+      avgServiceLevel: avgSL,
+      slWindowLabel: windowLabel,
+    };
+  }, [orders, shipmentsMap]);
 
   return (
     <ScrollView style={styles.scrollPage} refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={COLORS.primary} />}>
-      {/* Branded title */}
-      <View style={styles.titleWrap}>
-        <GradientText colors={['#9C2007', '#f59e0b']} style={styles.pageTitle}>Dashboard</GradientText>
-        <LinearGradient
-          colors={['#9C2007', '#f59e0b']}
-          start={{ x: 0, y: 0 }}
-          end={{ x: 1, y: 1 }}
-          style={styles.titleBar}
-        />
-      </View>
+      <PageHeader
+        title="Dashboard"
+        subtitle="Real-time logistics analytics & system metrics"
+      />
 
       {/* ── Summary Stats as Tiles ── */}
       <View style={styles.statsRow}>
@@ -515,9 +530,10 @@ export default function DashboardScreen({
 
 const styles = StyleSheet.create({
   scrollPage: { flex: 1, padding: 16 },
-  titleWrap: { alignItems: 'center', marginBottom: 18 },
-  titleBar: { width: 46, height: 3, borderRadius: 2, marginTop: 8 },
-  pageTitle: { fontSize: 26, fontWeight: '900', letterSpacing: 0.5 },
+  pageTitleBlock: { alignItems: 'center', marginBottom: 6 },
+  pageTitleBar: { width: 46, height: 3, borderRadius: 2, marginTop: 8 },
+  pageTitle: { fontSize: 24, fontWeight: '900', letterSpacing: 0.5 },
+  pageSubtitle: { fontSize: 12, color: '#64748b', marginBottom: 14, textAlign: 'center' },
   statsRow: { flexDirection: 'row', gap: 10, marginBottom: 16 },
   
   trayStat: { backgroundColor: '#fdf0ec', borderRadius: 8, paddingHorizontal: 9, paddingVertical: 3 },
@@ -539,3 +555,6 @@ const styles = StyleSheet.create({
 
   emptyText: { color: '#94a3b8', fontSize: 12, textAlign: 'center', paddingVertical: 24 },
 });
+
+export default React.memo(DashboardScreen);
+

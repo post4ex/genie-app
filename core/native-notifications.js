@@ -5,6 +5,22 @@ function getNotificationsModule() {
   if (Platform.OS === 'web') return null;
   if (_Notifications) return _Notifications;
   try {
+    let isExpoGo = false;
+    try {
+      const ConstantsModule = require('expo-constants');
+      const Constants = ConstantsModule?.default || ConstantsModule;
+      isExpoGo =
+        Constants?.executionEnvironment === 'storeClient' ||
+        Constants?.appOwnership === 'expo';
+    } catch (_) {
+      isExpoGo = false;
+    }
+
+    if (isExpoGo) {
+      // Expo Go (SDK 53+) removed remote push notifications and throws on expo-notifications auto-registration
+      return null;
+    }
+
     _Notifications = require('expo-notifications');
     return _Notifications;
   } catch (e) {

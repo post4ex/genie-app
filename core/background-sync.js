@@ -7,6 +7,19 @@ import { presentNativeNotification } from './native-notifications';
 
 export const BACKGROUND_SYNC_TASK = 'POST4EX_BACKGROUND_SYNC_TASK';
 
+function isExpoGo() {
+  try {
+    const ConstantsModule = require('expo-constants');
+    const Constants = ConstantsModule?.default || ConstantsModule;
+    return (
+      Constants?.executionEnvironment === 'storeClient' ||
+      Constants?.appOwnership === 'expo'
+    );
+  } catch (_) {
+    return false;
+  }
+}
+
 // Define the Headless Background Task
 // Executes in background without UI thread when phone is locked or app is minimized
 TaskManager.defineTask(BACKGROUND_SYNC_TASK, async () => {
@@ -15,7 +28,8 @@ TaskManager.defineTask(BACKGROUND_SYNC_TASK, async () => {
       return BackgroundFetch.BackgroundFetchResult.NoData;
     }
 
-    const token = await getSession();
+    const rawSession = await getSession();
+    const token = typeof rawSession === 'object' && rawSession !== null ? (rawSession.token || rawSession.jwt || '') : rawSession;
     if (!token) {
       console.log('[BackgroundSync] skipped — no active session token');
       return BackgroundFetch.BackgroundFetchResult.NoData;
@@ -61,7 +75,7 @@ TaskManager.defineTask(BACKGROUND_SYNC_TASK, async () => {
  * Register periodic background fetch with Android WorkManager / iOS BackgroundTasks
  */
 export async function registerBackgroundSync() {
-  if (Platform.OS === 'web') return;
+  if (Platform.OS === 'web' || isExpoGo()) return;
   try {
     const isRegistered = await TaskManager.isTaskRegisteredAsync(BACKGROUND_SYNC_TASK);
     if (!isRegistered) {
@@ -81,7 +95,7 @@ export async function registerBackgroundSync() {
  * Unregister background fetch task (e.g. on user logout)
  */
 export async function unregisterBackgroundSync() {
-  if (Platform.OS === 'web') return;
+  if (Platform.OS === 'web' || isExpoGo()) return;
   try {
     const isRegistered = await TaskManager.isTaskRegisteredAsync(BACKGROUND_SYNC_TASK);
     if (isRegistered) {

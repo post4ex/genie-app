@@ -7,6 +7,7 @@ import {
 import { LinearGradient } from 'expo-linear-gradient';
 import { COLORS } from '../styles/theme';
 import GradientText from '../components/GradientText';
+import PageHeader from '../components/PageHeader';
 import Tray from '../components/Tray';
 import Button from '../components/Button';
 import Dropdown from '../components/Dropdown';
@@ -15,7 +16,7 @@ import SegmentedToggle from '../components/SegmentedToggle';
 import { useOtpGate } from '../components/OtpGate';
 import StyledTable from '../components/StyledTable';
 import SearchBar from '../components/SearchBar';
-import Icon, { GradientGlyph } from '../components/icons';
+import Icon, { GradientGlyph, GradientIcon } from '../components/icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { CameraView, useCameraPermissions } from 'expo-camera';
 import { startWebBarcodeScan } from '../utils/web-barcode';
@@ -88,10 +89,14 @@ const DEFAULT_MODES = [
 ];
 
 const DEFAULT_CARRIERS = [
-  { code: 'JTL', name: 'JetLine Logistics' },
-  { code: 'TK', name: 'Trackon Couriers' },
-  { code: 'DEL', name: 'Delhivery' },
-  { code: 'AIR', name: 'Airways Express' }
+  { code: 'DELHIVERY', name: 'Delhivery' },
+  { code: 'BLUEDART', name: 'Blue Dart' },
+  { code: 'DTDC', name: 'DTDC Express' },
+  { code: 'TRACKON', name: 'Trackon Couriers' },
+  { code: 'PROFESSIONAL', name: 'The Professional Couriers' },
+  { code: 'SAFEXPRESS', name: 'Safexpress' },
+  { code: 'SPOTON', name: 'Spoton Logistics' },
+  { code: 'SPEEDPOST', name: 'India Post Speed Post' }
 ];
 
 const DOX_SIZES = {
@@ -130,11 +135,11 @@ const formatDateDisplay = (dateStr) => {
 export default function BookOrderScreen({
   bookForm = {}, setBookForm, onBookOrder, bookingLoading,
   b2b2cMap = {}, b2bList = [], carriersMap = {}, modesMap = {}, ratesMap = {}, branchesMap = {},
-  token = '', apiBase = '', onContactCreated = null, editOrder = null, onEditDone = null,
-  onOpenUploader = null
+  token = '', apiBase = '', user = null, onContactCreated = null, editOrder = null, onEditDone = null,
+  onOpenUploader = null, onBackHome = null
 }) {
   const insets = useSafeAreaInsets();
-  const otpGate = useOtpGate({ apiBase, token });
+  const otpGate = useOtpGate({ apiBase, token, user });
 
   // --- 1. Top Section Local States ---
   const [orderDate, setOrderDate] = useState(new Date().toISOString().split('T')[0]);
@@ -239,6 +244,7 @@ export default function BookOrderScreen({
   const [addContactType, setAddContactType] = useState('sender'); // 'sender' | 'receiver'
   const [acSaving, setAcSaving] = useState(false);
   const [acError, setAcError] = useState('');
+  const [acEditingContact, setAcEditingContact] = useState(null);
   const [acForm, setAcForm] = useState({ name: '', mobile: '', pincode: '', address: '', email: '', gstin: '', carrier: '' });
   const [acPinResult, setAcPinResult] = useState(null); // { found, city, state, stateCode, gstCode, zone, oda, tat fields, manualZone }
   const [acPinStatus, setAcPinStatus] = useState(''); // '' | '…' | '✔' | '✖' | '⚠'
@@ -250,6 +256,21 @@ export default function BookOrderScreen({
   const acEmailInputRef = useRef(null);
   const acGstinInputRef = useRef(null);
   const acCarrierInputRef = useRef(null);
+  const acCityInputRef = useRef(null);
+  const acStateInputRef = useRef(null);
+  const acOdaInputRef = useRef(null);
+  const acExpressTatInputRef = useRef(null);
+  const acAirlineTatInputRef = useRef(null);
+  const acSurfaceTatInputRef = useRef(null);
+  const acPremiumTatInputRef = useRef(null);
+  const acScrollViewRef = useRef(null);
+
+  // Web parity: auto-select client if only 1 client is available
+  useEffect(() => {
+    if (!clientCode && clientsArray.length === 1) {
+      handleSelectClient(clientsArray[0]);
+    }
+  }, [clientsArray, clientCode]);
 
   // --- Handle Customer Selection (Web: handleCustomerSelectionChange) ---
   const handleSelectClient = (client) => {
@@ -346,23 +367,23 @@ export default function BookOrderScreen({
     if (selectedCarrier) focusInput(boxWeightInputRef);
   };
 
-  // Filtered Senders matching customer code
+  // Filtered Senders matching customer code (strictly requires clientCode)
   const filteredSenders = useMemo(() => {
-    if (!senderQuery || selectedSender) return [];
+    if (!clientCode || !senderQuery || selectedSender) return [];
     const q = senderQuery.toLowerCase();
     return contactsList.filter(c => {
-      const matchCust = !clientCode || c.CODE === clientCode;
+      const matchCust = c.CODE === clientCode;
       const matchText = (c.NAME || '').toLowerCase().includes(q) || (c.MOBILE || '').includes(q);
       return matchCust && matchText;
     }).slice(0, 5);
   }, [senderQuery, selectedSender, contactsList, clientCode]);
 
-  // Filtered Receivers matching customer code
+  // Filtered Receivers matching customer code (strictly requires clientCode)
   const filteredReceivers = useMemo(() => {
-    if (!receiverQuery || selectedReceiver) return [];
+    if (!clientCode || !receiverQuery || selectedReceiver) return [];
     const q = receiverQuery.toLowerCase();
     return contactsList.filter(c => {
-      const matchCust = !clientCode || c.CODE === clientCode;
+      const matchCust = c.CODE === clientCode;
       const matchText = (c.NAME || '').toLowerCase().includes(q) || (c.MOBILE || '').includes(q) || (c.CITY || '').toLowerCase().includes(q);
       return matchCust && matchText;
     }).slice(0, 5);
@@ -370,16 +391,16 @@ export default function BookOrderScreen({
 
   // Auto-reveal Consignor & Consignee autocomplete dropdowns above soft keyboard
   useEffect(() => {
-    if (senderQuery && filteredSenders.length > 0 && !selectedSender) {
+    if (senderQuery && !selectedSender && clientCode) {
       ensureInputVisible(senderInputRef, true);
     }
-  }, [senderQuery, filteredSenders.length, selectedSender]);
+  }, [senderQuery, selectedSender, clientCode]);
 
   useEffect(() => {
-    if (receiverQuery && filteredReceivers.length > 0 && !selectedReceiver) {
+    if (receiverQuery && !selectedReceiver && clientCode) {
       ensureInputVisible(receiverInputRef, true);
     }
-  }, [receiverQuery, filteredReceivers.length, selectedReceiver]);
+  }, [receiverQuery, selectedReceiver, clientCode]);
 
   // Handle Receiver Selection (Web: autofill carrier, city, pincode, zone modes)
   const handleSelectReceiver = (contact) => {
@@ -389,14 +410,16 @@ export default function BookOrderScreen({
     if (contact.CITY) setDestCityInput(uppercaseText(contact.CITY));
     // Web assigns the receiver's carrier value, including blank. Do not retain
     // a carrier from a previous receiver when the selected receiver has none.
-    setSelectedCarrier(contact.CARRIER || '');
+    const rawCarrier = String(contact.CARRIER || '').trim();
+    const matched = CARRIER_OPTIONS_LIST.find(c => c.code.toUpperCase() === rawCarrier.toUpperCase());
+    setSelectedCarrier(matched ? matched.code : rawCarrier);
     setModeTemporarilyUnlocked(false);
     setNeedsModeSelection(false);
     // Destination city/pincode are derived and hidden. Continue directly to
     // box entry only when it is actually editable. If the receiver has no
     // carrier, the carrier selector remains available for an explicit choice;
     // never try to focus a disabled weight input.
-    const receiverCarrier = contact.CARRIER || '';
+    const receiverCarrier = matched ? matched.code : rawCarrier;
     if (clientCode && selectedSender?.UID && selectedMode && receiverCarrier) {
       focusInput(boxWeightInputRef);
     }
@@ -432,11 +455,15 @@ export default function BookOrderScreen({
 
   const CARRIER_OPTIONS_LIST = useMemo(() => {
     if (carriersMap && Object.keys(carriersMap).length > 0) {
-      return Object.entries(carriersMap).map(([k]) => ({
-        // Web populateCarrierDropdown displays COMPANY_CODE as both value and label.
-        code: k,
-        name: k
-      }));
+      return Object.entries(carriersMap).map(([k, v]) => {
+        const code = (typeof v === 'object' && v?.COMPANY_CODE) ? String(v.COMPANY_CODE).trim() : String(k).trim();
+        const name = (typeof v === 'object' && v?.COMPANY_NAME) ? String(v.COMPANY_NAME).trim() : (typeof v === 'string' ? v : code);
+        return {
+          code,
+          name,
+          rawObj: v
+        };
+      });
     }
     return DEFAULT_CARRIERS;
   }, [carriersMap]);
@@ -457,10 +484,13 @@ export default function BookOrderScreen({
 
   const modeOptions = useMemo(() => MODE_OPTIONS_LIST.map(m => {
     const available = isModeAvailableForZone(m);
+    const zone = selectedReceiver?.ZONE || '';
     return {
       value: m.code,
       label: m.name,
-      sublabel: `Code: ${m.code}${available ? '' : ' · not available for this zone'}`,
+      sublabel: available ? `Min Wt: ${m.minWt}kg · Divisor: ${m.volIngr}` : `Not available for Zone ${zone || 'N/A'}`,
+      badge: available ? m.name.toUpperCase() : 'Unavailable',
+      disabled: !available,
     };
   }), [MODE_OPTIONS_LIST, selectedReceiver?.ZONE]);
 
@@ -472,8 +502,9 @@ export default function BookOrderScreen({
 
   const carrierOptions = useMemo(() => CARRIER_OPTIONS_LIST.map(c => ({
     value: c.code,
-    label: c.name,
-    sublabel: `Code: ${c.code}`,
+    label: c.name && c.name !== c.code ? `${c.code} — ${c.name}` : c.code,
+    sublabel: c.name && c.name !== c.code ? `Company: ${c.name}` : undefined,
+    badge: c.code,
   })), [CARRIER_OPTIONS_LIST]);
 
   const handleCarrierDropdownChange = (code) => {
@@ -642,6 +673,32 @@ export default function BookOrderScreen({
         }
       }
     }, 260);
+  };
+
+  // Scroll modal inputs above the native keyboard within the Add Contact modal
+  const ensureAcInputVisible = (ref) => {
+    const node = ref?.current;
+    if (!node) return;
+    setTimeout(() => {
+      const scroll = acScrollViewRef.current;
+      const responder = scroll?.getScrollResponder?.() || scroll;
+      const handle = findNodeHandle(node);
+      if (
+        responder &&
+        handle &&
+        typeof responder.scrollResponderScrollNativeHandleToKeyboard === 'function'
+      ) {
+        try {
+          responder.scrollResponderScrollNativeHandleToKeyboard(handle, 160, true);
+        } catch (_) {}
+      }
+      if (Platform.OS === 'web') {
+        const domNode = node.getScrollableNode?.() || node;
+        if (typeof domNode?.scrollIntoView === 'function') {
+          domNode.scrollIntoView({ block: 'center', behavior: 'smooth' });
+        }
+      }
+    }, 180);
   };
 
   const focusInput = (ref, needsDropdownRoom = false) => {
@@ -1308,13 +1365,47 @@ export default function BookOrderScreen({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [editOrder]);
 
-  // --- Add Contact (Web: jawaS/book-order-add-contact.js) ---
-  const openAddContact = (type) => {
+  // --- Add/Edit Contact (Web: jawaS/book-order-add-contact.js) ---
+  const openAddContact = (type, contactToEdit = null) => {
+    if (!clientCode) {
+      showBookingMessage('Please select a Customer first before adding a contact', 'warn');
+      return;
+    }
     setAddContactType(type);
+    setAcEditingContact(contactToEdit || null);
     setAddContactVisible(true);
-    setAcForm({ name: '', mobile: '', pincode: '', address: '', email: '', gstin: '', carrier: '' });
-    setAcPinResult(null);
-    setAcPinStatus('');
+    if (contactToEdit) {
+      const mob = String(contactToEdit.MOBILE || '').replace(/^91/, '');
+      setAcForm({
+        name: contactToEdit.NAME || '',
+        mobile: mob,
+        pincode: String(contactToEdit.PINCODE || ''),
+        address: contactToEdit.ADDRESS || '',
+        email: contactToEdit.EMAIL || '',
+        gstin: contactToEdit.GSTIN || '',
+        carrier: contactToEdit.CARRIER || ''
+      });
+      setAcPinResult({
+        found: true,
+        city: contactToEdit.CITY || '',
+        state: contactToEdit.STATE || '',
+        stateCode: contactToEdit.CODE_STATE || '',
+        gstCode: contactToEdit.GST_CODE || '',
+        zone: contactToEdit.ZONE || '',
+        oda: contactToEdit.ODA || '',
+        expressTat: contactToEdit.EXPRESS_TAT || '',
+        airlineTat: contactToEdit.AIRLINE_TAT || '',
+        surfaceTat: contactToEdit.SURFACE_TAT || '',
+        premiumTat: contactToEdit.PREMIUM_TAT || '',
+        manualZone: false
+      });
+      setAcPinStatus('✔');
+    } else {
+      const prefill = (type === 'sender' ? senderQuery : receiverQuery).trim();
+      setAcForm({ name: prefill || '', mobile: '', pincode: '', address: '', email: '', gstin: '', carrier: '' });
+      setAcPinResult(null);
+      setAcPinStatus('');
+    }
     setAcError('');
   };
 
@@ -1326,25 +1417,39 @@ export default function BookOrderScreen({
       const r = await searchPin(pin);
       // Race guard — ignore stale responses for an older pincode
       if (acPinLatest.current !== pin) return;
-      if (r.found) {
-        const manualZone = r.ZONE === null || r.ZONE === undefined;
+      if (r && r.found) {
+        const isFromFallback = r.EXPRESS_TAT === null || r.EXPRESS_TAT === undefined;
+        const manualZone = isFromFallback || !r.ZONE;
         setAcPinResult({
           found: true,
-          city: r.CITY,
-          state: r.STATE,
+          city: r.CITY || '',
+          state: r.STATE || '',
           stateCode: r.STATE_CODE || '',
           gstCode: r.GST_CODE || '',
-          zone: manualZone ? '' : r.ZONE || '',
-          oda: r.ODA || '',
-          expressTat: r.EXPRESS_TAT !== 'N' ? r.EXPRESS_TAT : '',
-          airlineTat: r.AIRLINE_TAT !== 'N' ? r.AIRLINE_TAT : '',
-          surfaceTat: r.SURFACE_TAT !== 'N' ? r.SURFACE_TAT : '',
-          premiumTat: r.PREMIUM_TAT !== 'N' ? r.PREMIUM_TAT : '',
+          zone: r.ZONE || '',
+          oda: r.ODA !== null && r.ODA !== undefined ? String(r.ODA) : '',
+          expressTat: r.EXPRESS_TAT !== null && r.EXPRESS_TAT !== undefined ? String(r.EXPRESS_TAT) : '',
+          airlineTat: r.AIRLINE_TAT !== null && r.AIRLINE_TAT !== undefined ? String(r.AIRLINE_TAT) : '',
+          surfaceTat: r.SURFACE_TAT !== null && r.SURFACE_TAT !== undefined ? String(r.SURFACE_TAT) : '',
+          premiumTat: r.PREMIUM_TAT !== null && r.PREMIUM_TAT !== undefined ? String(r.PREMIUM_TAT) : '',
           manualZone
         });
         setAcPinStatus(manualZone ? '⚠' : '✔');
       } else {
-        setAcPinResult({ found: false });
+        setAcPinResult({
+          found: false,
+          city: '',
+          state: '',
+          stateCode: '',
+          gstCode: '',
+          zone: '',
+          oda: '',
+          expressTat: '',
+          airlineTat: '',
+          surfaceTat: '',
+          premiumTat: '',
+          manualZone: true
+        });
         setAcPinStatus('✖');
       }
     } else {
@@ -1359,6 +1464,8 @@ export default function BookOrderScreen({
     const mobile = acForm.mobile.trim();
     const address = acForm.address.trim();
     const pincode = acForm.pincode.trim();
+    const city = (acPinResult?.city || '').trim();
+    const state = (acPinResult?.state || '').trim();
     const zone = (acPinResult?.zone || '').trim();
     if (!name || !mobile || !address || !pincode) {
       setAcError('Name, Mobile, Address and Pincode are required.');
@@ -1381,17 +1488,18 @@ export default function BookOrderScreen({
       setAcError('Enter a valid GSTIN.');
       return;
     }
-    if (!acPinResult?.found || !acPinResult.city) {
-      setAcError('Pincode not resolved — enter a valid pincode.');
+    if (!city) {
+      setAcError('City is required. Please enter City.');
       return;
     }
     if (!zone) {
-      setAcError('Zone is required. Enter it manually if not auto-filled.');
+      setAcError('Zone is required. Enter Zone manually.');
       return;
     }
     setAcSaving(true);
     try {
       const payload = {
+        ...(acEditingContact?.UID ? { UID: acEditingContact.UID } : {}),
         NAME: name,
         MOBILE: '91' + mobile,
         ADDRESS: address,
@@ -1479,12 +1587,16 @@ export default function BookOrderScreen({
         setOrderDateModalVisible(false);
         return true;
       }
-      return true;
+      if (onBackHome) {
+        onBackHome();
+        return true;
+      }
+      return false;
     };
 
     const subscription = BackHandler.addEventListener('hardwareBackPress', handleBookOrderBack);
     return () => subscription?.remove?.();
-  }, [addContactVisible, orderDateModalVisible]);
+  }, [addContactVisible, orderDateModalVisible, onBackHome]);
 
   // Submit Handler (Web: book_button click — edit → PUT /api/editOrder, new → POST /api/bookOrder,
   // waits for server confirmation, then renders the last-booked card)
@@ -1614,13 +1726,13 @@ export default function BookOrderScreen({
         style={[styles.scrollPage, isCompactMobile && styles.scrollPageCompact]}
         contentContainerStyle={{ flexGrow: 1, paddingBottom: 180 }}
         keyboardShouldPersistTaps="handled"
-        automaticallyAdjustKeyboardInsets={Platform.OS === 'ios'}
+        automaticallyAdjustKeyboardInsets={true}
         keyboardDismissMode={Platform.OS === 'ios' ? 'interactive' : 'on-drag'}
       >
-      <View style={styles.pageTitleBlock}>
-        <GradientText colors={BOOK_GRAD} style={styles.pageTitle}>Book Order</GradientText>
-        <LinearGradient colors={BOOK_GRAD} start={{ x: 0, y: 0 }} end={{ x: 1, y: 0 }} style={styles.pageTitleBar} />
-      </View>
+        <PageHeader
+          title="Book Order"
+          subtitle="Create consignments & generate shipping labels"
+        />
 
       {/* ── Forward ↔ Reverse ↔ Global mode switch ── */}
       <View style={styles.bookingTypeToggleRow}>
@@ -1734,10 +1846,16 @@ export default function BookOrderScreen({
         <View style={styles.partyBlock}>
           <TextInput
             ref={senderInputRef}
-            onFocus={() => ensureInputVisible(senderInputRef, true)}
-            editable={!isFormLocked}
-            style={[styles.inputWeb, isFormLocked && styles.inputDisabled, styles.trayInput, styles.compactTrayInput]}
-            placeholder="Type consignor name or phone..."
+            onFocus={() => {
+              if (!clientCode) {
+                showBookingMessage('Please select a Customer first', 'warn');
+              } else {
+                ensureInputVisible(senderInputRef, true);
+              }
+            }}
+            editable={!isFormLocked && !!clientCode}
+            style={[styles.inputWeb, (isFormLocked || !clientCode) && styles.inputDisabled, styles.trayInput, styles.compactTrayInput]}
+            placeholder={!clientCode ? 'Select Customer first...' : 'Type consignor name or phone...'}
             placeholderTextColor="#94a3b8"
             value={senderQuery}
             onChangeText={(text) => {
@@ -1756,21 +1874,40 @@ export default function BookOrderScreen({
             }}
           />
 
-          {filteredSenders.length > 0 && !isFormLocked ? (
+          {Boolean(senderQuery && !selectedSender && clientCode && !isFormLocked) ? (
             <View style={styles.autocompleteBox}>
-              {filteredSenders.map((c, idx) => (
-                <TouchableOpacity
-                  key={idx}
-                  accessible
-                  accessibilityRole="button"
-                  accessibilityLabel={`Select sender ${c.NAME || ''}`}
-                  style={styles.autocompleteItem}
-                  onPress={() => handleSelectSender(c)}
-                >
-                  <Text style={styles.autocompleteName}>{c.NAME}</Text>
-                  <Text style={styles.autocompleteSub}>{c.CITY || 'City N/A'} | Ph: {c.MOBILE || 'N/A'}</Text>
-                </TouchableOpacity>
-              ))}
+              {filteredSenders.length > 0 ? (
+                filteredSenders.map((c, idx) => (
+                  <View key={idx} style={styles.acRowWrap}>
+                    <TouchableOpacity
+                      accessible
+                      accessibilityRole="button"
+                      accessibilityLabel={`Select sender ${c.NAME || ''}`}
+                      style={styles.autocompleteItem}
+                      onPress={() => handleSelectSender(c)}
+                    >
+                      <Text style={styles.autocompleteName}>{c.NAME}</Text>
+                      {c.ADDRESS ? <Text style={styles.autocompleteAddr} numberOfLines={1}>{c.ADDRESS}</Text> : null}
+                      <Text style={styles.autocompleteSub}>
+                        {[c.CITY, c.PINCODE].filter(Boolean).join(' - ') || 'City N/A'}{c.MOBILE ? ` • Ph: ${c.MOBILE}` : ''}
+                      </Text>
+                    </TouchableOpacity>
+                    <TouchableOpacity
+                      accessible
+                      accessibilityRole="button"
+                      accessibilityLabel={`Edit sender ${c.NAME || ''}`}
+                      style={styles.acEditBtn}
+                      onPress={() => openAddContact('sender', c)}
+                    >
+                      <Icon name="edit" size={13} color="#ea580c" />
+                    </TouchableOpacity>
+                  </View>
+                ))
+              ) : (
+                <View style={styles.autocompleteEmpty}>
+                  <Text style={styles.autocompleteEmptyText}>No matching contacts found for “{senderQuery}”</Text>
+                </View>
+              )}
               <TouchableOpacity accessible accessibilityRole="button" accessibilityLabel="Add new sender contact" style={styles.autocompleteAddNew} onPress={() => { openAddContact('sender'); }}>
                 <Text style={styles.autocompleteAddNewText}>+ Add New Contact</Text>
               </TouchableOpacity>
@@ -1797,10 +1934,16 @@ export default function BookOrderScreen({
         <View style={styles.partyBlockConsignee}>
           <TextInput
             ref={receiverInputRef}
-            onFocus={() => ensureInputVisible(receiverInputRef, true)}
-            editable={!isFormLocked}
-            style={[styles.inputWeb, isFormLocked && styles.inputDisabled, styles.trayInput, styles.compactTrayInput]}
-            placeholder="Type consignee name or phone..."
+            onFocus={() => {
+              if (!clientCode) {
+                showBookingMessage('Please select a Customer first', 'warn');
+              } else {
+                ensureInputVisible(receiverInputRef, true);
+              }
+            }}
+            editable={!isFormLocked && !!clientCode}
+            style={[styles.inputWeb, (isFormLocked || !clientCode) && styles.inputDisabled, styles.trayInput, styles.compactTrayInput]}
+            placeholder={!clientCode ? 'Select Customer first...' : 'Type consignee name or phone...'}
             placeholderTextColor="#94a3b8"
             value={receiverQuery}
             onChangeText={(text) => {
@@ -1818,21 +1961,47 @@ export default function BookOrderScreen({
             }}
           />
 
-          {filteredReceivers.length > 0 && !isFormLocked ? (
+          {Boolean(receiverQuery && !selectedReceiver && clientCode && !isFormLocked) ? (
             <View style={styles.autocompleteBox}>
-              {filteredReceivers.map((c, idx) => (
-                <TouchableOpacity
-                  key={idx}
-                  accessible
-                  accessibilityRole="button"
-                  accessibilityLabel={`Select receiver ${c.NAME || ''}`}
-                  style={styles.autocompleteItem}
-                  onPress={() => handleSelectReceiver(c)}
-                >
-                  <Text style={styles.autocompleteName}>{c.NAME}</Text>
-                  <Text style={styles.autocompleteSub}>{c.CITY || 'City N/A'} | Ph: {c.MOBILE || 'N/A'}</Text>
-                </TouchableOpacity>
-              ))}
+              {filteredReceivers.length > 0 ? (
+                filteredReceivers.map((c, idx) => (
+                  <View key={idx} style={styles.acRowWrap}>
+                    <TouchableOpacity
+                      accessible
+                      accessibilityRole="button"
+                      accessibilityLabel={`Select receiver ${c.NAME || ''}`}
+                      style={styles.autocompleteItem}
+                      onPress={() => handleSelectReceiver(c)}
+                    >
+                      <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
+                        <Text style={styles.autocompleteName}>{c.NAME}</Text>
+                        {c.ZONE ? (
+                          <View style={styles.acZoneBadge}>
+                            <Text style={styles.acZoneBadgeText}>{c.ZONE}</Text>
+                          </View>
+                        ) : null}
+                      </View>
+                      {c.ADDRESS ? <Text style={styles.autocompleteAddr} numberOfLines={1}>{c.ADDRESS}</Text> : null}
+                      <Text style={styles.autocompleteSub}>
+                        {[c.CITY, c.PINCODE].filter(Boolean).join(' - ') || 'City N/A'}{c.MOBILE ? ` • Ph: ${c.MOBILE}` : ''}{c.CARRIER ? ` • Carrier: ${c.CARRIER}` : ''}
+                      </Text>
+                    </TouchableOpacity>
+                    <TouchableOpacity
+                      accessible
+                      accessibilityRole="button"
+                      accessibilityLabel={`Edit receiver ${c.NAME || ''}`}
+                      style={styles.acEditBtn}
+                      onPress={() => openAddContact('receiver', c)}
+                    >
+                      <Icon name="edit" size={13} color="#ea580c" />
+                    </TouchableOpacity>
+                  </View>
+                ))
+              ) : (
+                <View style={styles.autocompleteEmpty}>
+                  <Text style={styles.autocompleteEmptyText}>No matching contacts found for “{receiverQuery}”</Text>
+                </View>
+              )}
               <TouchableOpacity accessible accessibilityRole="button" accessibilityLabel="Add new receiver contact" style={styles.autocompleteAddNew} onPress={() => { openAddContact('receiver'); }}>
                 <Text style={styles.autocompleteAddNewText}>+ Add New Contact</Text>
               </TouchableOpacity>
@@ -2658,10 +2827,16 @@ export default function BookOrderScreen({
         colors={BOOK_GRAD}
       />
 
-      {/* ── ADD CONTACT MODAL (Web: jawaS/book-order-add-contact.js) ── */}
+      {/* ── ADD / EDIT CONTACT MODAL (Web: jawaS/book-order-add-contact.js) ── */}
       <Modal visible={addContactVisible} animationType="slide" transparent onRequestClose={() => setAddContactVisible(false)}>
         <View style={styles.acOverlay}>
-          <Pressable style={StyleSheet.absoluteFill} onPress={Keyboard.dismiss} />
+          <TouchableOpacity
+            activeOpacity={1}
+            style={styles.acBackdrop}
+            onPress={() => setAddContactVisible(false)}
+            accessibilityRole="button"
+            accessibilityLabel="Dismiss add contact modal backdrop"
+          />
           <KeyboardAvoidingView
             behavior={Platform.OS === 'ios' ? 'padding' : undefined}
             style={styles.acSheetContainer}
@@ -2670,28 +2845,34 @@ export default function BookOrderScreen({
               {/* Header */}
               <View style={styles.acHeader}>
                 <View style={styles.acHeaderTitleRow}>
-                  <GradientGlyph name={addContactType === 'sender' ? 'package-up' : 'package-down'} size={22} colors={BOOK_GRAD} />
-                  <View style={{ flex: 1 }}>
-                    <GradientText colors={BOOK_GRAD} style={styles.acTitle} numberOfLines={1}>Add {addContactType === 'sender' ? 'Sender' : 'Receiver'} Contact</GradientText>
-                    <Text style={styles.acMetaRow}>Create a new {addContactType} for this booking</Text>
+                  <GradientGlyph name="contacts" size={22} colors={BOOK_GRAD} />
+                  <View style={{ flex: 1, paddingRight: 8 }}>
+                    <GradientText colors={BOOK_GRAD} style={styles.acTitle} numberOfLines={1}>
+                      {acEditingContact ? 'Edit Contact' : 'Add Contact'}
+                    </GradientText>
+                    <Text style={styles.acMetaRow} numberOfLines={1}>
+                      Client: {clientCode || '—'} · {addContactType === 'sender' ? 'Sender (Consignor)' : 'Receiver (Consignee)'}
+                    </Text>
                   </View>
+                  <Button
+                    variant="tint"
+                    size="sm"
+                    iconOnly
+                    icon="close"
+                    onPress={() => setAddContactVisible(false)}
+                    accessibilityLabel="Close contact modal"
+                  />
                 </View>
-                <Button
-                  variant="tint"
-                  size="sm"
-                  iconOnly
-                  icon="close"
-                  onPress={() => setAddContactVisible(false)}
-                  accessibilityLabel="Close add contact"
-                  style={{ marginLeft: 6 }}
-                />
               </View>
 
               {/* Body */}
               <ScrollView
+                ref={acScrollViewRef}
                 style={styles.acBody}
-                contentContainerStyle={styles.acBodyContent}
+                contentContainerStyle={[styles.acBodyContent, { paddingBottom: Math.max(insets.bottom, 24) + 140 }]}
                 keyboardShouldPersistTaps="handled"
+                automaticallyAdjustKeyboardInsets={true}
+                showsVerticalScrollIndicator={false}
               >
                 {acError ? (
                   <View style={styles.errorBanner}>
@@ -2699,33 +2880,54 @@ export default function BookOrderScreen({
                   </View>
                 ) : null}
 
-                <Text style={styles.fieldLabel}>NAME *</Text>
-                <TextInput ref={acNameInputRef} onFocus={() => ensureInputVisible(acNameInputRef)} style={styles.acInput} placeholder="Full name" placeholderTextColor="#94a3b8" value={acForm.name} onChangeText={(t) => setAcForm(f => ({ ...f, name: uppercaseText(t) }))} returnKeyType="next" blurOnSubmit={false} onSubmitEditing={() => acMobileInputRef.current?.focus?.()} />
+                {/* Name */}
+                <View style={{ marginBottom: 12 }}>
+                  <Text style={styles.fieldLabel}>NAME *</Text>
+                  <TextInput
+                    ref={acNameInputRef}
+                    onFocus={() => ensureAcInputVisible(acNameInputRef)}
+                    style={styles.acInput}
+                    placeholder="Full name"
+                    placeholderTextColor="#94a3b8"
+                    value={acForm.name}
+                    onChangeText={(t) => setAcForm(f => ({ ...f, name: uppercaseText(t) }))}
+                    returnKeyType="next"
+                    blurOnSubmit={false}
+                    onSubmitEditing={() => acMobileInputRef.current?.focus?.()}
+                  />
+                </View>
 
-                <Text style={styles.fieldLabel}>MOBILE (10 DIGITS) *</Text>
-                <TextInput
-                  ref={acMobileInputRef}
-                  onFocus={() => ensureInputVisible(acMobileInputRef)}
-                  style={styles.acInput}
-                  placeholder="10-digit mobile"
-                  keyboardType="numeric"
-                  maxLength={10}
-                  placeholderTextColor="#94a3b8"
-                  value={acForm.mobile}
-                  onChangeText={(t) => setAcForm(f => ({ ...f, mobile: t.replace(/\D/g, '').slice(0, 10) }))}
-                  returnKeyType="next"
-                  blurOnSubmit={false}
-                  onSubmitEditing={() => acPincodeInputRef.current?.focus?.()}
-                />
-
-                <View style={styles.acRowGrid}>
-                  <View style={{ flex: 2 }}>
-                    <Text style={styles.fieldLabel}>PINCODE *</Text>
+                {/* Mobile & Pincode in 3:1 ratio */}
+                <View style={[styles.acRowGrid, { marginBottom: 12 }]}>
+                  <View style={{ flex: 3 }}>
+                    <Text style={styles.fieldLabel}>MOBILE (10 DIGITS) *</Text>
+                    <TextInput
+                      ref={acMobileInputRef}
+                      onFocus={() => ensureAcInputVisible(acMobileInputRef)}
+                      style={styles.acInput}
+                      placeholder="10-digit mobile"
+                      keyboardType="numeric"
+                      maxLength={10}
+                      placeholderTextColor="#94a3b8"
+                      value={acForm.mobile}
+                      onChangeText={(t) => setAcForm(f => ({ ...f, mobile: t.replace(/\D/g, '').slice(0, 10) }))}
+                      returnKeyType="next"
+                      blurOnSubmit={false}
+                      onSubmitEditing={() => acPincodeInputRef.current?.focus?.()}
+                    />
+                  </View>
+                  <View style={{ flex: 1.2 }}>
+                    <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
+                      <Text style={styles.fieldLabel}>PINCODE *</Text>
+                      <Text style={[styles.acPinStatus, acPinStatus === '✔' && { color: '#15803d' }, (acPinStatus === '✖' || acPinStatus === '⚠') && { color: acPinStatus === '✖' ? '#dc2626' : '#d97706' }]}>
+                        {acPinStatus}
+                      </Text>
+                    </View>
                     <TextInput
                       ref={acPincodeInputRef}
-                      onFocus={() => ensureInputVisible(acPincodeInputRef)}
+                      onFocus={() => ensureAcInputVisible(acPincodeInputRef)}
                       style={styles.acInput}
-                      placeholder="6-digit pincode"
+                      placeholder="6 digits"
                       keyboardType="numeric"
                       maxLength={6}
                       placeholderTextColor="#94a3b8"
@@ -2733,46 +2935,227 @@ export default function BookOrderScreen({
                       onChangeText={(t) => handleAcPincodeChange(digitsOnly(t, 6))}
                       returnKeyType="next"
                       blurOnSubmit={false}
-                      onSubmitEditing={() => acZoneInputRef.current?.focus?.()}
+                      onSubmitEditing={() => acAddressInputRef.current?.focus?.()}
                     />
-                  </View>
-                  <View style={{ flex: 1, justifyContent: 'center', paddingBottom: 10 }}>
-                    <Text style={[styles.acPinStatus, acPinStatus === '✔' && { color: '#15803d' }, (acPinStatus === '✖' || acPinStatus === '⚠') && { color: acPinStatus === '✖' ? '#dc2626' : '#d97706' }]}>{acPinStatus}</Text>
                   </View>
                 </View>
 
-                {acPinResult?.found ? (
+                {/* Pincode Derived Summary Card (when automated by pincode) */}
+                {acForm.pincode.length === 6 && acPinResult?.found && acPinResult?.city ? (
                   <View style={styles.sectionCard}>
-                    <Text style={styles.acDerivedRow}>City: <Text style={{ fontWeight: '800', color: '#0f172a' }}>{acPinResult.city || '—'}</Text> | State: <Text style={{ fontWeight: '800', color: '#0f172a' }}>{acPinResult.state || '—'}</Text></Text>
-                    <Text style={styles.acDerivedRow}>GST Code: {acPinResult.gstCode || '—'} | ODA: {acPinResult.oda || '—'}</Text>
-                    <Text style={styles.acDerivedRow}>TATs — Express: {acPinResult.expressTat || 'N'} | Airline: {acPinResult.airlineTat || 'N'} | Surface: {acPinResult.surfaceTat || 'N'} | Premium: {acPinResult.premiumTat || 'N'}</Text>
-                    {acPinResult.manualZone ? <Text style={{ fontSize: 10.5, fontWeight: '700', color: '#b45309', marginTop: 4 }}>⚠ City/State filled. Zone must be entered manually.</Text> : null}
+                    <Text style={styles.acDerivedRow}>
+                      City: <Text style={{ fontWeight: '800', color: '#0f172a' }}>{acPinResult.city}</Text> | State: <Text style={{ fontWeight: '800', color: '#0f172a' }}>{acPinResult.state || '—'}</Text>
+                      {acPinResult.zone ? <> | Zone: <Text style={{ fontWeight: '800', color: '#15803d' }}>{acPinResult.zone}</Text></> : null}
+                    </Text>
+                    {acPinResult.gstCode || acPinResult.oda ? (
+                      <Text style={[styles.acDerivedRow, { marginTop: 2 }]}>
+                        {acPinResult.gstCode ? `GST Code: ${acPinResult.gstCode}` : ''}
+                        {acPinResult.gstCode && acPinResult.oda ? ' | ' : ''}
+                        {acPinResult.oda ? `ODA: ${acPinResult.oda}` : ''}
+                      </Text>
+                    ) : null}
+                    {!acPinResult.manualZone && (acPinResult.expressTat || acPinResult.airlineTat || acPinResult.surfaceTat || acPinResult.premiumTat) ? (
+                      <Text style={[styles.acDerivedRow, { marginTop: 2 }]}>
+                        TATs — Express: {acPinResult.expressTat || 'N'} | Airline: {acPinResult.airlineTat || 'N'} | Surface: {acPinResult.surfaceTat || 'N'} | Premium: {acPinResult.premiumTat || 'N'}
+                      </Text>
+                    ) : null}
                   </View>
-                ) : acPinStatus === '✖' ? (
+                ) : acForm.pincode.length === 6 && acPinStatus === '✖' ? (
                   <View style={styles.errorBanner}>
-                    <Text style={styles.errorBannerText}>Pincode not found in network map or API.</Text>
+                    <Text style={styles.errorBannerText}>Pincode not found in database. Please enter City, State, Zone and TATs below.</Text>
                   </View>
                 ) : null}
 
-                <Text style={styles.fieldLabel}>ZONE *</Text>
-                <TextInput ref={acZoneInputRef} onFocus={() => ensureInputVisible(acZoneInputRef)} style={styles.acInput} placeholder="Zone (e.g. NORTH, WEST)" placeholderTextColor="#94a3b8" value={acPinResult?.zone || ''} onChangeText={(t) => setAcPinResult(r => (r ? { ...r, zone: uppercaseText(t) } : r))} returnKeyType="next" blurOnSubmit={false} onSubmitEditing={() => acAddressInputRef.current?.focus?.()} />
+                {/* Address */}
+                <View style={{ marginBottom: 12 }}>
+                  <Text style={styles.fieldLabel}>ADDRESS *</Text>
+                  <TextInput
+                    ref={acAddressInputRef}
+                    onFocus={() => ensureAcInputVisible(acAddressInputRef)}
+                    style={styles.acInput}
+                    placeholder="Full street address"
+                    placeholderTextColor="#94a3b8"
+                    value={acForm.address}
+                    onChangeText={(t) => setAcForm(f => ({ ...f, address: uppercaseText(t) }))}
+                    returnKeyType="next"
+                    blurOnSubmit={false}
+                    onSubmitEditing={() => acEmailInputRef.current?.focus?.()}
+                  />
+                </View>
 
-                <Text style={styles.fieldLabel}>ADDRESS *</Text>
-                <TextInput ref={acAddressInputRef} onFocus={() => ensureInputVisible(acAddressInputRef)} style={styles.acInput} placeholder="Full address" placeholderTextColor="#94a3b8" value={acForm.address} onChangeText={(t) => setAcForm(f => ({ ...f, address: uppercaseText(t) }))} returnKeyType="next" blurOnSubmit={false} onSubmitEditing={() => acEmailInputRef.current?.focus?.()} />
-
-                <View style={styles.acRowGrid}>
+                {/* Email & GSTIN */}
+                <View style={[styles.acRowGrid, { marginBottom: 12 }]}>
                   <View style={{ flex: 1 }}>
                     <Text style={styles.fieldLabel}>EMAIL</Text>
-                    <TextInput ref={acEmailInputRef} onFocus={() => ensureInputVisible(acEmailInputRef)} style={styles.acInput} placeholder="Email" placeholderTextColor="#94a3b8" value={acForm.email} onChangeText={(t) => setAcForm(f => ({ ...f, email: t }))} keyboardType="email-address" autoCapitalize="none" returnKeyType="next" blurOnSubmit={false} onSubmitEditing={() => acGstinInputRef.current?.focus?.()} />
+                    <TextInput
+                      ref={acEmailInputRef}
+                      onFocus={() => ensureAcInputVisible(acEmailInputRef)}
+                      style={styles.acInput}
+                      placeholder="Email address"
+                      placeholderTextColor="#94a3b8"
+                      value={acForm.email}
+                      onChangeText={(t) => setAcForm(f => ({ ...f, email: t }))}
+                      keyboardType="email-address"
+                      autoCapitalize="none"
+                      returnKeyType="next"
+                      blurOnSubmit={false}
+                      onSubmitEditing={() => acGstinInputRef.current?.focus?.()}
+                    />
                   </View>
                   <View style={{ flex: 1 }}>
                     <Text style={styles.fieldLabel}>GSTIN</Text>
-                    <TextInput ref={acGstinInputRef} onFocus={() => ensureInputVisible(acGstinInputRef)} style={styles.acInput} placeholder="GSTIN" maxLength={15} placeholderTextColor="#94a3b8" value={acForm.gstin} onChangeText={(t) => setAcForm(f => ({ ...f, gstin: uppercaseText(t) }))} returnKeyType="next" blurOnSubmit={false} onSubmitEditing={() => acCarrierInputRef.current?.focus?.()} />
+                    <TextInput
+                      ref={acGstinInputRef}
+                      onFocus={() => ensureAcInputVisible(acGstinInputRef)}
+                      style={styles.acInput}
+                      placeholder="15-digit GSTIN"
+                      maxLength={15}
+                      placeholderTextColor="#94a3b8"
+                      value={acForm.gstin}
+                      onChangeText={(t) => setAcForm(f => ({ ...f, gstin: uppercaseText(t) }))}
+                      returnKeyType="next"
+                      blurOnSubmit={false}
+                      onSubmitEditing={() => acCarrierInputRef.current?.focus?.()}
+                    />
                   </View>
                 </View>
 
-                <Text style={styles.fieldLabel}>CARRIER</Text>
-                <TextInput ref={acCarrierInputRef} onFocus={() => ensureInputVisible(acCarrierInputRef)} style={styles.acInput} placeholder="Carrier company code" placeholderTextColor="#94a3b8" value={acForm.carrier} onChangeText={(t) => setAcForm(f => ({ ...f, carrier: uppercaseText(t) }))} returnKeyType="done" onSubmitEditing={handleAcSave} />
+                {/* Carrier mapped with CARRIERS data */}
+                <View style={{ marginBottom: 12 }}>
+                  <Dropdown
+                    label="CARRIER (OPTIONAL)"
+                    value={acForm.carrier}
+                    options={[
+                      { value: '', label: '-- No Preferred Carrier --' },
+                      ...carrierOptions
+                    ]}
+                    onChange={(val) => setAcForm(f => ({ ...f, carrier: val }))}
+                    searchable
+                    placeholder="Select Carrier (e.g. DELHIVERY)"
+                  />
+                </View>
+
+                {/* Zone & TAT Fields (3 fields in 2 rows at last — ONLY when NOT filled by pincode automation) */}
+                {acForm.pincode.length === 6 && (!acPinResult?.found || acPinResult?.manualZone || !acPinResult?.zone) ? (
+                  <View style={{ marginTop: 4, marginBottom: 8 }}>
+                    {!acPinResult?.city ? (
+                      <View style={[styles.acRowGrid, { marginBottom: 10 }]}>
+                        <View style={{ flex: 1 }}>
+                          <Text style={styles.fieldLabel}>CITY *</Text>
+                          <TextInput
+                            ref={acCityInputRef}
+                            onFocus={() => ensureAcInputVisible(acCityInputRef)}
+                            style={styles.acInput}
+                            placeholder="City"
+                            placeholderTextColor="#94a3b8"
+                            value={acPinResult?.city || ''}
+                            onChangeText={(t) => setAcPinResult(r => ({ ...(r || {}), city: uppercaseText(t) }))}
+                          />
+                        </View>
+                        <View style={{ flex: 1 }}>
+                          <Text style={styles.fieldLabel}>STATE *</Text>
+                          <TextInput
+                            ref={acStateInputRef}
+                            onFocus={() => ensureAcInputVisible(acStateInputRef)}
+                            style={styles.acInput}
+                            placeholder="State"
+                            placeholderTextColor="#94a3b8"
+                            value={acPinResult?.state || ''}
+                            onChangeText={(t) => setAcPinResult(r => ({ ...(r || {}), state: uppercaseText(t) }))}
+                          />
+                        </View>
+                      </View>
+                    ) : null}
+
+                    <Text style={[styles.fieldLabel, { color: '#b45309', marginBottom: 8 }]}>
+                      ROUTING ZONE & TAT DETAILS (MANUAL)
+                    </Text>
+
+                    {/* Row 1: 3 fields (Zone, ODA, Express TAT) */}
+                    <View style={[styles.acRowGrid, { marginBottom: 10 }]}>
+                      <View style={{ flex: 1 }}>
+                        <Text style={styles.fieldLabel}>ZONE *</Text>
+                        <TextInput
+                          ref={acZoneInputRef}
+                          onFocus={() => ensureAcInputVisible(acZoneInputRef)}
+                          style={styles.acInput}
+                          placeholder="e.g. NORTH"
+                          placeholderTextColor="#94a3b8"
+                          value={acPinResult?.zone || ''}
+                          onChangeText={(t) => setAcPinResult(r => ({ ...(r || {}), zone: uppercaseText(t) }))}
+                        />
+                      </View>
+                      <View style={{ flex: 1 }}>
+                        <Text style={styles.fieldLabel}>ODA</Text>
+                        <TextInput
+                          ref={acOdaInputRef}
+                          onFocus={() => ensureAcInputVisible(acOdaInputRef)}
+                          style={styles.acInput}
+                          placeholder="ODA / N"
+                          placeholderTextColor="#94a3b8"
+                          value={acPinResult?.oda || ''}
+                          onChangeText={(t) => setAcPinResult(r => ({ ...(r || {}), oda: uppercaseText(t) }))}
+                        />
+                      </View>
+                      <View style={{ flex: 1 }}>
+                        <Text style={styles.fieldLabel}>EXPRESS TAT</Text>
+                        <TextInput
+                          ref={acExpressTatInputRef}
+                          onFocus={() => ensureAcInputVisible(acExpressTatInputRef)}
+                          style={styles.acInput}
+                          placeholder="Days"
+                          keyboardType="numeric"
+                          placeholderTextColor="#94a3b8"
+                          value={String(acPinResult?.expressTat ?? '')}
+                          onChangeText={(t) => setAcPinResult(r => ({ ...(r || {}), expressTat: t }))}
+                        />
+                      </View>
+                    </View>
+
+                    {/* Row 2: 3 fields (Airline TAT, Surface TAT, Premium TAT) */}
+                    <View style={styles.acRowGrid}>
+                      <View style={{ flex: 1 }}>
+                        <Text style={styles.fieldLabel}>AIRLINE TAT</Text>
+                        <TextInput
+                          ref={acAirlineTatInputRef}
+                          onFocus={() => ensureAcInputVisible(acAirlineTatInputRef)}
+                          style={styles.acInput}
+                          placeholder="Days"
+                          keyboardType="numeric"
+                          placeholderTextColor="#94a3b8"
+                          value={String(acPinResult?.airlineTat ?? '')}
+                          onChangeText={(t) => setAcPinResult(r => ({ ...(r || {}), airlineTat: t }))}
+                        />
+                      </View>
+                      <View style={{ flex: 1 }}>
+                        <Text style={styles.fieldLabel}>SURFACE TAT</Text>
+                        <TextInput
+                          ref={acSurfaceTatInputRef}
+                          onFocus={() => ensureAcInputVisible(acSurfaceTatInputRef)}
+                          style={styles.acInput}
+                          placeholder="Days"
+                          keyboardType="numeric"
+                          placeholderTextColor="#94a3b8"
+                          value={String(acPinResult?.surfaceTat ?? '')}
+                          onChangeText={(t) => setAcPinResult(r => ({ ...(r || {}), surfaceTat: t }))}
+                        />
+                      </View>
+                      <View style={{ flex: 1 }}>
+                        <Text style={styles.fieldLabel}>PREMIUM TAT</Text>
+                        <TextInput
+                          ref={acPremiumTatInputRef}
+                          onFocus={() => ensureAcInputVisible(acPremiumTatInputRef)}
+                          style={styles.acInput}
+                          placeholder="Days"
+                          keyboardType="numeric"
+                          placeholderTextColor="#94a3b8"
+                          value={String(acPinResult?.premiumTat ?? '')}
+                          onChangeText={(t) => setAcPinResult(r => ({ ...(r || {}), premiumTat: t }))}
+                        />
+                      </View>
+                    </View>
+                  </View>
+                ) : null}
               </ScrollView>
 
               {/* Footer Actions */}
@@ -2810,10 +3193,22 @@ const styles = StyleSheet.create({
   scrollPage: { flex: 1, padding: 14, backgroundColor: '#f8fafc' },
   scrollPageCompact: { padding: 8 },
 
+  screenHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: 4,
+  },
+  backIconButton: {
+    padding: 4,
+    borderRadius: 8,
+  },
+
   // Page title — gradient heading + underline bar (Orders parity).
-  pageTitleBlock: { alignItems: 'center', marginTop: 4, marginBottom: 8 },
+  pageTitleBlock: { alignItems: 'center', marginBottom: 6 },
   pageTitle: { fontSize: 24, fontWeight: '900', letterSpacing: 0.5 },
-  pageTitleBar: { width: 46, height: 3, borderRadius: 2, marginTop: 6 },
+  pageTitleBar: { width: 46, height: 3, borderRadius: 2, marginTop: 8 },
+  pageSubtitle: { fontSize: 12, color: '#64748b', marginBottom: 14, textAlign: 'center' },
   bookingTypeToggleRow: { alignItems: 'center', marginBottom: 20 },
 
   // Tray state overrides (locking logic preserved without visual blur/fade)
@@ -3299,14 +3694,15 @@ const styles = StyleSheet.create({
   },
   acSheetContainer: {
     width: '100%',
-    height: '88%',
+    maxHeight: '94%',
+    flex: 1,
     alignItems: 'center',
     justifyContent: 'flex-end',
   },
   acSheet: {
     width: '100%',
     maxWidth: Platform.OS === 'web' ? 720 : '100%',
-    height: '100%',
+    flex: 1,
     backgroundColor: '#ffffff',
     borderTopLeftRadius: 22,
     borderTopRightRadius: 22,
@@ -3361,9 +3757,16 @@ const styles = StyleSheet.create({
 
   // Autocomplete
   autocompleteBox: { backgroundColor: '#ffffff', borderRadius: 12, borderWidth: 1, borderColor: '#e2e8f0', marginBottom: 10, overflow: 'hidden' },
-  autocompleteItem: { padding: 10, borderBottomWidth: 1, borderBottomColor: '#f1f5f9' },
+  acRowWrap: { flexDirection: 'row', alignItems: 'center', borderBottomWidth: 1, borderBottomColor: '#f1f5f9' },
+  autocompleteItem: { flex: 1, paddingHorizontal: 12, paddingVertical: 9 },
   autocompleteName: { fontSize: 13, fontWeight: '800', color: '#0f172a' },
-  autocompleteSub: { fontSize: 11, color: '#64748b' },
+  autocompleteAddr: { fontSize: 11, color: '#64748b', marginTop: 1 },
+  autocompleteSub: { fontSize: 10.5, color: '#94a3b8', marginTop: 2, fontWeight: '600' },
+  acZoneBadge: { paddingHorizontal: 6, paddingVertical: 1, borderRadius: 4, backgroundColor: '#f0fdf4', borderWidth: 1, borderColor: '#bbf7d0' },
+  acZoneBadgeText: { fontSize: 9.5, fontWeight: '800', color: '#16a34a' },
+  acEditBtn: { padding: 10, paddingHorizontal: 12, alignItems: 'center', justifyContent: 'center' },
+  autocompleteEmpty: { padding: 12, alignItems: 'center', justifyContent: 'center', backgroundColor: '#f8fafc' },
+  autocompleteEmptyText: { fontSize: 11, color: '#94a3b8', fontWeight: '600' },
   autocompleteAddNew: { padding: 10, backgroundColor: '#f8fafc', borderTopWidth: 1, borderTopColor: '#e2e8f0', alignItems: 'center' },
   autocompleteAddNewText: { fontSize: 12, fontWeight: '800', color: COLORS.primary },
 

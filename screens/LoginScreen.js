@@ -354,6 +354,7 @@ export default function LoginScreen({ onLoginSuccess }) {
         <TouchableWithoutFeedback onPress={Keyboard.dismiss}>
           <ScrollView
             keyboardShouldPersistTaps="handled"
+            automaticallyAdjustKeyboardInsets={true}
             contentContainerStyle={[
               styles.scrollAuth,
               {

@@ -8,20 +8,21 @@
 // Flow stays: find → pick → UpdateStatusModal (shared with Orders detail).
 // Fully static list — no Animated.
 
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useMemo, useRef, useState, useEffect } from 'react';
 import {
-  FlatList, RefreshControl, StyleSheet, Text, View,
+  FlatList, RefreshControl, StyleSheet, Text, View, TouchableOpacity, BackHandler,
 } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import { COLORS } from '../styles/theme';
 import GradientText from '../components/GradientText';
+import PageHeader from '../components/PageHeader';
 import SearchBar from '../components/SearchBar';
 import FilterBar from '../components/FilterBar';
 import FilterModal from '../components/FilterModal';
 import ListItem from '../components/ListItem';
 import SegmentedToggle from '../components/SegmentedToggle';
 import Tray from '../components/Tray';
-import { GradientGlyph } from '../components/icons';
+import { GradientGlyph, GradientIcon } from '../components/icons';
 import { useToast } from '../components/Toast';
 import UpdateStatusModal from '../components/UpdateStatusModal';
 import AssignCarrierModal from '../components/AssignCarrierModal';
@@ -153,7 +154,8 @@ function StatusRow({ order, b2b2cMap, modesMap, shipmentsMap, isAssignMode, onPr
 
 export default function StatusUpdateScreen({
   orders = [], token = '', apiBase = '', role = 'STAFF', onRefresh,
-  b2b2cMap = {}, modesMap = {}, shipmentsMap = {},
+  b2b2cMap = {}, carriersMap = {}, modesMap = {}, shipmentsMap = {},
+  onBackHome = null,
 }) {
   const [viewMode, setViewMode] = useState('assign'); // 'assign' | 'docket' | 'runsheet' | 'manifest'
   const modeCfg = VIEW_MODES.find((m) => m.key === viewMode) || VIEW_MODES[0];
@@ -168,6 +170,30 @@ export default function StatusUpdateScreen({
   const [filterModalVisible, setFilterModalVisible] = useState(false);
   const [filterStatus, setFilterStatus] = useState('ALL');
   const [filterPayMode, setFilterPayMode] = useState('ALL');
+
+  useEffect(() => {
+    const handleBack = () => {
+      if (assignTarget) {
+        setAssignTarget(null);
+        return true;
+      }
+      if (target) {
+        setTarget(null);
+        return true;
+      }
+      if (filterModalVisible) {
+        setFilterModalVisible(false);
+        return true;
+      }
+      if (onBackHome) {
+        onBackHome();
+        return true;
+      }
+      return false;
+    };
+    const sub = BackHandler.addEventListener('hardwareBackPress', handleBack);
+    return () => sub.remove();
+  }, [assignTarget, target, filterModalVisible, onBackHome]);
 
   // Set when the modal was opened by an exact AWB/REF match (scan/typed) so we
   // can clear the search box on close instead of leaving a single-row filter.
@@ -288,11 +314,10 @@ export default function StatusUpdateScreen({
 
   return (
     <View style={styles.container}>
-      {/* Page title — Orders tiles-view block, brand accent */}
-      <View style={styles.pageTitleBlock}>
-        <GradientText colors={PAGE_GRAD} style={styles.pageTitle}>Update Status</GradientText>
-        <LinearGradient colors={PAGE_GRAD} start={{ x: 0, y: 0 }} end={{ x: 1, y: 0 }} style={styles.pageTitleBar} />
-      </View>
+      <PageHeader
+        title="Update Status"
+        subtitle="Assign shipments, update docket lifecycle & generate manifests"
+      />
       {/* ── Assign / Docket / Runsheet / Manifest mode switch ── */}
       <View style={styles.viewToggleRow}>
         <SegmentedToggle options={VIEW_MODES} value={viewMode} onChange={setViewMode} colors={PAGE_GRAD} size="md" />
@@ -367,6 +392,7 @@ export default function StatusUpdateScreen({
               }
               contentContainerStyle={styles.listContent}
               keyboardShouldPersistTaps="handled"
+              automaticallyAdjustKeyboardInsets={true}
               showsVerticalScrollIndicator={false}
             />
           </Tray>
@@ -418,6 +444,7 @@ export default function StatusUpdateScreen({
         token={token}
         apiBase={apiBase}
         b2b2cMap={b2b2cMap}
+        carriersMap={carriersMap}
         onSuccess={(ref, carrier, awb) => {
           showToast({ title: 'Carrier & AWB Assigned', msg: `${ref} → ${carrier} (${awb})`, tone: 'success' });
           if (onRefresh) onRefresh();
@@ -430,10 +457,22 @@ export default function StatusUpdateScreen({
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: '#f8fafc', paddingHorizontal: 14, paddingTop: 12 },
 
+  screenHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: 4,
+  },
+  backIconButton: {
+    padding: 4,
+    borderRadius: 8,
+  },
+
   // Page title block — Orders parity.
-  pageTitleBlock: { alignItems: 'center', marginBottom: 8 },
+  pageTitleBlock: { alignItems: 'center', marginBottom: 6 },
   pageTitle: { fontSize: 24, fontWeight: '900', letterSpacing: 0.5 },
   pageTitleBar: { width: 46, height: 3, borderRadius: 2, marginTop: 8 },
+  pageSubtitle: { fontSize: 12, color: '#64748b', marginBottom: 14, textAlign: 'center' },
   // ── Docket / Runsheet / Manifest mode switch (shell lives in components/SegmentedToggle.js) ──
   viewToggleRow: { alignItems: 'center', marginBottom: 12 },
 

@@ -42,7 +42,7 @@ export const accentSparkle = (accent, active) => (Platform.OS === 'web'
       elevation: active ? 6 : 3,
     });
 
-export default function Tile({
+function Tile({
   label,
   value,
   count,
@@ -73,6 +73,8 @@ export default function Tile({
       <Pressable
         accessibilityRole="button"
         accessibilityLabel={label || undefined}
+        delayPressIn={0}
+        unstable_pressDelay={0}
         onPress={onPress}
         onPressIn={() => animateTo(0.98)}
         onPressOut={() => animateTo(1)}
@@ -184,3 +186,6 @@ const styles = StyleSheet.create({
     fontWeight: '800',
   },
 });
+
+export default React.memo(Tile);
+

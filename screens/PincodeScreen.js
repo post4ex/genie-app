@@ -1,6 +1,7 @@
-import React, { useMemo, useState } from 'react';
+import React, { useMemo, useState, useEffect } from 'react';
 import {
   ActivityIndicator,
+  BackHandler,
   Keyboard,
   Platform,
   ScrollView,
@@ -13,6 +14,11 @@ import {
 import { searchPin, searchCity } from '../utils/searchpin';
 import { COLORS, FONTS } from '../styles/theme';
 import SegmentedToggle from '../components/SegmentedToggle';
+import GradientText from '../components/GradientText';
+import PageHeader from '../components/PageHeader';
+import { GradientIcon } from '../components/icons';
+
+const PIN_GRAD = ['#3b82f6', '#06b6d4'];
 
 const TAT_FIELDS = [
   ['Express TAT', 'EXPRESS_TAT'],
@@ -49,7 +55,7 @@ function MessageBox({ message, error }) {
   );
 }
 
-export default function PincodeScreen() {
+export default function PincodeScreen({ onBackHome = null }) {
   const [searchType, setSearchType] = useState('pincode');
   const [query, setQuery] = useState('');
   const [loading, setLoading] = useState(false);
@@ -67,6 +73,22 @@ export default function PincodeScreen() {
     setPincodeResult(null);
     setCityResults([]);
   };
+
+  useEffect(() => {
+    const handleBack = () => {
+      if (pincodeResult || cityResults.length > 0 || message) {
+        clearResult();
+        return true;
+      }
+      if (onBackHome) {
+        onBackHome();
+        return true;
+      }
+      return false;
+    };
+    const sub = BackHandler.addEventListener('hardwareBackPress', handleBack);
+    return () => sub.remove();
+  }, [pincodeResult, cityResults, message, onBackHome]);
 
   const switchSearchType = (type) => {
     setSearchType(type);
@@ -126,7 +148,10 @@ export default function PincodeScreen() {
       keyboardDismissMode={Platform.OS === 'ios' ? 'interactive' : 'on-drag'}
     >
       <View style={styles.card}>
-        <Text style={styles.pageTitle}>Pincode Serviceability</Text>
+        <PageHeader
+          title="Pincode Serviceability"
+          subtitle="Lookup delivery coverage, TAT & branch zones"
+        />
 
         <View style={styles.searchCard}>
           <SegmentedToggle
@@ -229,7 +254,23 @@ const styles = StyleSheet.create({
   page: { flex: 1, backgroundColor: COLORS.background },
   content: { padding: 16, paddingBottom: 32 },
   card: { width: '100%', maxWidth: 1120, alignSelf: 'center' },
-  pageTitle: { fontFamily: FONTS.bold, fontSize: 22, color: COLORS.textPrimary, textAlign: 'center', marginBottom: 18 },
+  screenHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: 16,
+  },
+  backIconButton: {
+    padding: 4,
+    borderRadius: 8,
+  },
+  pageTitleBlock: {
+    alignItems: 'center',
+    marginBottom: 6,
+  },
+  pageTitle: { fontSize: 24, fontWeight: '900', letterSpacing: 0.5, textAlign: 'center' },
+  pageTitleBar: { width: 46, height: 3, borderRadius: 2, marginTop: 8 },
+  pageSubtitle: { fontSize: 12, color: '#64748b', marginBottom: 14, textAlign: 'center' },
   searchCard: {
     backgroundColor: COLORS.cardBg,
     borderRadius: 20,

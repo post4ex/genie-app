@@ -1,13 +1,16 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   StyleSheet, Text, View, ScrollView, TextInput,
-  TouchableOpacity, ActivityIndicator, Platform, Keyboard
+  TouchableOpacity, ActivityIndicator, Platform, Keyboard, BackHandler
 } from 'react-native';
 import { COLORS } from '../styles/theme';
 import Tray from '../components/Tray';
 import TrackingPane from '../components/TrackingPane';
 import PincodeResult from '../components/PincodeResult';
 import Dropdown from '../components/Dropdown';
+import GradientText from '../components/GradientText';
+import PageHeader from '../components/PageHeader';
+import Icon from '../components/icons';
 
 const CUSTOM_CARRIERS = [
   { value: 'jetline',    label: 'Jetline'         },
@@ -36,7 +39,9 @@ function refOrAwb(q) {
   return /^\d{14}$/.test(q) ? `ref=${encodeURIComponent(q)}` : `awb=${encodeURIComponent(q)}`;
 }
 
-export default function TrackingScreen({ token, apiBase, orders, shipmentsMap }) {
+const TRACK_GRAD = ['#0ea5e9', '#2563eb'];
+
+export default function TrackingScreen({ token, apiBase, orders, shipmentsMap, onBackHome = null }) {
   const [activeTab, setActiveTab] = useState('default'); // 'default'|'live'|'custom'|'pincode'
   const [trackRef, setTrackRef] = useState('');
   const [pincode, setPincode] = useState('');
@@ -48,6 +53,27 @@ export default function TrackingScreen({ token, apiBase, orders, shipmentsMap })
   const [error, setError] = useState('');
 
   const subCarrierList = carrier === 'tc' ? TC_CARRIERS : carrier === '17track' ? T17_CARRIERS : [];
+
+  useEffect(() => {
+    const handleBack = () => {
+      if (trackResult || pincodeResult) {
+        setTrackResult(null);
+        setPincodeResult(null);
+        return true;
+      }
+      if (activeTab !== 'default') {
+        setActiveTab('default');
+        return true;
+      }
+      if (onBackHome) {
+        onBackHome();
+        return true;
+      }
+      return false;
+    };
+    const sub = BackHandler.addEventListener('hardwareBackPress', handleBack);
+    return () => sub.remove();
+  }, [trackResult, pincodeResult, activeTab, onBackHome]);
 
   // ── Track Shipment ──────────────────────────────────────────────────────────
   const doTrack = async (forceLive = false) => {
@@ -141,7 +167,10 @@ export default function TrackingScreen({ token, apiBase, orders, shipmentsMap })
 
   return (
     <ScrollView style={styles.scrollPage} keyboardShouldPersistTaps="handled">
-      <Text style={styles.pageTitle}>Track & Search</Text>
+      <PageHeader
+        title="Track & Search"
+        subtitle="Real-time AWB shipment tracking & lifecycle events"
+      />
 
       {/* ── Mode Tabs ── */}
       <View style={styles.modeTabs}>
@@ -294,7 +323,23 @@ function normaliseTracking(data) {
 
 const styles = StyleSheet.create({
   scrollPage: { flex: 1, padding: 16 },
-  pageTitle: { color: '#1e293b', fontSize: 22, fontWeight: '800', marginBottom: 12 },
+  screenHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: 10,
+  },
+  backIconButton: {
+    padding: 4,
+    borderRadius: 8,
+  },
+  pageTitleBlock: {
+    alignItems: 'center',
+    marginBottom: 6,
+  },
+  pageTitle: { fontSize: 24, fontWeight: '900', letterSpacing: 0.5 },
+  pageTitleBar: { width: 46, height: 3, borderRadius: 2, marginTop: 8 },
+  pageSubtitle: { fontSize: 12, color: '#64748b', marginBottom: 14, textAlign: 'center' },
 
   // Mode tabs
   modeTabs: { flexDirection: 'row', gap: 6, marginBottom: 14 },

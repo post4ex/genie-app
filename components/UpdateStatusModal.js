@@ -1,10 +1,10 @@
 // components/UpdateStatusModal.js — Update Shipment Status popup, redesigned on
 // the app's shared design system: bottom sheet shell, sparkling gradient header,
-// the centralized Dropdown for Primary / Sub-status, switchable gradient chips
-// for relation / attempt-day / payment, and the global Button footer.
+// centralized Dropdown for Primary / Sub-status, Event Date & Time picker (web parity),
+// switchable gradient chips for relation / attempt-day / payment, and global Button footer.
 // All validation + payload logic unchanged. Fully static — no Animated.
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import {
   StyleSheet, View, Text, Modal, ScrollView, Pressable, TouchableOpacity,
   TextInput, Platform, Keyboard, KeyboardAvoidingView
@@ -13,11 +13,35 @@ import { LinearGradient } from 'expo-linear-gradient';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Button from './Button';
 import Dropdown from './Dropdown';
+import DatePickerModal from './DatePickerModal';
 import GradientText from './GradientText';
 import { GradientGlyph } from './icons';
 import OtpCodeModal from './OtpGate';
+import { fmtDate, parseDate } from '../utils/formatIST';
 
 const BRAND = ['#9C2007', '#f59e0b'];   // brand maroon → amber
+
+const formatYmd = (d) => {
+  if (!d) return '';
+  return fmtDate(d, 'input');
+};
+
+const formatTimeHhMm = (d) => {
+  if (!d) return '';
+  return fmtDate(d, 'time');
+};
+
+// Format date into standard DD-MM-YYYY (e.g. 16-09-2026) matching BookOrderScreen & global formatIST
+const formatDateDisplay = (dateStr) => {
+  if (!dateStr) return 'Select Date';
+  if (/^\d{2}-\d{2}-\d{4}$/.test(dateStr)) return dateStr;
+  const parts = String(dateStr).split('-');
+  if (parts.length === 3 && parts[0].length === 4) {
+    return `${parts[2]}-${parts[1]}-${parts[0]}`;
+  }
+  const formatted = fmtDate(dateStr, 'date');
+  return formatted !== 'N/A' ? formatted : String(dateStr);
+};
 
 const SUBSTATUS_OPTIONS = {
   'In Transit': [
@@ -215,10 +239,10 @@ export default function UpdateStatusModal({
   const [attemptDay, setAttemptDay] = useState('');
   const [payMode, setPayMode] = useState('');
   const [utrNo, setUtrNo] = useState('');
-  const [assignCarrier, setAssignCarrier] = useState(order?.CARRIER || '');
-  const [assignAwb, setAssignAwb] = useState(order?.AWB_NUMBER || '');
+  const [eventDate, setEventDate] = useState(() => formatYmd(new Date()));
+  const [eventTime, setEventTime] = useState(() => formatTimeHhMm(new Date()));
+  const [datePickerVisible, setDatePickerVisible] = useState(false);
   const [customRemark, setCustomRemark] = useState('');
-  const [isRemarkFocused, setIsRemarkFocused] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
   const [otpPromptVisible, setOtpPromptVisible] = useState(false);
   const [otpCode, setOtpCode] = useState('');
@@ -235,7 +259,7 @@ export default function UpdateStatusModal({
   const nos = order?.PIECS || '—';
   const weight = order?.WEIGHT ? `${order.WEIGHT}kg` : '—';
 
-  const isCodTopay = React.useMemo(() => {
+  const isCodTopay = useMemo(() => {
     if (!order) return false;
     const str = JSON.stringify(order).toUpperCase();
     if (str.includes('"COD"') || str.includes('"C.O.D"') || str.includes('TOPAY') || str.includes('TO PAY') || str.includes('TO-PAY')) return true;
@@ -245,8 +269,10 @@ export default function UpdateStatusModal({
 
   useEffect(() => {
     if (visible && order) {
-      setAssignCarrier(order.CARRIER || '');
-      setAssignAwb(order.AWB_NUMBER || '');
+      const now = new Date();
+      setEventDate(formatYmd(now));
+      setEventTime(formatTimeHhMm(now));
+
       // Client role is always locked to Delivered; otherwise the initial primary
       // is the caller-provided default (e.g. the Status screen preselects
       // Delivered), falling back to the order's current status.
@@ -324,16 +350,37 @@ export default function UpdateStatusModal({
     }
     const finalRemark = remarkTokens.join(' - ');
 
+    // Compute status timestamp from Event Date & Time (web parity)
+    let statusTimeMs = Date.now();
+    if (eventDate) {
+      const p = eventDate.split('-');
+      if (p.length === 3) {
+        const yr = Number(p[0]);
+        const mo = Number(p[1]) - 1;
+        const dy = Number(p[2]);
+        let hr = 0;
+        let min = 0;
+        if (eventTime && eventTime.includes(':')) {
+          const tp = eventTime.split(':');
+          hr = parseInt(tp[0], 10) || 0;
+          min = parseInt(tp[1], 10) || 0;
+        }
+        const parsedDt = new Date(yr, mo, dy, hr, min, 0);
+        if (!isNaN(parsedDt.getTime())) {
+          statusTimeMs = parsedDt.getTime();
+        }
+      }
+    }
+
     setLoading(true);
     setErrorMsg('');
 
     try {
-
       const payload = {
         reference: reference,
         status_raw: primaryStatus,
         status_remark: finalRemark,
-        status_time: Date.now(),
+        status_time: statusTimeMs,
         ...(((overrideOtpCode ?? otpCode) || '').trim() ? { delivery_otp: ((overrideOtpCode ?? otpCode) || '').trim() } : {})
       };
       setOtpCode('');
@@ -374,6 +421,7 @@ export default function UpdateStatusModal({
     if (!visible) {
       setOtpPromptVisible(false);
       setOtpCode('');
+      setDatePickerVisible(false);
     }
   }, [visible]);
 
@@ -385,10 +433,19 @@ export default function UpdateStatusModal({
   return (
     <Modal visible={visible} animationType="slide" transparent onRequestClose={onClose}>
       <View style={styles.overlay}>
-        <Pressable style={StyleSheet.absoluteFill} onPress={Keyboard.dismiss} />
+        {/* Backdrop — covers outside sheet, never swallows clicks inside the inputs */}
+        <TouchableOpacity
+          activeOpacity={1}
+          style={styles.backdrop}
+          onPress={onClose}
+          accessibilityRole="button"
+          accessibilityLabel="Dismiss modal backdrop"
+        />
+
         <KeyboardAvoidingView
           behavior={Platform.OS === 'ios' ? 'padding' : undefined}
           style={styles.sheetContainer}
+          pointerEvents="box-none"
         >
           <View style={[styles.sheet, { paddingBottom: Math.max(insets.bottom, 12) }]}>
             {/* Header */}
@@ -423,13 +480,15 @@ export default function UpdateStatusModal({
               style={styles.body}
               contentContainerStyle={styles.bodyContent}
               keyboardShouldPersistTaps="handled"
+              keyboardDismissMode="none"
+              nestedScrollEnabled
+              automaticallyAdjustKeyboardInsets={true}
             >
               {errorMsg ? (
                 <View style={styles.errorBanner}>
                   <Text style={styles.errorBannerText}>⚠️ {errorMsg}</Text>
                 </View>
               ) : null}
-
 
               {/* Primary + Sub-Status — flex in one row */}
               <View style={styles.dropdownRow}>
@@ -455,8 +514,7 @@ export default function UpdateStatusModal({
                 </View>
               </View>
 
-              {/* Concerned Person + Payment — merged handover card; Relation and
-                  Payment Method share one dropdown row when both apply */}
+              {/* Concerned Person + Payment — merged handover card */}
               {(showPersonFields || showPayFields) && (
                 <SectionCard icon="clipboard-account-outline" title="Handover & Collection Details">
                   {showPersonFields && (
@@ -532,7 +590,56 @@ export default function UpdateStatusModal({
                 </SectionCard>
               )}
 
-              {/* Custom Remark — Furnished with quick chips & character counter */}
+              {/* ── Event Date & Time (Web Parity) ── */}
+              <View style={styles.dateTimeSection}>
+                <View style={styles.sectionHeaderRow}>
+                  <Text style={styles.fieldLabel}>EVENT DATE & TIME (OPTIONAL)</Text>
+                  <TouchableOpacity
+                    onPress={() => {
+                      const now = new Date();
+                      setEventDate(formatYmd(now));
+                      setEventTime(formatTimeHhMm(now));
+                    }}
+                    style={styles.nowBtn}
+                    activeOpacity={0.7}
+                  >
+                    <Text style={styles.nowBtnText}>Now ⏱</Text>
+                  </TouchableOpacity>
+                </View>
+
+                <View style={styles.dateTimeRow}>
+                  {/* Date picker trigger */}
+                  <TouchableOpacity
+                    style={[styles.dateTimeInputBox, styles.dateHalfBox]}
+                    onPress={() => setDatePickerVisible(true)}
+                    activeOpacity={0.7}
+                    accessibilityRole="button"
+                    accessibilityLabel="Choose status event date"
+                  >
+                    <GradientGlyph name="calendar" size={15} colors={BRAND} />
+                    <Text style={styles.dateTimeText} numberOfLines={1}>
+                      {formatDateDisplay(eventDate)}
+                    </Text>
+                  </TouchableOpacity>
+
+                  {/* Time input */}
+                  <View style={[styles.dateTimeInputBox, styles.timeHalfBox]}>
+                    <GradientGlyph name="clock-outline" size={15} colors={BRAND} />
+                    <TextInput
+                      style={styles.timeInput}
+                      placeholder="HH:MM"
+                      placeholderTextColor="#94a3b8"
+                      value={eventTime}
+                      onChangeText={setEventTime}
+                      maxLength={5}
+                      keyboardType="numbers-and-punctuation"
+                    />
+                  </View>
+                </View>
+                <Text style={styles.dateHelperText}>Defaults to current date & time if left as-is.</Text>
+              </View>
+
+              {/* Custom Remark — Stable focusable box with quick chips & character counter */}
               <View style={{ marginTop: 14 }}>
                 <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
                   <Text style={styles.fieldLabel}>STATUS REMARK (OPTIONAL)</Text>
@@ -543,7 +650,7 @@ export default function UpdateStatusModal({
                   ) : null}
                 </View>
 
-                <View style={[styles.remarkWrap, isRemarkFocused && styles.remarkWrapFocused]}>
+                <View style={styles.remarkWrap}>
                   <TextInput
                     style={styles.remarkInput}
                     placeholder="Type custom remark or pick a quick preset below..."
@@ -553,14 +660,20 @@ export default function UpdateStatusModal({
                     maxLength={200}
                     value={customRemark}
                     onChangeText={setCustomRemark}
-                    onFocus={() => setIsRemarkFocused(true)}
-                    onBlur={() => setIsRemarkFocused(false)}
+                    textAlignVertical="top"
+                    blurOnSubmit={false}
+                    returnKeyType="default"
                   />
                   <Text style={styles.remarkCount}>{customRemark.length}/200</Text>
                 </View>
 
                 {/* Quick Preset Chips */}
-                <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 6, paddingTop: 8, paddingBottom: 2 }}>
+                <ScrollView
+                  horizontal
+                  showsHorizontalScrollIndicator={false}
+                  contentContainerStyle={styles.presetScrollContent}
+                  keyboardShouldPersistTaps="always"
+                >
                   {QUICK_REMARKS.map((preset) => {
                     const active = customRemark === preset;
                     return (
@@ -568,6 +681,7 @@ export default function UpdateStatusModal({
                         key={preset}
                         style={[styles.presetChip, active && styles.presetChipActive]}
                         onPress={() => setCustomRemark(active ? '' : preset)}
+                        activeOpacity={0.7}
                       >
                         <Text style={[styles.presetChipText, active && styles.presetChipTextActive]}>
                           {active ? '✓ ' : '+ '}{preset}
@@ -595,13 +709,22 @@ export default function UpdateStatusModal({
                 icon="check"
                 loading={loading}
                 label="Save Status"
-                onPress={handleSubmit}
+                onPress={() => handleSubmit()}
                 style={styles.footerSave}
               />
             </View>
           </View>
         </KeyboardAvoidingView>
       </View>
+
+      {/* ── Global Event Date Picker Modal ── */}
+      <DatePickerModal
+        visible={datePickerVisible}
+        value={eventDate}
+        onChange={(newDate) => setEventDate(newDate)}
+        onClose={() => setDatePickerVisible(false)}
+        colors={BRAND}
+      />
 
       {/* Delivery OTP prompt (non-manager marking Delivered) */}
       <OtpCodeModal
@@ -623,9 +746,13 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     width: '100%',
   },
+  backdrop: {
+    ...StyleSheet.absoluteFillObject,
+    backgroundColor: 'transparent',
+  },
   sheetContainer: {
     width: '100%',
-    height: '90%',
+    height: '92%',
     alignItems: 'center',
     justifyContent: 'flex-end',
   },
@@ -656,10 +783,11 @@ const styles = StyleSheet.create({
   metaValue: { fontSize: 11, color: '#475569', fontWeight: '700' },
   metaDivider: { width: 1, height: 12, backgroundColor: '#e2e8f0' },
   body: { flex: 1, minHeight: 0 },
-  bodyContent: { padding: 16, paddingBottom: 24 },
+  bodyContent: { padding: 16, paddingBottom: 48 },
   errorBanner: { backgroundColor: '#fef2f2', borderWidth: 1, borderColor: '#fecaca', borderRadius: 10, padding: 10, marginBottom: 14 },
   errorBannerText: { color: '#b91c1c', fontSize: 12, fontWeight: '700' },
   fieldLabel: { color: '#64748b', fontSize: 10, fontWeight: '800', letterSpacing: 1, marginBottom: 6 },
+  sectionHeaderRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 },
 
   // ── Row helpers — dropdowns / inputs flex side-by-side ──
   dropdownRow: { flexDirection: 'row', gap: 10, alignItems: 'flex-start' },
@@ -706,7 +834,7 @@ const styles = StyleSheet.create({
 
   input: {
     backgroundColor: '#ffffff',
-    borderWidth: 1,
+    borderWidth: 1.5,
     borderColor: '#cbd5e1',
     borderRadius: 11,
     minHeight: 44,
@@ -717,7 +845,72 @@ const styles = StyleSheet.create({
     fontSize: 13,
   },
 
-  // ── Furnished Status Remark styles ──
+  // ── Event Date & Time Styles (Web Parity) ──
+  dateTimeSection: {
+    marginTop: 14,
+    backgroundColor: '#f8fafc',
+    borderWidth: 1,
+    borderColor: '#e2e8f0',
+    borderRadius: 14,
+    padding: 12,
+  },
+  nowBtn: {
+    backgroundColor: '#fff7ed',
+    borderWidth: 1,
+    borderColor: '#fed7aa',
+    borderRadius: 6,
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+  },
+  nowBtnText: {
+    fontSize: 10,
+    fontWeight: '800',
+    color: '#9C2007',
+  },
+  dateTimeRow: {
+    flexDirection: 'row',
+    gap: 8,
+    alignItems: 'center',
+  },
+  dateTimeInputBox: {
+    backgroundColor: '#ffffff',
+    borderWidth: 1.5,
+    borderColor: '#cbd5e1',
+    borderRadius: 11,
+    height: 44,
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: 12,
+    gap: 8,
+  },
+  dateHalfBox: {
+    flex: 1.4,
+  },
+  timeHalfBox: {
+    flex: 1,
+  },
+  dateTimeText: {
+    fontSize: 12.5,
+    fontWeight: '700',
+    color: '#0f172a',
+    flex: 1,
+  },
+  timeInput: {
+    flex: 1,
+    height: 40,
+    fontSize: 13,
+    fontWeight: '700',
+    color: '#0f172a',
+    padding: 0,
+  },
+  dateHelperText: {
+    fontSize: 10.5,
+    color: '#94a3b8',
+    fontWeight: '600',
+    marginTop: 6,
+  },
+
+  // ── Status Remark styles ──
   remarkWrap: {
     backgroundColor: '#ffffff',
     borderWidth: 1.5,
@@ -726,19 +919,12 @@ const styles = StyleSheet.create({
     paddingHorizontal: 12,
     paddingTop: 10,
     paddingBottom: 6,
-    position: 'relative',
-  },
-  remarkWrapFocused: {
-    borderColor: '#9C2007',
-    ...(Platform.OS === 'web'
-      ? { boxShadow: '0 0 0 3px rgba(156, 32, 7, 0.15)' }
-      : { shadowColor: '#9C2007', shadowOpacity: 0.15, shadowRadius: 6, elevation: 2 }),
   },
   remarkInput: {
     color: '#0f172a',
     fontSize: 13,
-    minHeight: 60,
-    maxHeight: 90,
+    minHeight: 64,
+    maxHeight: 100,
     textAlignVertical: 'top',
     padding: 0,
   },
@@ -748,6 +934,11 @@ const styles = StyleSheet.create({
     color: '#94a3b8',
     fontWeight: '700',
     marginTop: 4,
+  },
+  presetScrollContent: {
+    gap: 6,
+    paddingTop: 8,
+    paddingBottom: 2,
   },
   presetChip: {
     backgroundColor: '#f1f5f9',

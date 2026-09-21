@@ -7,7 +7,7 @@ export { API_BASE };
 export const SHEETS = [
   'ORDERS', 'B2B', 'B2B2C', 'RATES', 'STAFF', 'ATTENDANCE',
   'BRANCHES', 'MODES', 'CARRIERS', 'MULTIBOX', 'PRODUCTS',
-  'UPLOADS', 'NOTIFICATIONS', 'HOLIDAYS', 'LEDGER', 'SHIPMENTS', 'HEADER'
+  'UPLOADS', 'NOTIFICATIONS', 'HOLIDAYS', 'SHIPMENTS'
 ];
 
 // Per-sheet unique key fields — web sheetKeys (used for delete resolution).
@@ -26,11 +26,9 @@ export const SHEET_KEYS = {
   'UPLOADS':       'UPLOAD_UID',
   'NOTIFICATIONS': 'NOTIF_ID',
   'HOLIDAYS':      'HOLIDAY_ID',
-  'LEDGER':        'TXN_ID',
   // Shipments are joined to ORDERS and UI lookups by REFERENCE, exactly like
   // the FastAPI KEY_FIELDS map and the web IndexedDB adapter.
   'SHIPMENTS':     'REFERENCE',
-  'HEADER':        'DOX_KEY',
 };
 
 export const ROLE_LEVELS = {

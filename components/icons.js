@@ -99,6 +99,8 @@ export const ICONS = {
   spinner: 'spinner',
   shield: 'shield-halved',
   file: 'file-lines',
+  'file-document': 'file-lines',
+  'calendar-month': 'calendar-days',
 
   // Document Center doc types (shipping docs)
   label: 'tag',
@@ -241,6 +243,9 @@ export const MCI_GLYPHS = {
   track: 'magnify-expand',
   vault: 'safe',
   admin: 'cog-outline',
+  about: 'information-outline',
+  info: 'information-outline',
+  tools: 'tools',
   status: 'clipboard-check',
   crm: 'account-group',
   users: 'account-group',

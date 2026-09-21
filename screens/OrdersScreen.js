@@ -21,6 +21,7 @@ import ListItem from '../components/ListItem';
 import { accentSparkle } from '../components/Tile';
 import Icon, { GradientGlyph, GradientIcon } from '../components/icons';
 import GradientText from '../components/GradientText';
+import PageHeader from '../components/PageHeader';
 import Tray from '../components/Tray';
 import { useOtpGate } from '../components/OtpGate';
 import DocCenterPane from '../components/DocCenterPane';
@@ -139,10 +140,11 @@ const PAY_OPTIONS = [
 ];
 const optionLabel = (options, v) => (options.find(o => o.value === v) || {}).label || v;
 
-export default function OrdersScreen({
+function OrdersScreen({
   orders = [], searchQuery, setSearchQuery, refreshing, onRefresh,
   b2b2cMap = {}, b2bList = [], carriersMap = {}, modesMap = {}, productsMap = {}, multiboxMap = {}, uploadsMap = {}, shipmentsMap = {},
-  branchesMap = {}, token = '', apiBase = '', onEditOrder = null, role = 'STAFF', navigationRequest = null
+  branchesMap = {}, token = '', apiBase = '', user = null, onEditOrder = null, role = 'STAFF', navigationRequest = null,
+  onBackHome = null
 }) {
   const requestedOrder = navigationRequest?.type === 'detail' && navigationRequest.reference != null
     ? orders.find((order) => String(order?.REFERENCE) === String(navigationRequest.reference)) || null
@@ -226,6 +228,40 @@ export default function OrdersScreen({
       return () => clearTimeout(timer);
     }
   }, [currentView]);
+
+  // Back button handling across Orders views (detail → list → tiles → dashboard)
+  useEffect(() => {
+    const handleBack = () => {
+      if (filterModalVisible) {
+        setFilterModalVisible(false);
+        return true;
+      }
+      if (updateStatusTargetOrder !== null) {
+        setUpdateStatusTargetOrder(null);
+        return true;
+      }
+      if (podImageUrl !== null) {
+        setPodImageUrl(null);
+        return true;
+      }
+      if (currentView === 'detail') {
+        setSelectedOrder(null);
+        setCurrentView('list');
+        return true;
+      }
+      if (currentView === 'list' || currentView === 'assign') {
+        setCurrentView('tiles');
+        return true;
+      }
+      if (currentView === 'tiles') {
+        onBackHome?.();
+        return true;
+      }
+      return false;
+    };
+    const sub = BackHandler.addEventListener('hardwareBackPress', handleBack);
+    return () => sub.remove();
+  }, [currentView, filterModalVisible, updateStatusTargetOrder, podImageUrl, onBackHome]);
 
   // Web parity — state comes from the SHIPMENTS sheet first (shipmentsDataMap),
   // falling back to the order record (web: `s?.state || s?.STATE || order...`).
@@ -789,7 +825,7 @@ export default function OrdersScreen({
   // ── Document Center actions (web printSelectedShipment*/download*/mail* parity) ──
   const [labelLayout, setLabelLayout] = useState('2up-landscape'); // '2up-landscape' | '4up-portrait' (web window._labelLayout)
   const showToast = useToast(); // global auto-dismissing in-app notification
-  const otpGate = useOtpGate({ apiBase, token });
+  const otpGate = useOtpGate({ apiBase, token, user });
   const [uploadVisible, setUploadVisible] = useState(false);
   // Capture area for the Packagings & Uploads share-image button — wraps the
   // Shipment Details → Packagings region of the detail view (utils/capture.js).
@@ -1027,11 +1063,10 @@ export default function OrdersScreen({
         style={styles.container}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={COLORS.primary} />}
       >
-        <View style={styles.pageTitleBlock}>
-          <GradientText colors={['#0ea5e9', '#2563eb']} style={styles.pageTitle}>Shipments</GradientText>
-          <LinearGradient colors={['#0ea5e9', '#2563eb']} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={styles.pageTitleBar} />
-        </View>
-        <Text style={styles.pageSubtitle}>Select a category tile to view shipments</Text>
+        <PageHeader
+          title="Shipments"
+          subtitle="Select a category tile to view shipments"
+        />
 
         <View style={styles.searchFilterRow}>
           <SearchBar
@@ -1311,6 +1346,10 @@ export default function OrdersScreen({
               keyExtractor={(item, index) => item.REFERENCE || item.id || index.toString()}
               refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={COLORS.primary} />}
               contentContainerStyle={{ paddingTop: 12, paddingBottom: 10 }}
+              initialNumToRender={10}
+              maxToRenderPerBatch={10}
+              windowSize={7}
+              removeClippedSubviews={Platform.OS === 'android'}
               onScroll={(e) => {
                 listScrollOffsetRef.current = e.nativeEvent.contentOffset.y;
               }}
@@ -1340,14 +1379,6 @@ export default function OrdersScreen({
           <ScrollView style={styles.container} contentContainerStyle={{ paddingBottom: 30 }}>
             {/* Navigation Header — premium breadcrumb */}
             <View style={styles.navHeader}>
-              <TouchableOpacity
-                activeOpacity={0.8}
-                onPress={() => { setSelectedOrder(null); setCurrentView('list'); }}
-                accessibilityLabel="Back to list"
-              >
-                <GradientIcon name="back" size={34} iconSize={15} />
-              </TouchableOpacity>
-
               <View style={styles.navTitleBlock}>
                 <Text style={styles.navCrumb}>Orders › Detail</Text>
                 <GradientText colors={['#0ea5e9', '#2563eb']} style={styles.navTitleGradient} numberOfLines={1}>
@@ -1534,7 +1565,7 @@ return (
 }
 
 // ── Shipment List Row — centralized ListItem (same design as Dashboard) ────────
-function WebShipmentListItem({ order, b2b2cMap, modesMap = {}, shipmentsMap = {}, isSelected, onPress }) {
+const WebShipmentListItem = React.memo(function WebShipmentListItem({ order, b2b2cMap, modesMap = {}, shipmentsMap = {}, isSelected, onPress }) {
   // Web parity — state from the SHIPMENTS sheet first (shipmentsDataMap)
   const shipState = shipmentsMap[order.REFERENCE];
   const stateRaw = normalizeShipmentState(shipState?.state || shipState?.STATE || order.STATE || order.state || 'pending');
@@ -1566,15 +1597,26 @@ function WebShipmentListItem({ order, b2b2cMap, modesMap = {}, shipmentsMap = {}
       style={isSelected ? styles.listItemSelected : undefined}
     />
   );
-}
+});
 
 const styles = StyleSheet.create({
   container: { flex: 1, paddingHorizontal: 14, paddingTop: 12 },
 
-  pageTitle: { fontSize: 24, fontWeight: '900', letterSpacing: 0.5 },
-  pageTitleBlock: { alignItems: 'center', marginBottom: 14 },
+  screenHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: 4,
+  },
+  backIconButton: {
+    padding: 4,
+    borderRadius: 8,
+  },
+
+  pageTitleBlock: { alignItems: 'center', marginBottom: 6 },
   pageTitleBar: { width: 46, height: 3, borderRadius: 2, marginTop: 8 },
-  pageSubtitle: { fontSize: 12, color: '#64748b', marginBottom: 12 },
+  pageTitle: { fontSize: 24, fontWeight: '900', letterSpacing: 0.5 },
+  pageSubtitle: { fontSize: 12, color: '#64748b', marginBottom: 14, textAlign: 'center' },
   searchGap: { marginBottom: 12 },
 
   // Stage 1: Tiles Grid View
@@ -1702,3 +1744,6 @@ const styles = StyleSheet.create({
   uploadTypeChipText: { fontSize: 12, fontWeight: '700', color: '#475569' },
   uploadTypeChipTextActive: { color: '#ffffff' },
 });
+
+export default React.memo(OrdersScreen);
+

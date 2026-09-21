@@ -49,7 +49,7 @@ const SUBTITLE_COLORS = ['#0284c7', '#7c3aed', '#059669'];
 // LightSeaGreen sparkling border + glow — same effect as the trays/tiles.
 const SEAGREEN_SPARKLE = accentSparkle('#20B2AA', false);
 
-export default function ListItem({
+function ListItem({
   title,
   subtitle,
   status,
@@ -92,6 +92,8 @@ export default function ListItem({
       <Pressable
         accessibilityRole="button"
         accessibilityLabel={title || undefined}
+        delayPressIn={0}
+        unstable_pressDelay={0}
         onPress={onPress}
         style={styles.pressable}
         {...rest}
@@ -170,3 +172,6 @@ const styles = StyleSheet.create({
     textTransform: 'uppercase',
   },
 });
+
+export default React.memo(ListItem);
+

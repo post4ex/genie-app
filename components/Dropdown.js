@@ -100,21 +100,56 @@ export default function Dropdown({
             <ScrollView style={styles.list} keyboardShouldPersistTaps="handled">
               {filtered.map(opt => {
                 const active = opt.value === value;
+                const isDisabled = Boolean(opt.disabled);
                 return (
                   <Pressable
                     key={String(opt.value)}
-                    onPress={() => { if (onChange) onChange(opt.value); setOpen(false); }}
-                    style={({ pressed }) => [styles.option, pressed && styles.pressed]}
+                    disabled={isDisabled}
+                    onPress={() => {
+                      if (isDisabled) return;
+                      if (onChange) onChange(opt.value);
+                      setOpen(false);
+                    }}
+                    style={({ pressed }) => [
+                      styles.option,
+                      isDisabled && styles.optionDisabled,
+                      pressed && !isDisabled && styles.pressed
+                    ]}
                   >
                     {active ? (
                       <LinearGradient colors={ACTIVE} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={styles.optionActiveFill}>
-                        <Text style={styles.optionLabelActive} numberOfLines={1}>{opt.label}</Text>
+                        <View style={styles.optionRow}>
+                          <Text style={styles.optionLabelActive} numberOfLines={1}>{opt.label}</Text>
+                          {opt.badge ? (
+                            <View style={styles.badgeActive}>
+                              <Text style={styles.badgeTextActive}>{opt.badge}</Text>
+                            </View>
+                          ) : null}
+                        </View>
                         {opt.sublabel ? <Text style={styles.optionSubActive} numberOfLines={1}>{opt.sublabel}</Text> : null}
                       </LinearGradient>
                     ) : (
                       <>
-                        <Text style={styles.optionLabel} numberOfLines={1}>{opt.label}</Text>
-                        {opt.sublabel ? <Text style={styles.optionSub} numberOfLines={1}>{opt.sublabel}</Text> : null}
+                        <View style={styles.optionRow}>
+                          <Text style={[styles.optionLabel, isDisabled && styles.optionLabelDisabled]} numberOfLines={1}>
+                            {opt.label}
+                          </Text>
+                          {opt.badge ? (
+                            <View style={[styles.badge, isDisabled && styles.badgeDisabled]}>
+                              <Text style={[styles.badgeText, isDisabled && styles.badgeTextDisabled]}>{opt.badge}</Text>
+                            </View>
+                          ) : null}
+                          {isDisabled && !opt.badge ? (
+                            <View style={styles.badgeDisabled}>
+                              <Text style={styles.badgeTextDisabled}>Unavailable</Text>
+                            </View>
+                          ) : null}
+                        </View>
+                        {opt.sublabel ? (
+                          <Text style={[styles.optionSub, isDisabled && styles.optionSubDisabled]} numberOfLines={1}>
+                            {opt.sublabel}
+                          </Text>
+                        ) : null}
                       </>
                     )}
                   </Pressable>
@@ -246,12 +281,27 @@ const styles = StyleSheet.create({
     paddingHorizontal: 13,
     paddingVertical: 11,
   },
+  optionRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+  },
+  optionDisabled: {
+    opacity: 0.5,
+    backgroundColor: '#f8fafc',
+  },
   optionLabel: {
+    flex: 1,
     fontSize: 13,
     fontWeight: '700',
     color: '#1e293b',
   },
+  optionLabelDisabled: {
+    color: '#94a3b8',
+  },
   optionLabelActive: {
+    flex: 1,
     fontSize: 13,
     fontWeight: '800',
     color: '#ffffff',
@@ -262,11 +312,52 @@ const styles = StyleSheet.create({
     color: '#94a3b8',
     marginTop: 2,
   },
+  optionSubDisabled: {
+    color: '#cbd5e1',
+  },
   optionSubActive: {
     fontSize: 10.5,
     fontWeight: '600',
     color: 'rgba(255, 255, 255, 0.8)',
     marginTop: 2,
+  },
+  badge: {
+    paddingHorizontal: 7,
+    paddingVertical: 2,
+    borderRadius: 6,
+    backgroundColor: '#eff6ff',
+    borderWidth: 1,
+    borderColor: '#bfdbfe',
+  },
+  badgeActive: {
+    paddingHorizontal: 7,
+    paddingVertical: 2,
+    borderRadius: 6,
+    backgroundColor: 'rgba(255, 255, 255, 0.25)',
+  },
+  badgeDisabled: {
+    paddingHorizontal: 7,
+    paddingVertical: 2,
+    borderRadius: 6,
+    backgroundColor: '#f1f5f9',
+    borderColor: '#e2e8f0',
+  },
+  badgeText: {
+    fontSize: 9.5,
+    fontWeight: '800',
+    color: '#2563eb',
+    letterSpacing: 0.3,
+  },
+  badgeTextActive: {
+    fontSize: 9.5,
+    fontWeight: '800',
+    color: '#ffffff',
+    letterSpacing: 0.3,
+  },
+  badgeTextDisabled: {
+    fontSize: 9.5,
+    fontWeight: '700',
+    color: '#94a3b8',
   },
   emptyText: {
     fontSize: 12,

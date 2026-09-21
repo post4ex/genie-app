@@ -2,7 +2,7 @@
 // matching BookOrderScreen SearchBar AWB box, centralized Dropdown for Carriers,
 // DatePickerModal for dates, and removing legacy Dynamic AWB field.
 
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import {
   StyleSheet, View, Text, Modal, ScrollView, Pressable, TouchableOpacity,
   TextInput, Platform, Keyboard, KeyboardAvoidingView
@@ -14,12 +14,24 @@ import DatePickerModal from './DatePickerModal';
 import SearchBar from './SearchBar';
 import GradientText from './GradientText';
 import Icon, { GradientGlyph } from './icons';
+import { fmtDate } from '../utils/formatIST';
 
 const BRAND = ['#9C2007', '#f59e0b'];
-const CARRIER_OPTIONS = [
+const DEFAULT_CARRIERS = [
   'DELHIVERY', 'BLUEDART', 'DTDC', 'TRACKON', 'PROFESSIONAL',
   'SAFEEXPRESS', 'SPOTON', 'V-XPRESS', 'TCI EXPRESS', 'FEDEX', 'DHL', 'OTHER'
 ];
+
+const formatDateDisplay = (dateStr) => {
+  if (!dateStr) return 'Select Date';
+  if (/^\d{2}-\d{2}-\d{4}$/.test(dateStr)) return dateStr;
+  const parts = String(dateStr).split('-');
+  if (parts.length === 3 && parts[0].length === 4) {
+    return `${parts[2]}-${parts[1]}-${parts[0]}`;
+  }
+  const formatted = fmtDate(dateStr, 'date');
+  return formatted !== 'N/A' ? formatted : String(dateStr);
+};
 
 export default function AssignCarrierModal({
   visible,
@@ -28,6 +40,7 @@ export default function AssignCarrierModal({
   token,
   apiBase,
   b2b2cMap = {},
+  carriersMap = {},
   onSuccess
 }) {
   const insets = useSafeAreaInsets();
@@ -37,6 +50,22 @@ export default function AssignCarrierModal({
   const [transitDate, setTransitDate] = useState('');
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
+
+  const carrierOptions = useMemo(() => {
+    if (carriersMap && Object.keys(carriersMap).length > 0) {
+      return Object.entries(carriersMap).map(([k, v]) => {
+        const code = (typeof v === 'object' && v?.COMPANY_CODE) ? String(v.COMPANY_CODE).trim() : String(k).trim();
+        const name = (typeof v === 'object' && v?.COMPANY_NAME) ? String(v.COMPANY_NAME).trim() : (typeof v === 'string' ? v : code);
+        return {
+          value: code,
+          label: name && name !== code ? `${code} — ${name}` : code,
+          sublabel: name && name !== code ? `Company: ${name}` : undefined,
+          badge: code,
+        };
+      });
+    }
+    return DEFAULT_CARRIERS.map(c => ({ value: c, label: c, badge: c }));
+  }, [carriersMap]);
 
   // Date picker modal controls
   const [datePickerTarget, setDatePickerTarget] = useState(null); // 'order' | 'transit' | null
@@ -118,7 +147,13 @@ export default function AssignCarrierModal({
   return (
     <Modal visible={visible} animationType="slide" transparent onRequestClose={onClose}>
       <View style={styles.overlay}>
-        <Pressable style={StyleSheet.absoluteFill} onPress={Keyboard.dismiss} />
+        <TouchableOpacity
+          activeOpacity={1}
+          style={styles.backdrop}
+          onPress={onClose}
+          accessibilityRole="button"
+          accessibilityLabel="Dismiss modal backdrop"
+        />
         <KeyboardAvoidingView
           behavior={Platform.OS === 'ios' ? 'padding' : undefined}
           style={styles.sheetContainer}
@@ -156,6 +191,7 @@ export default function AssignCarrierModal({
               style={styles.body}
               contentContainerStyle={styles.bodyContent}
               keyboardShouldPersistTaps="handled"
+              automaticallyAdjustKeyboardInsets={true}
             >
               {errorMsg ? (
                 <View style={styles.errorBanner}>
@@ -168,7 +204,7 @@ export default function AssignCarrierModal({
                 <Dropdown
                   label="CARRIER *"
                   value={carrier}
-                  options={CARRIER_OPTIONS}
+                  options={carrierOptions}
                   onChange={setCarrier}
                   searchable
                   placeholder="Select Carrier (e.g. DELHIVERY)"
@@ -203,8 +239,8 @@ export default function AssignCarrierModal({
                   >
                     <Text style={styles.subLabel}>ORDER DATE</Text>
                     <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: 2 }}>
-                      <Text style={styles.dateText}>{orderDate || 'Select Date'}</Text>
-                      <Icon name="calendar-month" size={16} color="#64748b" />
+                      <Text style={styles.dateText}>{formatDateDisplay(orderDate)}</Text>
+                      <Icon name="calendar" size={16} color="#64748b" />
                     </View>
                   </TouchableOpacity>
 
@@ -214,8 +250,8 @@ export default function AssignCarrierModal({
                   >
                     <Text style={styles.subLabel}>TRANSIT DATE</Text>
                     <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: 2 }}>
-                      <Text style={styles.dateText}>{transitDate || 'Select Date'}</Text>
-                      <Icon name="calendar-month" size={16} color="#64748b" />
+                      <Text style={styles.dateText}>{formatDateDisplay(transitDate)}</Text>
+                      <Icon name="calendar" size={16} color="#64748b" />
                     </View>
                   </TouchableOpacity>
                 </View>
@@ -269,9 +305,13 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     width: '100%',
   },
+  backdrop: {
+    ...StyleSheet.absoluteFillObject,
+    backgroundColor: 'transparent',
+  },
   sheetContainer: {
     width: '100%',
-    height: '80%',
+    height: '92%',
     alignItems: 'center',
     justifyContent: 'flex-end',
   },
@@ -302,7 +342,7 @@ const styles = StyleSheet.create({
   metaValue: { fontSize: 11, color: '#475569', fontWeight: '700' },
   metaDivider: { width: 1, height: 12, backgroundColor: '#e2e8f0' },
   body: { flex: 1, minHeight: 0 },
-  bodyContent: { padding: 16, paddingBottom: 24 },
+  bodyContent: { padding: 16, paddingBottom: 40 },
   errorBanner: { backgroundColor: '#fef2f2', borderWidth: 1, borderColor: '#fecaca', borderRadius: 10, padding: 10, marginBottom: 14 },
   errorBannerText: { color: '#b91c1c', fontSize: 12, fontWeight: '700' },
   fieldLabel: { color: '#64748b', fontSize: 10, fontWeight: '800', letterSpacing: 1, marginBottom: 6 },

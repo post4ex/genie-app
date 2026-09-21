@@ -240,12 +240,14 @@ export async function pullDeltaSince(token, sinceMs, retryCount = 0, abortSignal
   // request cannot outlive the bounded booking wait. Normal catch-up calls keep
   // their existing retry behavior and do not need a caller-owned signal.
   const requestSignal = abortSignal || null;
+  const authToken = typeof token === 'object' && token !== null ? (token.token || token.jwt || token.access_token || '') : String(token || '');
+  if (!authToken) return null;
   // 1-minute safety net overlap (60,000 ms) to catch in-flight boundary transactions
   const querySince = Math.max(0, sinceMs - 60000);
   try {
     const res = await fetch(`${API_BASE}/api/fetchEvents?since_ms=${querySince}`, {
       method: 'GET',
-      headers: { 'Authorization': `Bearer ${token}` },
+      headers: { 'Authorization': `Bearer ${authToken}` },
       ...(requestSignal ? { signal: requestSignal } : {})
     });
     if (!res.ok) throw new Error(`fetchEvents ${res.status}`);
@@ -281,7 +283,7 @@ export async function pullDeltaSince(token, sinceMs, retryCount = 0, abortSignal
           const recRes = await fetch(`${API_BASE}/api/getRecords`, {
           method: 'POST',
           headers: {
-            'Authorization': `Bearer ${token}`,
+            'Authorization': `Bearer ${authToken}`,
             'Content-Type': 'application/json'
           },
             ...(requestSignal ? { signal: requestSignal } : {}),
@@ -329,6 +331,11 @@ export async function pullDeltaSince(token, sinceMs, retryCount = 0, abortSignal
     await setLastSyncTime(Date.now());
     return true;
   } catch (e) {
+    if (e.name === 'AbortError') return null;
+    // 401/403 indicates expired or invalid session token — do not retry with the same expired token
+    if (e.message && (e.message.includes('401') || e.message.includes('403'))) {
+      return null;
+    }
     console.warn('[Sync] pullDeltaSince error:', e.message);
     // Web parity: retry with backoff (up to 5 attempts, min(30s, 2^n·1s + jitter))
     if (retryCount < 5) {

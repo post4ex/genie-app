@@ -1,14 +1,15 @@
-import React, { useState } from 'react';
-import { StyleSheet, Text, View, FlatList, TouchableOpacity } from 'react-native';
+import React, { useState, useEffect } from 'react';
+import { StyleSheet, Text, View, FlatList, TouchableOpacity, BackHandler } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import { COLORS } from '../styles/theme';
 import GradientText from '../components/GradientText';
+import PageHeader from '../components/PageHeader';
 import Tray from '../components/Tray';
 import Button from '../components/Button';
 import SearchBar from '../components/SearchBar';
 import SegmentedToggle from '../components/SegmentedToggle';
 import ListItem from '../components/ListItem';
-import Icon, { GradientGlyph } from '../components/icons';
+import Icon, { GradientGlyph, GradientIcon } from '../components/icons';
 import { useToast } from '../components/Toast';
 
 const PAGE_GRAD = ['#9C2007', '#f59e0b'];
@@ -25,12 +26,24 @@ const CATEGORY_MODES = [
   { key: 'coload', label: 'Coload', icon: 'truck-cargo-container' },
 ];
 
-export default function ScanScreen({ orders = [], b2b2cMap = {}, shipmentsMap = {} }) {
+export default function ScanScreen({ orders = [], b2b2cMap = {}, shipmentsMap = {}, onBackHome = null }) {
   const [direction, setDirection] = useState('inscan'); // 'inscan' | 'outscan'
   const [category, setCategory] = useState('pickup'); // 'pickup' | 'runsheet' | 'manifest' | 'coload'
   const [scanInput, setScanInput] = useState('');
   const [scannedList, setScannedList] = useState([]);
   const showToast = useToast();
+
+  useEffect(() => {
+    const handleBack = () => {
+      if (onBackHome) {
+        onBackHome();
+        return true;
+      }
+      return false;
+    };
+    const sub = BackHandler.addEventListener('hardwareBackPress', handleBack);
+    return () => sub.remove();
+  }, [onBackHome]);
 
   const activeDirCfg = DIRECTION_MODES.find(d => d.key === direction) || DIRECTION_MODES[0];
   const activeCatCfg = CATEGORY_MODES.find(c => c.key === category) || CATEGORY_MODES[0];
@@ -81,11 +94,10 @@ export default function ScanScreen({ orders = [], b2b2cMap = {}, shipmentsMap = 
 
   return (
     <View style={styles.container}>
-      {/* Page Title */}
-      <View style={styles.pageTitleBlock}>
-        <GradientText colors={PAGE_GRAD} style={styles.pageTitle}>Scan Operations</GradientText>
-        <LinearGradient colors={PAGE_GRAD} start={{ x: 0, y: 0 }} end={{ x: 1, y: 0 }} style={styles.pageTitleBar} />
-      </View>
+      <PageHeader
+        title="Scan Operations"
+        subtitle="High-speed barcode scanner for inscan, outscan & hub handoffs"
+      />
 
       {/* ── ROW 1: Inscan ↔ Outscan ── */}
       <View style={styles.toggleRow1}>
@@ -170,9 +182,20 @@ export default function ScanScreen({ orders = [], b2b2cMap = {}, shipmentsMap = 
 
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: '#f8fafc', paddingHorizontal: 14, paddingTop: 12 },
-  pageTitleBlock: { alignItems: 'center', marginTop: 4, marginBottom: 8 },
+  screenHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: 4,
+  },
+  backIconButton: {
+    padding: 4,
+    borderRadius: 8,
+  },
+  pageTitleBlock: { alignItems: 'center', marginBottom: 6 },
   pageTitle: { fontSize: 24, fontWeight: '900', letterSpacing: 0.5 },
-  pageTitleBar: { width: 46, height: 3, borderRadius: 2, marginTop: 6 },
+  pageTitleBar: { width: 46, height: 3, borderRadius: 2, marginTop: 8 },
+  pageSubtitle: { fontSize: 12, color: '#64748b', marginBottom: 14, textAlign: 'center' },
 
   toggleRow1: { alignItems: 'center', marginBottom: 8 },
   toggleRow2: { marginBottom: 14 },

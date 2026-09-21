@@ -23,7 +23,7 @@ const BRAND_ACCENT = ['#9C2007', '#f59e0b'];
  *
  *   <Tray style={{ flex: 1 }}> ...plain card, no header... </Tray>
  */
-export default function Tray({
+function Tray({
   title,
   colors = BRAND_ACCENT,
   icon = null,
@@ -159,3 +159,6 @@ const styles = StyleSheet.create({
   },
   floatingBottomLeft: { position: 'absolute', bottom: -13, left: 14, zIndex: 2 },
 });
+
+export default React.memo(Tray);
+

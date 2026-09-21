@@ -6,12 +6,16 @@ const RECONCILE_COLLECTIONS = SHEETS.filter(
 );
 
 export async function auditAndReconcile(token) {
-  if (!token) return { ok: false, mismatches: [] };
+  const authToken = typeof token === 'object' && token !== null ? (token.token || token.jwt || token.access_token || '') : String(token || '');
+  if (!authToken) return { ok: false, mismatches: [] };
   try {
     const countResponse = await fetch(`${API_BASE}/api/sync/counts`, {
-      headers: { Authorization: `Bearer ${token}` },
+      headers: { Authorization: `Bearer ${authToken}` },
       cache: 'no-store',
     });
+    if (countResponse.status === 401 || countResponse.status === 403) {
+      return { ok: false, mismatches: [] };
+    }
     if (!countResponse.ok) throw new Error(`count audit HTTP ${countResponse.status}`);
     const countJson = await countResponse.json();
     const serverCounts = countJson?.counts || {};
@@ -28,8 +32,11 @@ export async function auditAndReconcile(token) {
     for (const collection of mismatches) {
       const response = await fetch(
         `${API_BASE}/api/getData?collection=${encodeURIComponent(collection)}`,
-        { headers: { Authorization: `Bearer ${token}` }, cache: 'no-store' }
+        { headers: { Authorization: `Bearer ${authToken}` }, cache: 'no-store' }
       );
+      if (response.status === 401 || response.status === 403) {
+        return { ok: false, mismatches: [] };
+      }
       if (!response.ok) throw new Error(`reconcile ${collection} HTTP ${response.status}`);
       const json = await response.json();
       if (json?.status === 'success' && json.data) {
@@ -41,6 +48,9 @@ export async function auditAndReconcile(token) {
 
     return { ok: true, mismatches };
   } catch (error) {
+    if (error.name === 'AbortError' || error.message?.includes('401') || error.message?.includes('403')) {
+      return { ok: false, mismatches: [] };
+    }
     console.warn('[Sync] local parity audit failed:', error.message);
     return { ok: false, mismatches: [] };
   }
