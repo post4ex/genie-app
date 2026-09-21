@@ -264,154 +264,125 @@ export default function VaultScreen({ token = '', apiBase = '', user = {}, onBac
         setLoading(true);
       }
 
-      // 2. Non-blocking Background Auto-Sync with FastAPI Endpoints
+      // ── Single NDJSON stream fetch (mirrors Genie /api/sync/stream) ──────────
       try {
         const canAcc = roleLevel(role) >= ROLE_LEVELS.ACCOUNTANT;
         const canMgr = roleLevel(role) >= ROLE_LEVELS.MANAGER;
 
-        const calls = [
-          apiCall('/api/accounting/accounts').catch(() => ({ accounts: [] })),
-          apiCall('/api/accounting/catalog/services').catch(() => ({ services: [] })),
-          apiCall('/api/accounting/catalog/products').catch(() => ({ products: [] })),
-        ];
-
-        if (canMgr) {
-          calls.push(
-            apiCall('/api/accounting/invoices').catch(() => ({ invoices: [] })),
-            apiCall('/api/accounting/receipts').catch(() => ({ receipts: [] })),
-            apiCall('/api/accounting/credit-notes').catch(() => ({ credit_notes: [] })),
-            apiCall('/api/accounting/vendor-bills').catch(() => ({ vendor_bills: [] })),
-            apiCall('/api/accounting/vendor-payments').catch(() => ({ vendor_payments: [] })),
-            apiCall('/api/accounting/debit-notes').catch(() => ({ debit_notes: [] })),
-            apiCall('/api/accounting/vendors').catch(() => ({ vendors: [] })),
-            apiCall('/api/accounting/reports/profit-and-loss').catch(() => null),
-          );
-        }
-
-        if (canAcc) {
-          calls.push(
-            apiCall('/api/accounting/reports/trial-balance').catch(() => ({ trial_balance: {} })),
-            apiCall('/api/accounting/taxes').catch(() => ({ taxes: [] })),
-            apiCall('/api/accounting/contra-balance').catch(() => ({ parties: [] })),
-            apiCall('/api/accounting/reports/gst-summary').catch(() => null),
-            apiCall('/api/accounting/reports/tds-summary').catch(() => null),
-          );
-        }
-
-        const results = await Promise.all(calls);
-        let idx = 0;
-        const coa = results[idx++];
-        const srv = results[idx++];
-        const prd = results[idx++];
-
-        let inv, rcp, cn, vb, vp, dn, vnd, pnl;
-        if (canMgr) {
-          inv = results[idx++];
-          rcp = results[idx++];
-          cn = results[idx++];
-          vb = results[idx++];
-          vp = results[idx++];
-          dn = results[idx++];
-          vnd = results[idx++];
-          pnl = results[idx++];
-        }
-
-        let tb, tx, cnt, gst, tds;
-        if (canAcc) {
-          tb = results[idx++];
-          tx = results[idx++];
-          cnt = results[idx++];
-          gst = results[idx++];
-          tds = results[idx++];
-        }
-
-        if (!coa?.notModified) {
-          const accList = Array.isArray(coa) ? coa : (coa?.accounts || []);
-          if (accList.length > 0) {
-            setAccounts(accList);
-            _memVaultCache.accounts = accList;
+        // ── Parse NDJSON text into per-sheet buckets ────────────────────────
+        const _parseNdjson = (text) => {
+          const sheets = {};
+          let meta = {};
+          for (const line of text.split('\n')) {
+            const t = line.trim();
+            if (!t) continue;
+            try {
+              const obj = JSON.parse(t);
+              if (obj.type === 'meta') {
+                meta = obj;
+              } else if (obj.type === 'data' && obj.sheet && obj.record) {
+                if (!sheets[obj.sheet]) sheets[obj.sheet] = [];
+                sheets[obj.sheet].push(obj.record);
+              }
+              // sheet_done and done are informational — skip
+            } catch (_) { /* skip malformed lines */ }
           }
+          return { sheets, meta };
+        };
+
+        // ── Determine sheets to request based on role ───────────────────────
+        const wantedSheets = ['SERVICES', 'PRODUCTS', 'ACCOUNTS', 'INVOICES', 'RECEIPTS', 'CREDIT_NOTES'];
+        if (canMgr) wantedSheets.push('VENDOR_BILLS', 'VENDOR_PAYMENTS', 'DEBIT_NOTES', 'VENDORS', 'PROFIT_AND_LOSS');
+        if (canAcc) wantedSheets.push('TAXES', 'TRIAL_BALANCE', 'GST_SUMMARY', 'TDS_SUMMARY');
+
+        // ── Fetch stream ────────────────────────────────────────────────────
+        const controller = new AbortController();
+        const tid = setTimeout(() => controller.abort(), 30000);
+        const streamRes = await fetch(`${apiBase}/api/accounting/sync/stream`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'Accept': 'application/x-ndjson',
+            ...(authToken ? { Authorization: `Bearer ${authToken}` } : {}),
+          },
+          body: JSON.stringify({ sheets: wantedSheets }),
+          signal: controller.signal,
+        });
+        clearTimeout(tid);
+
+        if (!streamRes.ok) throw new Error(`Stream HTTP ${streamRes.status}`);
+
+        // React Native fetch doesn't support ReadableStream — use full text
+        const ndjsonText = await streamRes.text();
+        const { sheets } = _parseNdjson(ndjsonText);
+
+        // ── Hydrate state from stream sheets ────────────────────────────────
+        if (sheets.ACCOUNTS?.length) {
+          setAccounts(sheets.ACCOUNTS);
+          _memVaultCache.accounts = sheets.ACCOUNTS;
         }
-        if (!srv?.notModified) {
-          const srvList = Array.isArray(srv) ? srv : (srv?.services || []);
-          if (srvList.length > 0) {
-            setServices(srvList);
-            _memVaultCache.services = srvList;
-          }
+        if (sheets.SERVICES?.length) {
+          setServices(sheets.SERVICES);
+          _memVaultCache.services = sheets.SERVICES;
         }
-        if (!prd?.notModified) {
-          const prdList = Array.isArray(prd) ? prd : (prd?.products || []);
-          if (prdList.length > 0) {
-            setProducts(prdList);
-            _memVaultCache.products = prdList;
-          }
+        if (sheets.PRODUCTS?.length) {
+          setProducts(sheets.PRODUCTS);
+          _memVaultCache.products = sheets.PRODUCTS;
         }
         if (canMgr) {
-          if (!inv?.notModified && (inv?.invoices || Array.isArray(inv))) {
-            const list = Array.isArray(inv) ? inv : (inv.invoices || []);
-            setInvoices(list);
-            _memVaultCache.invoices = list;
+          if (sheets.INVOICES?.length) {
+            setInvoices(sheets.INVOICES);
+            _memVaultCache.invoices = sheets.INVOICES;
           }
-          if (!rcp?.notModified && (rcp?.receipts || Array.isArray(rcp))) {
-            const list = Array.isArray(rcp) ? rcp : (rcp.receipts || []);
-            setReceipts(list);
-            _memVaultCache.receipts = list;
+          if (sheets.RECEIPTS?.length) {
+            setReceipts(sheets.RECEIPTS);
+            _memVaultCache.receipts = sheets.RECEIPTS;
           }
-          if (!cn?.notModified && (cn?.credit_notes || Array.isArray(cn))) {
-            const list = Array.isArray(cn) ? cn : (cn.credit_notes || []);
-            setCreditNotes(list);
-            _memVaultCache.creditNotes = list;
+          if (sheets.CREDIT_NOTES?.length) {
+            setCreditNotes(sheets.CREDIT_NOTES);
+            _memVaultCache.creditNotes = sheets.CREDIT_NOTES;
           }
-          if (!vb?.notModified && (vb?.vendor_bills || Array.isArray(vb))) {
-            const list = Array.isArray(vb) ? vb : (vb.vendor_bills || []);
-            setPurchaseBills(list);
-            _memVaultCache.purchaseBills = list;
+          if (sheets.VENDOR_BILLS?.length) {
+            setPurchaseBills(sheets.VENDOR_BILLS);
+            _memVaultCache.purchaseBills = sheets.VENDOR_BILLS;
           }
-          if (!vp?.notModified && (vp?.vendor_payments || Array.isArray(vp))) {
-            const list = Array.isArray(vp) ? vp : (vp.vendor_payments || []);
-            setVendorPayments(list);
-            _memVaultCache.vendorPayments = list;
+          if (sheets.VENDOR_PAYMENTS?.length) {
+            setVendorPayments(sheets.VENDOR_PAYMENTS);
+            _memVaultCache.vendorPayments = sheets.VENDOR_PAYMENTS;
           }
-          if (!dn?.notModified && (dn?.debit_notes || Array.isArray(dn))) {
-            const list = Array.isArray(dn) ? dn : (dn.debit_notes || []);
-            setDebitNotes(list);
-            _memVaultCache.debitNotes = list;
+          if (sheets.DEBIT_NOTES?.length) {
+            setDebitNotes(sheets.DEBIT_NOTES);
+            _memVaultCache.debitNotes = sheets.DEBIT_NOTES;
           }
-          if (!vnd?.notModified && (vnd?.vendors || Array.isArray(vnd))) {
-            const list = Array.isArray(vnd) ? vnd : (vnd.vendors || []);
-            setVendors(list);
-            _memVaultCache.vendors = list;
+          if (sheets.VENDORS?.length) {
+            setVendors(sheets.VENDORS);
+            _memVaultCache.vendors = sheets.VENDORS;
           }
-          if (!pnl?.notModified && pnl) {
-            setPnlData(pnl);
-            _memVaultCache.pnlData = pnl;
+          if (sheets.PROFIT_AND_LOSS?.length) {
+            setPnlData(sheets.PROFIT_AND_LOSS[0]);
+            _memVaultCache.pnlData = sheets.PROFIT_AND_LOSS[0];
           }
         }
-
         if (canAcc) {
-          if (!tb?.notModified) {
-            const balances = tb?.trial_balance?.balances || tb?.balances || {};
+          if (sheets.TRIAL_BALANCE?.length) {
+            const tbObj = sheets.TRIAL_BALANCE[0] || {};
+            const balances = tbObj.balances || {};
             setTbBalances(balances);
-            setTbReport(tb?.trial_balance || tb);
+            setTbReport(tbObj);
             _memVaultCache.tbBalances = balances;
-            _memVaultCache.tbReport = tb?.trial_balance || tb;
+            _memVaultCache.tbReport = tbObj;
           }
-          if (!tx?.notModified && (tx?.taxes || Array.isArray(tx))) {
-            const list = Array.isArray(tx) ? tx : (tx.taxes || []);
-            setTaxes(list);
-            _memVaultCache.taxes = list;
+          if (sheets.TAXES?.length) {
+            setTaxes(sheets.TAXES);
+            _memVaultCache.taxes = sheets.TAXES;
           }
-          if (!cnt?.notModified && cnt?.parties) {
-            setContraBalances(cnt.parties);
-            _memVaultCache.contraBalances = cnt.parties;
+          if (sheets.GST_SUMMARY?.length) {
+            setGstData(sheets.GST_SUMMARY[0]);
+            _memVaultCache.gstData = sheets.GST_SUMMARY[0];
           }
-          if (!gst?.notModified && gst) {
-            setGstData(gst);
-            _memVaultCache.gstData = gst;
-          }
-          if (!tds?.notModified && tds) {
-            setTdsData(tds);
-            _memVaultCache.tdsData = tds;
+          if (sheets.TDS_SUMMARY?.length) {
+            setTdsData(sheets.TDS_SUMMARY[0]);
+            _memVaultCache.tdsData = sheets.TDS_SUMMARY[0];
           }
         }
 
