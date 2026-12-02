@@ -277,29 +277,16 @@ export default function BookOrderScreen({
     const code = client.CODE || client.UID || '';
     setClientCode(code);
 
-    // Web parity (handleCustomerSelectionChange): auto-select sender ONLY when
-    // contact.NAME === client.B2B_NAME AND contact.CODE === selected customer code.
-    // No fallback — Retail/MuscleX etc. clients that have contacts under their code
-    // but whose NAME doesn't match B2B_NAME must NOT auto-fill a sender.
-    const b2bName = client.B2B_NAME || '';
-    const matchingSender = b2bName ? contactsList.find(c => c.NAME === b2bName && c.CODE === code) : null;
-    if (matchingSender) {
-      setSelectedSender(matchingSender);
-      setSenderQuery(uppercaseText(matchingSender.NAME || ''));
-      if (matchingSender.PINCODE) setOriginPincodeInput(String(matchingSender.PINCODE));
-      if (matchingSender.CITY) setOriginCityInput(uppercaseText(matchingSender.CITY));
-      // A client with an auto-selected consignor goes directly to consignee.
-      focusInput(receiverInputRef);
-    } else {
-      setSelectedSender(null);
-      setSenderQuery('');
-      setOriginPincodeInput('');
-      setOriginCityInput('');
-      focusInput(senderInputRef);
-    }
+    // Autofill default product if client has PRODUCT
+    setProdName(client.PRODUCT || '');
 
-    // Contacts are scoped to the selected client. Do not carry a receiver from
-    // the previous client into a new booking.
+    // Reset sender
+    setSelectedSender(null);
+    setSenderQuery('');
+    setOriginPincodeInput('');
+    setOriginCityInput('');
+
+    // Reset receiver
     setSelectedReceiver(null);
     setReceiverQuery('');
     setDestCityInput('');
@@ -307,6 +294,35 @@ export default function BookOrderScreen({
     setSelectedCarrier('');
     setModeTemporarilyUnlocked(false);
     setUserMadeInitialModeChoice(false);
+
+    // New matching logic: check B2B2C_TYPE ('CONSIGNOR' or 'CONSIGNEE') and match strictly by B2B2C_CODE.
+    // No fallback to name, none/blank does not autofill.
+    const b2b2cType = (client.B2B2C_TYPE || '').toUpperCase().trim();
+    const b2b2cCode = (client.B2B2C_CODE || '').trim();
+
+    if (b2b2cCode && contactsList.length > 0) {
+      const contactDetails = contactsList.find(c => (c.UID || '') === b2b2cCode);
+      if (contactDetails) {
+        if (b2b2cType === 'CONSIGNOR') {
+          setSelectedSender(contactDetails);
+          setSenderQuery(uppercaseText(contactDetails.NAME || ''));
+          if (contactDetails.PINCODE) setOriginPincodeInput(String(contactDetails.PINCODE));
+          if (contactDetails.CITY) setOriginCityInput(uppercaseText(contactDetails.CITY));
+          focusInput(receiverInputRef);
+        } else if (b2b2cType === 'CONSIGNEE') {
+          setSelectedReceiver(contactDetails);
+          setReceiverQuery(uppercaseText(contactDetails.NAME || ''));
+          if (contactDetails.PINCODE) setDestPincodeInput(String(contactDetails.PINCODE));
+          if (contactDetails.CITY) setDestCityInput(uppercaseText(contactDetails.CITY));
+          if (contactDetails.CARRIER) setSelectedCarrier(String(contactDetails.CARRIER).trim());
+          focusInput(senderInputRef);
+        }
+      } else {
+        focusInput(senderInputRef);
+      }
+    } else {
+      focusInput(senderInputRef);
+    }
 
     // Web parity (handleCustomerSelectionChange): default mode = Express when not editing
     if (!editRef) {
@@ -525,6 +541,13 @@ export default function BookOrderScreen({
   const [flagCod, setFlagCod] = useState(false);
   const [flagFov, setFlagFov] = useState(false);
   const [flagSav, setFlagSav] = useState(false);
+
+  // Additional Options & Notification Checkboxes (Web parity: BookOrder.html)
+  const [optFrightZero, setOptFrightZero] = useState(true);
+  const [optConsignor, setOptConsignor] = useState(true);
+  const [optConsignee, setOptConsignee] = useState(false);
+  const [optClient, setOptClient] = useState(false);
+  const [optGroups, setOptGroups] = useState(true);
 
   // Inline E-Way Barcode Scanner State (attached below Product Table)
   const [ewayPermission, requestEwayPermission] = useCameraPermissions();
@@ -807,10 +830,12 @@ export default function BookOrderScreen({
       amt += p.AMOUNT || 0;
     });
     const modeObj = MODE_OPTIONS_LIST.find(m => m.code === selectedMode);
+    const selectedClientObj = clientsArray.find(c => (c.CODE || c.UID || '') === clientCode);
+    const respMinWt = (selectedClientObj?.RESP_MIN_WT || 'Y').toUpperCase().trim() !== 'N';
     // Match web updateSummaryDisplay(): MIN_WT applies whenever the
-    // consignment has a box OR product. It is zero only for an empty form.
+    // consignment has a box OR product and client respects min weight. It is zero only for an empty form.
     const hasConsignment = boxes.length > 0 || products.length > 0;
-    const minWt = hasConsignment && modeObj && modeObj.minWt ? parseFloat(modeObj.minWt) : 0;
+    const minWt = hasConsignment && respMinWt && modeObj && modeObj.minWt ? parseFloat(modeObj.minWt) : 0;
     const finalTotalChgWt = Math.max(chg, minWt);
     return {
       totalWgt: wgt,
@@ -819,7 +844,7 @@ export default function BookOrderScreen({
       boxCount: boxes.length,
       totalAmount: amt
     };
-  }, [boxes, products, selectedMode, MODE_OPTIONS_LIST]);
+  }, [boxes, products, selectedMode, MODE_OPTIONS_LIST, clientCode, clientsArray]);
 
   // Exact Web Helper Table & Rate Lookup — now delegated to the SHARED engine
   // (GENIE_WEB/GENIE_REACT utils/calculations.js getHelperTableData + calculateFreight)
@@ -1186,8 +1211,15 @@ export default function BookOrderScreen({
       setFlagPcs(val);
     } else if (name === 'topay') {
       setFlagTopay(val);
+      if (val) {
+        setOptFrightZero(false);
+        setOptConsignee(true);
+      }
     } else if (name === 'cod') {
       setFlagCod(val);
+      if (val) {
+        setOptConsignee(true);
+      }
     } else if (name === 'fov') {
       setFlagFov(val);
     } else if (name === 'sav' || name === 'keep') {
@@ -1275,7 +1307,18 @@ export default function BookOrderScreen({
       AMOUNT: p.AMOUNT || 0,
       EWAY_IF: p.EWAY_IF || ''
     }));
-    return { order, multibox, products: productsMapped };
+    return {
+      order,
+      multibox,
+      products: productsMapped,
+      notify: {
+        fright_zero: optFrightZero,
+        client: optClient,
+        groups: optGroups,
+        consignor: optConsignor,
+        consignee: optConsignee,
+      },
+    };
   };
 
   // Reset after booking (Web: resetForNextBooking — SAV preserves customer/consignor/consignee/carrier)
@@ -1284,6 +1327,8 @@ export default function BookOrderScreen({
     const dox = flagDox;
     setBoxes([]);
     setProducts([]);
+    const currentClient = clientsArray.find(c => (c.CODE || c.UID || '') === clientCode);
+    if (currentClient?.PRODUCT) setProdName(currentClient.PRODUCT);
     setAwbNumber('');
     setAwbHint(null);
     setFlagCod(false);
@@ -1614,6 +1659,36 @@ export default function BookOrderScreen({
       return;
     }
     const payload = buildBookingPayload();
+    if (!editRef && activeClient) {
+      const c = activeClient;
+      const masterStatus = String(c.STATUS || 'ACTIVE').trim().toUpperCase();
+      if (['BLOCKED', 'INACTIVE', 'DISCONTINUED', 'DELETED'].includes(masterStatus)) {
+        showBookingMessage(`Account '${c.CODE}' is ${masterStatus}. New order booking is disabled.`, 'error', 6000);
+        return;
+      }
+      if (String(c['20_DAYS_LIMIT'] || 'N').trim().toUpperCase() === 'Y' && Number(c.OLDEST_UNPAID_DAYS || 0) > 20) {
+        showBookingMessage(`20-Days Limit Exceeded: Oldest unpaid bill is ${c.OLDEST_UNPAID_DAYS} days old.`, 'error', 6000);
+        return;
+      }
+      const unpaidLimit = parseInt(c.UNPAID_BILL_LIMIT || 0, 10);
+      const unpaidCount = parseInt(c.UNPAID_BILLS_COUNT || 0, 10);
+      if (unpaidLimit > 0 && unpaidCount >= unpaidLimit) {
+        showBookingMessage(`Unpaid Bill Limit Reached: ${unpaidCount} open bill(s) / Limit ${unpaidLimit}.`, 'error', 6000);
+        return;
+      }
+      const creditLimit = parseFloat(c.CREDIT_LIMIT || 0);
+      const crossAllowed = ['yes', 'y'].includes(String(c.CROSS_LIMIT || '').trim().toLowerCase());
+      const exposure = parseFloat(c.USED_LIMIT || 0) + parseFloat(payload?.order?.TOTAL || 0);
+      if (creditLimit > 0 && !crossAllowed && exposure > creditLimit) {
+        showBookingMessage(`Credit Limit Crossed: Exposure ₹${exposure.toLocaleString('en-IN')} exceeds Limit ₹${creditLimit.toLocaleString('en-IN')}.`, 'error', 6000);
+        return;
+      }
+      if (c.LOCK_STATUS && c.LOCK_STATUS !== 'ACTIVE') {
+        const reason = (Array.isArray(c.LOCK_REASONS) && c.LOCK_REASONS[0]) || `Booking locked (${c.LOCK_STATUS}).`;
+        showBookingMessage(reason, 'error', 6000);
+        return;
+      }
+    }
     if (editRef) {
       payload.order.REFERENCE = editRef;
       payload.deleteMultibox = true;
@@ -1696,6 +1771,7 @@ export default function BookOrderScreen({
     setOriginPincodeInput('');
     setBoxes([]);
     setProducts([]);
+    setProdName('');
     setAwbNumber('');
     setAwbHint(null);
     setFlagCod(false);
@@ -2671,6 +2747,22 @@ export default function BookOrderScreen({
             loading={bookingLoading}
             onPress={handleSubmit}
             style={{ flex: 2 }}
+          />
+        </View>
+
+        <View style={{ gap: 8, marginTop: 12 }}>
+          <PaymentSegmentedToggle
+            options={[
+              { key: 'fright_zero', label: 'FrightZero', value: optFrightZero, disabled: false, onChange: setOptFrightZero },
+              { key: 'consignor', label: 'Consignor', value: optConsignor, disabled: false, onChange: setOptConsignor },
+              { key: 'consignee', label: 'Consignee', value: optConsignee, disabled: false, onChange: setOptConsignee },
+            ]}
+          />
+          <PaymentSegmentedToggle
+            options={[
+              { key: 'client', label: 'Client', value: optClient, disabled: false, onChange: setOptClient },
+              { key: 'groups', label: 'Groups', value: optGroups, disabled: false, onChange: setOptGroups },
+            ]}
           />
         </View>
       </Tray>
