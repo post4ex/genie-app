@@ -41,6 +41,13 @@ const B2B_TYPE_OPTIONS = ['CLIENT', 'VENDOR', 'SUPPLIER'];
 const B2B_STATUS_OPTIONS = ['ACTIVE', 'BLOCKED', 'QUOTED', 'INACTIVE'];
 const B2B_RATE_LIST_OPTIONS = ['STANDARD', 'DYNAMIC', 'SIMPLIFIED'];
 const B2B_SUBSCRIPTION_OPTIONS = ['BASIC', 'STANDARD', 'PREMIUM', 'ENTERPRISE'];
+const B2B_ZONE_FIELDS = {
+  1: ['CODE', 'BRANCH', 'B2B_NAME', 'B2B_TYPE', 'STATUS', 'RATE_LIST', 'RESP_MIN_WT', '20_DAYS_LIMIT'],
+  2: ['MOBILE_NUMBER', 'EMAIL', 'B2B_ADDRESS', 'B2B_LANDMARK', 'B2B_PINCODE', 'B2B_CITY', 'B2B_STATE', 'CODE_STATE', 'WP_ALERTS', 'WP_GROUP'],
+  3: ['GST_CODE', 'GSTIN', 'PAN', 'AADHAAR', 'GST_INC'],
+  4: ['BILL_CYCLE', 'SUBSCRIPTION_TYPE', 'CREDIT_LIMIT', 'MAX_USERS_ALLOWED', 'MAX_LOGINS_PER_USER', 'UNPAID_BILL_LIMIT', 'FUEL_CHARGES', 'DEV_CHARGES', 'PCT_TOPAY_IF', 'PCT_COD_IF', 'PCT_FOV_IF', 'AWB_CHARGES', 'PACKING_CHARGES', 'CLEARING_CHG', 'EWAY_IF', 'WEIGHT_CHANGE'],
+};
+
 const B2B_BILL_CYCLE_OPTIONS = [
   { value: 'D', label: 'Daily (D)' },
   { value: 'W', label: 'Weekly (W)' },
@@ -56,8 +63,17 @@ const FULL_WIDTH_FIELDS = [
   'LOGO_URL_GDRIVE', 'LOGO_URL_POSTIMG', 'OPEN_BRANCHES', 'STATE_CODE',
 ];
 const GST_INC_OPTIONS = [
-  { value: 'N', label: 'No (Exclusive)' },
-  { value: 'Y', label: 'Yes (Inclusive)' },
+  { value: 'E', label: 'Exclusive (Tax Added)' },
+  { value: 'I', label: 'Inclusive (Rates Include Tax)' },
+  { value: 'N', label: 'None (No GST / 0%)' },
+];
+const RESP_MIN_WT_OPTIONS = [
+  { value: 'Y', label: 'Yes (Respect Mode Min Wt)' },
+  { value: 'N', label: 'No (Actual Weight Only)' },
+];
+const LIMIT_20_DAYS_OPTIONS = [
+  { value: 'Y', label: 'Yes (20 Days Limit Enforced)' },
+  { value: 'N', label: 'No (No 20 Days Limit)' },
 ];
 const PERCENT_FIELDS = ['FUEL_CHARGES', 'DEV_CHARGES', 'PCT_TOPAY_IF', 'PCT_COD_IF', 'PCT_FOV_IF'];
 const STATIC_WEIGHTS = ['0.5', '0.5A'];
@@ -389,6 +405,10 @@ export default function AdminScreen({
   const [query, setQuery] = useState('');
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [savingZone, setSavingZone] = useState(null);
+  const [wpGroups, setWpGroups] = useState([]);
+  const [wpGroupsLoading, setWpGroupsLoading] = useState(false);
+  const [wpGroupsStatus, setWpGroupsStatus] = useState('');
   const [message, setMessage] = useState('');
   const [form, setForm] = useState({});
   const [showForm, setShowForm] = useState(false);
@@ -689,6 +709,103 @@ export default function AdminScreen({
     return otpGate.open(otpType, identifier, label);
   };
 
+  const normalizeB2bForm = (source) => {
+    const b2bRecord = { ...source };
+    ['CODE', 'BRANCH', 'GSTIN', 'PAN', 'CODE_STATE'].forEach(f => {
+      if (b2bRecord[f]) b2bRecord[f] = String(b2bRecord[f]).trim().toUpperCase();
+    });
+    ['B2B_NAME', 'B2B_ADDRESS', 'B2B_LANDMARK', 'B2B_CITY', 'B2B_STATE'].forEach(f => {
+      if (b2bRecord[f]) b2bRecord[f] = InputValidator.titleCase(String(b2bRecord[f]).trim());
+    });
+    const cc = (b2bRecord.MOBILE_CC || '91').trim();
+    const num = (b2bRecord.MOBILE_NUM || b2bRecord.MOBILE_NUMBER || '').trim();
+    b2bRecord.MOBILE_NUMBER = num ? `${cc}${num.replace(/^91/, '')}` : '';
+    delete b2bRecord.MOBILE_CC;
+    delete b2bRecord.MOBILE_NUM;
+    PERCENT_FIELDS.forEach(f => {
+      if (b2bRecord[f] !== undefined && b2bRecord[f] !== null && b2bRecord[f] !== '') {
+        b2bRecord[f] = parseFloat(b2bRecord[f]) / 100;
+      } else {
+        b2bRecord[f] = 0.0;
+      }
+    });
+    ['CREDIT_LIMIT', 'CLEARING_CHG', 'AWB_CHARGES', 'PACKING_CHARGES', 'WEIGHT_CHANGE', 'EWAY_IF', 'UNPAID_BILL_LIMIT'].forEach(field => {
+      if (b2bRecord[field] !== undefined && b2bRecord[field] !== '') b2bRecord[field] = Number(b2bRecord[field]) || 0;
+    });
+    ['MAX_USERS_ALLOWED', 'MAX_LOGINS_PER_USER'].forEach(field => {
+      if (b2bRecord[field] !== undefined && b2bRecord[field] !== '') b2bRecord[field] = parseInt(b2bRecord[field], 10) || 1;
+    });
+    b2bRecord.WP_ALERTS = typeof b2bRecord.WP_ALERTS === 'string'
+      ? b2bRecord.WP_ALERTS.split(',').map(s => s.trim()).filter(Boolean)
+      : (Array.isArray(b2bRecord.WP_ALERTS) ? b2bRecord.WP_ALERTS : []);
+    b2bRecord.WP_GROUP = Array.isArray(b2bRecord.WP_GROUP) ? b2bRecord.WP_GROUP : [];
+    return b2bRecord;
+  };
+
+  const loadWpGroups = async () => {
+    setWpGroupsLoading(true);
+    setWpGroupsStatus('Loading...');
+    try {
+      const res = await apiCall('/api/wpGroups', {}, 'GET');
+      const list = Array.isArray(res?.groups) ? res.groups : [];
+      setWpGroups(list);
+      setWpGroupsStatus(list.length ? `${list.length} groups loaded` : 'No groups found');
+    } catch (e) {
+      setWpGroupsStatus(e.message || 'Failed to load groups');
+    } finally {
+      setWpGroupsLoading(false);
+    }
+  };
+
+  const toggleWpGroup = (gid) => {
+    setForm(c => {
+      const cur = Array.isArray(c.WP_GROUP) ? c.WP_GROUP : [];
+      const next = cur.includes(gid) ? cur.filter(x => x !== gid) : [...cur, gid];
+      return { ...c, WP_GROUP: next };
+    });
+  };
+
+  const saveB2bSection = async (zoneNumber, zoneLabel) => {
+    if (!selected || activeTile !== 'clients') return;
+    const fieldList = B2B_ZONE_FIELDS[zoneNumber] || [];
+    if (!fieldList.length) return;
+    setSavingZone(zoneNumber); setMessage('');
+    try {
+      const normalized = normalizeB2bForm(form);
+      const sectionRecord = {
+        CODE: selected.CODE,
+        BRANCH: selected.BRANCH || '',
+        STATUS: selected.STATUS || 'ACTIVE',
+        RATE_LIST: selected.RATE_LIST || 'STANDARD',
+      };
+      fieldList.forEach(f => {
+        if (f !== 'CODE') sectionRecord[f] = normalized[f];
+      });
+      if (zoneNumber === 1 && (!String(sectionRecord.BRANCH || '').trim() || !String(sectionRecord.B2B_NAME || '').trim())) {
+        setMessage('Branch and B2B Name are required.');
+        setSavingZone(null);
+        return;
+      }
+      const validationErrors = FieldValidation.b2b({ ...selected, ...sectionRecord });
+      const sectionErrKey = Object.keys(validationErrors).find(k => fieldList.includes(k));
+      if (sectionErrKey) {
+        setMessage(validationErrors[sectionErrKey]);
+        setSavingZone(null);
+        return;
+      }
+      const writeToken = await getB2bWriteToken(selected.CODE, 'update_client');
+      const saved = await mutate('clients', sectionRecord, true, writeToken);
+      setMessage(`${zoneLabel} updated successfully.`);
+      await onRefresh?.();
+      await reload();
+      setSelected(saved);
+    } catch (error) {
+      setMessage(error.message);
+    } finally {
+      setSavingZone(null);
+    }
+  };
+
   const saveRecord = async () => {
     if (!activeTile || activeTile === 'registrations') return;
     if (activeTile === 'attendance' || activeTile === 'shifts') {
@@ -770,45 +887,7 @@ export default function AdminScreen({
       let record = { ...form };
       if (activeTile === 'holidays' && /^\d{4}-\d{2}-\d{2}$/.test(record.HOLIDAY_DATE || '')) record.HOLIDAY_DATE = new Date(`${record.HOLIDAY_DATE}T00:00:00Z`).getTime();
       if (activeTile === 'clients') {
-        let b2bRecord = { ...form };
-
-        // Uppercase code and tax fields
-        ['CODE', 'BRANCH', 'GSTIN', 'PAN', 'CODE_STATE'].forEach(f => {
-          if (b2bRecord[f]) b2bRecord[f] = String(b2bRecord[f]).trim().toUpperCase();
-        });
-        // Title-case names and addresses
-        ['B2B_NAME', 'B2B_ADDRESS', 'B2B_LANDMARK', 'B2B_CITY', 'B2B_STATE'].forEach(f => {
-          if (b2bRecord[f]) b2bRecord[f] = InputValidator.titleCase(String(b2bRecord[f]).trim());
-        });
-
-        // Mobile formatting
-        const cc = (b2bRecord.MOBILE_CC || '91').trim();
-        const num = (b2bRecord.MOBILE_NUM || b2bRecord.MOBILE_NUMBER || '').trim();
-        b2bRecord.MOBILE_NUMBER = num ? `${cc}${num.replace(/^91/, '')}` : '';
-        delete b2bRecord.MOBILE_CC;
-        delete b2bRecord.MOBILE_NUM;
-
-        // Convert natural percentages to decimals for backend storage
-        PERCENT_FIELDS.forEach(f => {
-          if (b2bRecord[f] !== undefined && b2bRecord[f] !== null && b2bRecord[f] !== '') {
-            b2bRecord[f] = parseFloat(b2bRecord[f]) / 100;
-          } else {
-            b2bRecord[f] = 0.0;
-          }
-        });
-
-        // Numerical sanitization
-        ['CREDIT_LIMIT', 'CLEARING_CHG', 'AWB_CHARGES', 'PACKING_CHARGES', 'WEIGHT_CHANGE', 'EWAY_IF'].forEach(field => {
-          if (b2bRecord[field] !== undefined && b2bRecord[field] !== '') b2bRecord[field] = Number(b2bRecord[field]) || 0;
-        });
-        ['MAX_USERS_ALLOWED', 'MAX_LOGINS_PER_USER'].forEach(field => {
-          if (b2bRecord[field] !== undefined && b2bRecord[field] !== '') b2bRecord[field] = parseInt(b2bRecord[field], 10) || 1;
-        });
-
-        b2bRecord.WP_ALERTS = typeof b2bRecord.WP_ALERTS === 'string'
-          ? b2bRecord.WP_ALERTS.split(',').map(s => s.trim()).filter(Boolean)
-          : (Array.isArray(b2bRecord.WP_ALERTS) ? b2bRecord.WP_ALERTS : []);
-        b2bRecord.WP_GROUP = Array.isArray(b2bRecord.WP_GROUP) ? b2bRecord.WP_GROUP : [];
+        const b2bRecord = normalizeB2bForm(form);
 
         // Validate with FieldValidation.b2b
         const validationErrors = FieldValidation.b2b(b2bRecord);
@@ -1180,7 +1259,10 @@ export default function AdminScreen({
         next.CREDIT_LIMIT = '0';
         next.MAX_USERS_ALLOWED = '1';
         next.MAX_LOGINS_PER_USER = '1';
-        next.GST_INC = 'N';
+        next.UNPAID_BILL_LIMIT = '0';
+        next.GST_INC = 'E';
+        next.RESP_MIN_WT = 'Y';
+        next['20_DAYS_LIMIT'] = 'Y';
         next.BILL_CYCLE = 'M';
         next.B2B_TYPE = 'CLIENT';
         next.STATUS = 'ACTIVE';
@@ -1538,6 +1620,8 @@ export default function AdminScreen({
             <View style={styles.clientGridItem}><Text style={styles.detailKey}>B2B Type</Text><Text style={styles.detailValue}>{c.B2B_TYPE || 'CLIENT'}</Text></View>
             <View style={styles.clientGridItem}><Text style={styles.detailKey}>Status</Text><Text style={styles.detailValue}>{c.STATUS || 'ACTIVE'}</Text></View>
             <View style={styles.clientGridItem}><Text style={styles.detailKey}>Rate List Type</Text><Text style={styles.detailValue}>{c.RATE_LIST || 'STANDARD'}</Text></View>
+            <View style={styles.clientGridItem}><Text style={styles.detailKey}>Mode Min Weight</Text><Text style={styles.detailValue}>{c.RESP_MIN_WT === 'N' ? 'No (Disabled)' : 'Yes (Enforced)'}</Text></View>
+            <View style={styles.clientGridItem}><Text style={styles.detailKey}>20 Days Limit</Text><Text style={styles.detailValue}>{c['20_DAYS_LIMIT'] === 'N' ? 'No (Disabled)' : 'Yes (Enforced)'}</Text></View>
           </View>
         </View>
 
@@ -1563,6 +1647,14 @@ export default function AdminScreen({
             <View style={styles.clientGridItem}><Text style={styles.detailKey}>City / State</Text><Text style={styles.detailValue}>{c.B2B_CITY || '—'}, {c.B2B_STATE || '—'} ({c.CODE_STATE || '—'})</Text></View>
           </View>
           <View style={[styles.detailPair, { marginTop: 6 }]}><Text style={styles.detailKey}>WP Alerts</Text><Text style={styles.detailValue}>{Array.isArray(c.WP_ALERTS) && c.WP_ALERTS.length ? c.WP_ALERTS.join(', ') : (c.WP_ALERTS || '—')}</Text></View>
+          <View style={[styles.detailPair, { marginTop: 6 }]}>
+            <Text style={styles.detailKey}>WP Groups</Text>
+            <Text style={styles.detailValue}>
+              {Array.isArray(c.WP_GROUP) && c.WP_GROUP.length
+                ? c.WP_GROUP.map(id => wpGroups.find(g => g.id === id)?.name || id).join(', ')
+                : '—'}
+            </Text>
+          </View>
         </View>
 
         {/* ZONE 3: Statutory & GST Compliance */}
@@ -1583,7 +1675,7 @@ export default function AdminScreen({
             <View style={styles.clientGridItem}><Text style={styles.detailKey}>GSTIN</Text><Text style={styles.detailValue}>{c.GSTIN || '—'}</Text></View>
             <View style={styles.clientGridItem}><Text style={styles.detailKey}>PAN</Text><Text style={styles.detailValue}>{c.PAN || '—'}</Text></View>
             <View style={styles.clientGridItem}><Text style={styles.detailKey}>Aadhaar</Text><Text style={styles.detailValue}>{c.AADHAAR || '—'}</Text></View>
-            <View style={styles.clientGridItem}><Text style={styles.detailKey}>GST Included</Text><Text style={styles.detailValue}>{c.GST_INC === 'Y' ? 'Yes (Inclusive)' : 'No (Exclusive)'}</Text></View>
+            <View style={styles.clientGridItem}><Text style={styles.detailKey}>GST Pricing Rule</Text><Text style={styles.detailValue}>{c.GST_INC === 'I' || c.GST_INC === 'Y' ? 'Inclusive (Rates Include Tax)' : c.GST_INC === 'N' ? 'None (No GST / 0%)' : 'Exclusive (Tax Added)'}</Text></View>
           </View>
         </View>
 
@@ -1604,6 +1696,7 @@ export default function AdminScreen({
             <View style={styles.clientGridItem}><Text style={styles.detailKey}>Bill Cycle</Text><Text style={styles.detailValue}>{billCycleLabel}</Text></View>
             <View style={styles.clientGridItem}><Text style={styles.detailKey}>Subscription</Text><Text style={styles.detailValue}>{c.SUBSCRIPTION_TYPE || 'BASIC'}</Text></View>
             <View style={styles.clientGridItem}><Text style={styles.detailKey}>Credit Limit</Text><Text style={styles.detailValue}>₹{Number(c.CREDIT_LIMIT || 0).toLocaleString()}</Text></View>
+            <View style={styles.clientGridItem}><Text style={styles.detailKey}>Unpaid Bill Limit</Text><Text style={styles.detailValue}>{c.UNPAID_BILL_LIMIT ?? 0}</Text></View>
             <View style={styles.clientGridItem}><Text style={styles.detailKey}>Users / Logins</Text><Text style={styles.detailValue}>{c.MAX_USERS_ALLOWED || 1} users · {c.MAX_LOGINS_PER_USER || 1} logins</Text></View>
           </View>
 
@@ -1729,6 +1822,31 @@ export default function AdminScreen({
                 />
               </View>
             </View>
+
+            <View style={styles.field}>
+              <Dropdown
+                label="Respect Mode Min Weight"
+                value={form.RESP_MIN_WT || 'Y'}
+                options={RESP_MIN_WT_OPTIONS}
+                onChange={v => setForm(c => ({ ...c, RESP_MIN_WT: v }))}
+              />
+            </View>
+
+            <View style={styles.field}>
+              <Dropdown
+                label="20 Days Limit"
+                value={form['20_DAYS_LIMIT'] || 'Y'}
+                options={LIMIT_20_DAYS_OPTIONS}
+                onChange={v => setForm(c => ({ ...c, '20_DAYS_LIMIT': v }))}
+              />
+            </View>
+            {selected && (
+              <View style={styles.zoneFooterRow}>
+                <Button variant="secondary" size="sm" icon="check" loading={savingZone === 1} disabled={saving || savingZone !== null} onPress={() => saveB2bSection(1, 'Zone 1')}>
+                  Update Zone 1
+                </Button>
+              </View>
+            )}
           </View>
 
           {/* ZONE 2: Address, Contact & Alerts */}
@@ -1861,6 +1979,52 @@ export default function AdminScreen({
                 placeholder="91-9876543210, 91-9123456789"
               />
             </View>
+            <View style={styles.field}>
+              <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 6 }}>
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                  <Text style={[styles.fieldLabel, { marginBottom: 0 }]}>WP Groups</Text>
+                  {!!wpGroupsStatus && <Text style={{ fontSize: 11, color: '#64748b' }}>{wpGroupsStatus}</Text>}
+                </View>
+                <Button variant="secondary" size="xs" icon="rotate" loading={wpGroupsLoading} onPress={loadWpGroups}>
+                  {wpGroups.length ? 'Refresh Groups' : 'Load Groups'}
+                </Button>
+              </View>
+              {(() => {
+                const selectedIds = Array.isArray(form.WP_GROUP) ? form.WP_GROUP : [];
+                const merged = [
+                  ...wpGroups,
+                  ...selectedIds.filter(id => !wpGroups.some(g => g.id === id)).map(id => ({ id, name: id })),
+                ];
+                if (!merged.length) {
+                  return <Text style={{ fontSize: 12, color: '#94a3b8' }}>Tap "Load Groups" to fetch WhatsApp groups.</Text>;
+                }
+                return (
+                  <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
+                    {merged.map(g => {
+                      const active = selectedIds.includes(g.id);
+                      return (
+                        <Button
+                          key={g.id}
+                          variant={active ? 'primary' : 'secondary'}
+                          size="xs"
+                          icon={active ? 'check' : undefined}
+                          onPress={() => toggleWpGroup(g.id)}
+                        >
+                          {g.name}
+                        </Button>
+                      );
+                    })}
+                  </View>
+                );
+              })()}
+            </View>
+            {selected && (
+              <View style={styles.zoneFooterRow}>
+                <Button variant="secondary" size="sm" icon="check" loading={savingZone === 2} disabled={saving || savingZone !== null} onPress={() => saveB2bSection(2, 'Zone 2')}>
+                  Update Zone 2
+                </Button>
+              </View>
+            )}
           </View>
 
           {/* ZONE 3: Statutory & GST Compliance */}
@@ -1929,12 +2093,19 @@ export default function AdminScreen({
 
             <View style={styles.field}>
               <Dropdown
-                label="GST Included?"
-                value={form.GST_INC || 'N'}
+                label="GST Pricing Rule"
+                value={form.GST_INC || 'E'}
                 options={GST_INC_OPTIONS}
                 onChange={v => setForm(c => ({ ...c, GST_INC: v }))}
               />
             </View>
+            {selected && (
+              <View style={styles.zoneFooterRow}>
+                <Button variant="secondary" size="sm" icon="check" loading={savingZone === 3} disabled={saving || savingZone !== null} onPress={() => saveB2bSection(3, 'Zone 3')}>
+                  Update Zone 3
+                </Button>
+              </View>
+            )}
           </View>
 
           {/* ZONE 4: Commercials, Limits & Ledger Binding */}
@@ -1998,6 +2169,19 @@ export default function AdminScreen({
                   value={String(form.MAX_LOGINS_PER_USER ?? '1')}
                   onChangeText={val => setForm(c => ({ ...c, MAX_LOGINS_PER_USER: val }))}
                   placeholder="1"
+                  keyboardType="numeric"
+                />
+              </View>
+            </View>
+
+            <View style={styles.formRow2}>
+              <View style={styles.formCol}>
+                <Text style={styles.fieldLabel}>Unpaid Bill Limit (0, 1, 2...)</Text>
+                <TextInput
+                  style={styles.input}
+                  value={String(form.UNPAID_BILL_LIMIT ?? '0')}
+                  onChangeText={val => setForm(c => ({ ...c, UNPAID_BILL_LIMIT: val }))}
+                  placeholder="0"
                   keyboardType="numeric"
                 />
               </View>
@@ -2116,6 +2300,13 @@ export default function AdminScreen({
                 />
               </View>
             </View>
+            {selected && (
+              <View style={styles.zoneFooterRow}>
+                <Button variant="secondary" size="sm" icon="check" loading={savingZone === 4} disabled={saving || savingZone !== null} onPress={() => saveB2bSection(4, 'Zone 4')}>
+                  Update Zone 4
+                </Button>
+              </View>
+            )}
           </View>
 
           {/* Form Action Buttons */}
@@ -2128,16 +2319,17 @@ export default function AdminScreen({
                 if (!selected) setMobileDetailVisible(false);
               }}
             >
-              Cancel
+              {selected ? 'Close' : 'Cancel'}
             </Button>
             <Button
               variant="primary"
               size="md"
               icon="check"
               loading={saving}
+              disabled={saving || savingZone !== null}
               onPress={saveRecord}
             >
-              {selected ? 'Update Customer' : 'Save Customer'}
+              {selected ? 'Update All' : 'Save Customer'}
             </Button>
           </View>
         </ScrollView>
@@ -4915,6 +5107,14 @@ const styles = StyleSheet.create({
     borderBottomColor: '#f1f5f9',
     paddingBottom: 8,
     marginBottom: 10,
+  },
+  zoneFooterRow: {
+    flexDirection: 'row',
+    justifyContent: 'flex-end',
+    marginTop: 10,
+    paddingTop: 10,
+    borderTopWidth: 1,
+    borderTopColor: '#f1f5f9',
   },
   zoneTitleWrap: {
     flexDirection: 'row',
