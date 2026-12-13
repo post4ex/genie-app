@@ -63,13 +63,15 @@ export async function configureNativeNotifications() {
     }
     permissionGranted = status === 'granted';
 
-    if (Platform.OS === 'android') {
-      await Notifications.setNotificationChannelAsync('genie-updates', {
-        name: 'Genie updates',
-        importance: Notifications.AndroidImportance.DEFAULT,
-        vibrationPattern: [0, 200, 100, 200],
-        lightColor: '#9C2007',
-      });
+    if (Platform.OS === 'android' && typeof Notifications.setNotificationChannelAsync === 'function') {
+      try {
+        await Notifications.setNotificationChannelAsync('genie-updates', {
+          name: 'Genie updates',
+          importance: Notifications.AndroidImportance?.DEFAULT ?? 3,
+        });
+      } catch (_) {
+        // Expo Go on some Android/ChromeOS builds rejects channel creation; keep permissions intact.
+      }
     }
   } catch (error) {
     configured = false;

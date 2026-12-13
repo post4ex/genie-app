@@ -6,7 +6,7 @@ export function calculateFreight(transportType, rate, addRate, weightCeiling, we
     if (transportType === 'E' || transportType === 'P') {
         fright = !isNaN(addRate) ? rate + ((weightCeiling * 2) - 1) * addRate : rate;
     } else {
-        fright = (!isNaN(addRate) && !isNaN(weightZone))
+        fright = (!isNaN(addRate) && !isNaN(weightZone) && weightCeiling >= weightZone)
             ? rate + ((weightCeiling - weightZone) * addRate)
             : weightCeiling * rate;
     }
@@ -17,7 +17,9 @@ export function getHelperTableData(chgWt, selectedCustomerDetails, transportType
     let weightCeiling = 0;
     const weightChange = parseFloat(selectedCustomerDetails.WEIGHT_CHANGE);
 
-    if (!isNaN(weightChange) && chgWt <= weightChange) {
+    // 0.5 kg slab ceiling applies only to Express/Premium modes within WEIGHT_CHANGE limit.
+    // Non-express / cargo modes (Surface, Airline, etc.) always bill in full 1 kg steps.
+    if ((transportType === 'E' || transportType === 'P') && !isNaN(weightChange) && chgWt <= weightChange) {
         weightCeiling = Math.ceil(chgWt * 2) / 2;
     } else {
         weightCeiling = Math.ceil(chgWt);
@@ -34,6 +36,10 @@ export function getHelperTableData(chgWt, selectedCustomerDetails, transportType
                 if (weightCeiling >= threshold) calculatedZone = threshold;
                 else break;
             }
+            // Fallback to lowest slab threshold if below minimum (e.g. Surface < 3kg)
+            if (calculatedZone === 0) {
+                calculatedZone = zoneThresholds[0];
+            }
             weightZone = calculatedZone;
         }
     }
@@ -46,7 +52,25 @@ export function getHelperTableData(chgWt, selectedCustomerDetails, transportType
 
     let rate = '---', addRate = '---';
     if (rateUid !== '---' && receiverZone && ratesData) {
-        const rateRow = ratesData[rateUid];
+        let rateRow = ratesData[rateUid];
+        // If not found in ratesData, fallback to lowest available slab for this client & mode
+        if (!rateRow && typeof ratesData === 'object') {
+            const prefix = customerCode + transportType;
+            const matchingKeys = Object.keys(ratesData).filter(k => k.startsWith(prefix) && !k.endsWith('A'));
+            if (matchingKeys.length > 0) {
+                matchingKeys.sort((a, b) => {
+                    const wtA = parseFloat(a.slice(prefix.length)) || 0;
+                    const wtB = parseFloat(b.slice(prefix.length)) || 0;
+                    return wtA - wtB;
+                });
+                const lowestKey = matchingKeys[0];
+                if (lowestKey && ratesData[lowestKey]) {
+                    rateRow = ratesData[lowestKey];
+                    rateUid = lowestKey;
+                    weightZone = parseFloat(lowestKey.slice(prefix.length)) || weightZone;
+                }
+            }
+        }
         if (rateRow && rateRow[receiverZone]) rate = rateRow[receiverZone];
         const addRateRow = ratesData[rateUid + 'A'];
         if (addRateRow && addRateRow[receiverZone]) addRate = addRateRow[receiverZone];
@@ -102,7 +126,9 @@ export function calculateAllCharges(frightValue, summaryTotals, selectedCustomer
         }
     }
 
-    if (selectedCustomerDetails.GST_INC === 'Y') {
+    const gstInc = (selectedCustomerDetails.GST_INC || 'E').toUpperCase().trim();
+
+    if (gstInc === 'I' || gstInc === 'Y') {
         taxableAmount = subtotal;
         if (isWithinState) {
             const totalTax = taxableAmount / 1.18 * 0.18;
@@ -110,6 +136,10 @@ export function calculateAllCharges(frightValue, summaryTotals, selectedCustomer
         } else {
             igst = taxableAmount / 1.18 * 0.18;
         }
+        total = taxableAmount;
+    } else if (gstInc === 'N') {
+        taxableAmount = subtotal;
+        sgst = cgst = igst = 0;
         total = taxableAmount;
     } else {
         taxableAmount = subtotal;

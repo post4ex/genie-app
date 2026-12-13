@@ -32,6 +32,7 @@ function Tray({
   right = null,
   actionTray = null,
   bottomLeft = null,
+  topRight = null,
   style,
   headerStyle,
   titleStyle,
@@ -53,6 +54,7 @@ function Tray({
           ) : null}
           <GradientText colors={colors} style={[styles.floatingChipText, titleStyle]}>{title}</GradientText>
         </View>
+        {topRight ? <View style={styles.floatingTopRight}>{topRight}</View> : null}
         {/* Floating trays put actions in a dedicated full-width row below the
             title chip. Keeping this in normal flow prevents action icons from
             colliding with the title on narrow screens. */}
@@ -158,6 +160,7 @@ const styles = StyleSheet.create({
     zIndex: 1,
   },
   floatingBottomLeft: { position: 'absolute', bottom: -13, left: 14, zIndex: 2 },
+  floatingTopRight: { position: 'absolute', top: -13, right: 14, zIndex: 2 },
 });
 
 export default React.memo(Tray);

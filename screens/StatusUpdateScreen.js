@@ -26,6 +26,9 @@ import { GradientGlyph, GradientIcon } from '../components/icons';
 import { useToast } from '../components/Toast';
 import UpdateStatusModal from '../components/UpdateStatusModal';
 import AssignCarrierModal from '../components/AssignCarrierModal';
+import AssignGlobalModal from '../components/AssignGlobalModal';
+import { fmtDate } from '../utils/formatIST';
+import { isGlobalShipmentOrder } from '../utils/intl-order';
 
 // Brand page accent (modal BRAND parity) + success green for the recent tray.
 const PAGE_GRAD = ['#9C2007', '#f59e0b'];
@@ -82,6 +85,13 @@ const VIEW_MODES = [
   { key: 'manifest', label: 'Manifest', icon: 'file-document-multiple' },
 ];
 
+// Scope switch inside Assign mode — domestic (Assign Carrier) vs international
+// (Assign Global) legs. Web has one tile each; here they share the Assign tab.
+const ASSIGN_SCOPES = [
+  { key: 'domestic', label: 'Domestic', icon: 'truck-check' },
+  { key: 'global', label: 'Global', icon: 'earth' },
+];
+
 function timeAgo(ts) {
   const s = Math.max(1, Math.floor((Date.now() - ts) / 1000));
   if (s < 60) return 'just now';
@@ -114,6 +124,63 @@ const checkIsNoAwb = (o, shipmentsMap = {}) => {
   const awb = getAwbNumber(o, shipmentsMap);
   return !awb || ['', '0', 'na', 'n/a', 'null', 'undefined', 'pending', 'no awb', 'no_awb', 'none', '—'].includes(awb.toLowerCase());
 };
+
+// ── Assign Carrier list row — web `#ac-list li` parity ──────────────────────
+// AWB is the title (or "No AWB"), then consignor → consignee, then
+// "Ref: REF | date" and the carrier. Rows missing carrier/AWB (and not yet
+// delivered) get the amber incomplete highlight.
+function AssignRow({ order, b2b2cMap, shipmentsMap, onPress }) {
+  const awb = getAwbNumber(order, shipmentsMap);
+  const carrier = getCarrier(order, shipmentsMap);
+  const consignor = b2b2cMap[order?.CONSIGNOR]?.NAME || order?.CONSIGNOR || 'Unknown';
+  const consignee = b2b2cMap[order?.CONSIGNEE]?.NAME || order?.CONSIGNEE || 'Unknown';
+  const state = getOrderState(order, shipmentsMap);
+  const delivered = state === 'delivered' || state === 'likelydelivered';
+  const incomplete = (!carrier || !awb) && !delivered;
+
+  return (
+    <View style={incomplete ? styles.assignRowIncomplete : null}>
+      <ListItem
+        title={awb || 'No AWB'}
+        subtitle={[
+          `${consignor} → ${consignee}`,
+          `Ref: ${order?.REFERENCE || '—'} | ${order?.ORDER_DATE ? fmtDate(order.ORDER_DATE) : '—'}`,
+          carrier || 'No Carrier',
+        ]}
+        onPress={onPress}
+      />
+    </View>
+  );
+}
+
+// ── Assign Global list row — web `ag-list li` parity ────────────────────────
+// INTL_AWB drives completion (the domestic AWB is only the nearby-airport
+// leg), amber highlight while the intl leg is unbooked.
+function AssignGlobalRow({ order, b2b2cMap, onPress }) {
+  const cneeObj = b2b2cMap[order?.CONSIGNEE] || {};
+  const consignor = b2b2cMap[order?.CONSIGNOR]?.NAME || order?.CONSIGNOR || 'Unknown';
+  const consignee = cneeObj.NAME || order?.CONSIGNEE || 'Unknown';
+  const intlAwb = String(order?.INTL_AWB || '').trim();
+  const incomplete = !intlAwb;
+  const legLine = (order?.INTL_CARRIER || order?.AWB_NUMBER)
+    ? `Domestic: ${order?.CARRIER || '-'} / ${order?.AWB_NUMBER || '-'}${order?.INTL_CARRIER ? ` · Intl: ${order.INTL_CARRIER}` : ''}`
+    : '';
+
+  return (
+    <View style={incomplete ? styles.assignRowIncomplete : null}>
+      <ListItem
+        title={`${intlAwb || 'Pending'} - ${order?.CODE || ''}`}
+        subtitle={[
+          legLine,
+          `${consignor} → ${consignee} - ${cneeObj?.COUNTRY || order?.DEST_CITY || order?.ZONE || ''}`,
+          `Ref: ${order?.REFERENCE || '—'} | ${order?.ORDER_DATE ? fmtDate(order.ORDER_DATE) : '—'}`,
+          `${order?.CHG_WT || order?.WEIGHT || 0} kg`,
+        ].filter(Boolean)}
+        onPress={onPress}
+      />
+    </View>
+  );
+}
 
 // ── List row — identical to the Orders page (WebShipmentListItem) ────────────
 function StatusRow({ order, b2b2cMap, modesMap, shipmentsMap, isAssignMode, onPress }) {
@@ -155,13 +222,17 @@ function StatusRow({ order, b2b2cMap, modesMap, shipmentsMap, isAssignMode, onPr
 export default function StatusUpdateScreen({
   orders = [], token = '', apiBase = '', role = 'STAFF', onRefresh,
   b2b2cMap = {}, carriersMap = {}, modesMap = {}, shipmentsMap = {},
+  productsMap = {}, multiboxMap = {},
   onBackHome = null,
 }) {
   const [viewMode, setViewMode] = useState('assign'); // 'assign' | 'docket' | 'runsheet' | 'manifest'
   const modeCfg = VIEW_MODES.find((m) => m.key === viewMode) || VIEW_MODES[0];
+  const [assignScope, setAssignScope] = useState('domestic'); // 'domestic' | 'global'
+  const isGlobalScope = viewMode === 'assign' && assignScope === 'global';
   const [query, setQuery] = useState('');
   const [target, setTarget] = useState(null); // order selected for status update
   const [assignTarget, setAssignTarget] = useState(null); // order selected for carrier & AWB assignment
+  const [globalTarget, setGlobalTarget] = useState(null); // order selected for intl leg assignment
   const [recent, setRecent] = useState([]);
   const [refreshing, setRefreshing] = useState(false);
   const showToast = useToast();
@@ -173,6 +244,10 @@ export default function StatusUpdateScreen({
 
   useEffect(() => {
     const handleBack = () => {
+      if (globalTarget) {
+        setGlobalTarget(null);
+        return true;
+      }
       if (assignTarget) {
         setAssignTarget(null);
         return true;
@@ -193,7 +268,7 @@ export default function StatusUpdateScreen({
     };
     const sub = BackHandler.addEventListener('hardwareBackPress', handleBack);
     return () => sub.remove();
-  }, [assignTarget, target, filterModalVisible, onBackHome]);
+  }, [globalTarget, assignTarget, target, filterModalVisible, onBackHome]);
 
   // Set when the modal was opened by an exact AWB/REF match (scan/typed) so we
   // can clear the search box on close instead of leaving a single-row filter.
@@ -216,27 +291,45 @@ export default function StatusUpdateScreen({
       const haystack = [
         o.REFERENCE, awbVal, cnor.NAME || o.CONSIGNOR, cnee.NAME || o.CONSIGNEE,
         cnee.CITY || o.DEST_CITY, cnee.PINCODE || o.DEST_PINCODE, cnor.CITY || o.ORIGIN_CITY,
+        // Assign Global search fields (web ag-list: intl AWB, client code, zone)
+        o.INTL_AWB, o.CODE, o.ZONE, o.DEST_COUNTRY, cnee.COUNTRY,
       ].filter(Boolean).map(String).join('|').toLowerCase();
       return haystack.includes(q);
     });
 
-    if (viewMode === 'assign') {
-      const cutoff = Date.now() - 30 * 24 * 60 * 60 * 1000;
-      const activeList = list.filter((s) => {
-        const state = getOrderState(s, shipmentsMap);
-        if (state === 'delivered') return false; // exclude delivered orders
-        const ms = parseOrderDateMs(s?.ORDER_DATE || s?.time);
-        return ms === 0 || ms >= cutoff;
-      });
+    if (viewMode === 'assign' && assignScope === 'global') {
+      // Web Assign Global tile parity: global shipments only, unbooked intl
+      // leg (no INTL_AWB) first, then booked — both newest-first.
       const sortByDate = (a, b) => parseOrderDateMs(b?.ORDER_DATE || b?.time) - parseOrderDateMs(a?.ORDER_DATE || a?.time);
+      const globalList = list.filter((s) => isGlobalShipmentOrder(s, b2b2cMap));
+      const unassigned = globalList.filter((s) => !String(s?.INTL_AWB || '').trim()).sort(sortByDate);
+      const assigned = globalList.filter((s) => String(s?.INTL_AWB || '').trim()).sort(sortByDate);
+      return [...unassigned, ...assigned];
+    }
 
-      const incomplete = activeList.filter((s) => checkIsNoAwb(s, shipmentsMap)).sort(sortByDate);
-      const complete = activeList.filter((s) => !checkIsNoAwb(s, shipmentsMap)).sort(sortByDate);
+    if (viewMode === 'assign') {
+      // Web Assign Carrier tile parity: last 30 days, falling back to the full
+      // order list when the window is empty. Incomplete shipments (no carrier
+      // or no AWB, not delivered) come first; both groups newest-first.
+      const cutoff = Date.now() - 30 * 24 * 60 * 60 * 1000;
+      const within30Days = list.filter((s) =>
+        parseOrderDateMs(s?.ORDER_DATE || s?.time) >= cutoff
+      );
+      const pool = within30Days.length ? within30Days : list;
+      const sortByDate = (a, b) => parseOrderDateMs(b?.ORDER_DATE || b?.time) - parseOrderDateMs(a?.ORDER_DATE || a?.time);
+      const isIncomplete = (s) => {
+        const state = getOrderState(s, shipmentsMap);
+        const delivered = state === 'delivered' || state === 'likelydelivered';
+        return (!getCarrier(s, shipmentsMap) || !getAwbNumber(s, shipmentsMap)) && !delivered;
+      };
+
+      const incomplete = pool.filter(isIncomplete).sort(sortByDate);
+      const complete = pool.filter((s) => !isIncomplete(s)).sort(sortByDate);
       return [...incomplete, ...complete];
     }
 
     return list;
-  }, [orders, query, filterStatus, filterPayMode, b2b2cMap, shipmentsMap, viewMode]);
+  }, [orders, query, filterStatus, filterPayMode, b2b2cMap, shipmentsMap, viewMode, assignScope]);
 
   const hasActiveAdvancedFilters = filterStatus !== 'ALL' || filterPayMode !== 'ALL';
   const activeFilterCount = [filterStatus, filterPayMode].filter(v => v !== 'ALL').length;
@@ -323,6 +416,19 @@ export default function StatusUpdateScreen({
         <SegmentedToggle options={VIEW_MODES} value={viewMode} onChange={setViewMode} colors={PAGE_GRAD} size="md" />
       </View>
 
+      {/* ── Assign scope: Domestic (Assign Carrier) / Global (Assign Global) ── */}
+      {viewMode === 'assign' ? (
+        <View style={styles.scopeToggleRow}>
+          <SegmentedToggle
+            options={ASSIGN_SCOPES}
+            value={assignScope}
+            onChange={setAssignScope}
+            colors={PAGE_GRAD}
+            size="sm"
+          />
+        </View>
+      ) : null}
+
       {viewMode === 'docket' || viewMode === 'assign' ? (
         <>
           {/* Search + filter — same row as the Orders page */}
@@ -343,8 +449,14 @@ export default function StatusUpdateScreen({
 
           {/* ── Tray-wrapped list (centralized Tray — same as Orders) ── */}
           <Tray
-            title={viewMode === 'assign' ? `Assign Carrier (${filtered.length})` : `Shipments (${filtered.length})`}
-            icon={viewMode === 'assign' ? 'truck-check' : 'status'}
+            title={
+              isGlobalScope
+                ? `Assign Global (${filtered.length})`
+                : viewMode === 'assign'
+                  ? `Assign Carrier (${filtered.length})`
+                  : `Shipments (${filtered.length})`
+            }
+            icon={isGlobalScope ? 'earth' : viewMode === 'assign' ? 'truck-check' : 'status'}
             iconColors={PAGE_GRAD}
             headerStyle={styles.listTrayHeader}
             style={styles.listTrayFill}
@@ -352,32 +464,45 @@ export default function StatusUpdateScreen({
             <FlatList
               data={filtered}
               keyExtractor={(o, i) => o?.REFERENCE || o?.AWB_NUMBER || String(i)}
-              renderItem={({ item }) => (
-                <StatusRow
-                  order={item}
-                  b2b2cMap={b2b2cMap}
-                  modesMap={modesMap}
-                  shipmentsMap={shipmentsMap}
-                  isAssignMode={viewMode === 'assign'}
-                  onPress={() => {
-                    if (viewMode === 'assign') {
-                      setAssignTarget(item);
-                    } else {
-                      setTarget(item);
-                    }
-                  }}
-                />
-              )}
+              renderItem={({ item }) =>
+                isGlobalScope ? (
+                  <AssignGlobalRow
+                    order={item}
+                    b2b2cMap={b2b2cMap}
+                    onPress={() => setGlobalTarget(item)}
+                  />
+                ) : viewMode === 'assign' ? (
+                  <AssignRow
+                    order={item}
+                    b2b2cMap={b2b2cMap}
+                    shipmentsMap={shipmentsMap}
+                    onPress={() => setAssignTarget(item)}
+                  />
+                ) : (
+                  <StatusRow
+                    order={item}
+                    b2b2cMap={b2b2cMap}
+                    modesMap={modesMap}
+                    shipmentsMap={shipmentsMap}
+                    isAssignMode={false}
+                    onPress={() => setTarget(item)}
+                  />
+                )
+              }
               ListHeaderComponent={recentBlock}
               ListEmptyComponent={
                 <View style={styles.empty}>
                   <GradientGlyph name={orders.length ? 'magnify-close' : 'clipboard-alert-outline'} size={30} colors={['#cbd5e1', '#94a3b8']} />
                   <Text style={styles.emptyTitle}>
-                    {orders.length ? 'No shipments match your search' : 'No shipments synced yet'}
+                    {orders.length
+                      ? 'No shipments match your search'
+                      : isGlobalScope ? 'No global shipments synced yet' : 'No shipments synced yet'}
                   </Text>
                   <Text style={styles.emptySub}>
                     {orders.length
-                      ? 'Try a different reference, AWB, consignee or city.'
+                      ? isGlobalScope
+                        ? 'Try a different intl AWB, reference, client or country.'
+                        : 'Try a different reference, AWB, consignee or city.'
                       : 'Pull down to refresh, or wait for the background sync.'}
                   </Text>
                 </View>
@@ -450,6 +575,25 @@ export default function StatusUpdateScreen({
           if (onRefresh) onRefresh();
         }}
       />
+
+      <AssignGlobalModal
+        visible={!!globalTarget}
+        onClose={() => setGlobalTarget(null)}
+        order={globalTarget}
+        token={token}
+        apiBase={apiBase}
+        b2b2cMap={b2b2cMap}
+        boxes={multiboxMap[globalTarget?.REFERENCE] || []}
+        products={productsMap[globalTarget?.REFERENCE] || []}
+        onSuccess={({ reference, awb, booked }) => {
+          showToast({
+            title: booked ? 'Global Booking Confirmed' : 'Intl AWB Saved',
+            msg: booked ? `${reference} → Intl AWB ${awb || 'Generated'}` : `${reference} → ${awb}`,
+            tone: 'success',
+          });
+          if (onRefresh) onRefresh();
+        }}
+      />
     </View>
   );
 }
@@ -475,6 +619,8 @@ const styles = StyleSheet.create({
   pageSubtitle: { fontSize: 12, color: '#64748b', marginBottom: 14, textAlign: 'center' },
   // ── Docket / Runsheet / Manifest mode switch (shell lives in components/SegmentedToggle.js) ──
   viewToggleRow: { alignItems: 'center', marginBottom: 12 },
+  // Assign scope switch (Domestic / Global) — sits right under the mode bar.
+  scopeToggleRow: { alignItems: 'center', marginTop: -4, marginBottom: 12 },
 
   // Runsheet placeholder.
   placeholder: { alignItems: 'center', paddingVertical: 28, gap: 8, paddingHorizontal: 16 },
@@ -510,6 +656,15 @@ const styles = StyleSheet.create({
   recentChipText: { color: '#ffffff', fontSize: 9.5, fontWeight: '800', letterSpacing: 0.3, textTransform: 'uppercase' },
   recentRemark: { color: '#64748b', fontSize: 11, fontWeight: '600', marginTop: 2 },
   recentTime: { color: '#94a3b8', fontSize: 10, fontWeight: '600', marginTop: 2 },
+
+  // Assign Carrier incomplete row (web #ac-list li.incomplete amber highlight)
+  assignRowIncomplete: {
+    backgroundColor: '#fffbeb',
+    borderWidth: 1,
+    borderColor: '#fcd34d',
+    borderRadius: 16,
+    marginBottom: 2,
+  },
 
   listContent: { paddingTop: 12, paddingBottom: 10 },
   empty: { alignItems: 'center', paddingVertical: 44, gap: 6, paddingHorizontal: 24 },

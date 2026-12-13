@@ -17,6 +17,15 @@ import Icon, { GradientGlyph } from './icons';
 import { fmtDate } from '../utils/formatIST';
 
 const BRAND = ['#9C2007', '#f59e0b'];
+// Notification audience — same labels/defaults as the web Assign Carrier form
+// (defaults match config.py WA_*_CARRIER: client + groups on).
+const NOTIFY_OPTIONS = [
+  { key: 'consignor', label: 'Consignor' },
+  { key: 'consignee', label: 'Consignee' },
+  { key: 'client', label: 'Client' },
+  { key: 'groups', label: 'Groups' },
+];
+const DEFAULT_NOTIFY = { consignor: false, consignee: false, client: true, groups: true };
 const DEFAULT_CARRIERS = [
   'DELHIVERY', 'BLUEDART', 'DTDC', 'TRACKON', 'PROFESSIONAL',
   'SAFEEXPRESS', 'SPOTON', 'V-XPRESS', 'TCI EXPRESS', 'FEDEX', 'DHL', 'OTHER'
@@ -49,7 +58,9 @@ export default function AssignCarrierModal({
   const [orderDate, setOrderDate] = useState('');
   const [transitDate, setTransitDate] = useState('');
   const [loading, setLoading] = useState(false);
-  const [errorMsg, setErrorMsg] = useState('');
+  const [response, setResponse] = useState(null); // { tone: 'success' | 'error', message }
+  const [fieldErrors, setFieldErrors] = useState({ carrier: '', awb: '' });
+  const [notifyOpts, setNotifyOpts] = useState(DEFAULT_NOTIFY);
 
   const carrierOptions = useMemo(() => {
     if (carriersMap && Object.keys(carriersMap).length > 0) {
@@ -81,7 +92,9 @@ export default function AssignCarrierModal({
       setAwb(order.AWB_NUMBER || '');
       setOrderDate(order.ORDER_DATE ? formatDateStr(order.ORDER_DATE) : '');
       setTransitDate(order.TRANSIT_DATE ? formatDateStr(order.TRANSIT_DATE) : '');
-      setErrorMsg('');
+      setResponse(null);
+      setFieldErrors({ carrier: '', awb: '' });
+      setNotifyOpts(DEFAULT_NOTIFY);
       setDatePickerTarget(null);
     }
   }, [visible, order]);
@@ -97,23 +110,27 @@ export default function AssignCarrierModal({
   };
 
   const handleSubmit = async () => {
-    if (!carrier.trim()) {
-      setErrorMsg('Please select a Carrier.');
-      return;
-    }
-    if (!awb.trim()) {
-      setErrorMsg('Please enter or scan an AWB Number.');
+    // Field-level validation — web parity (carrier + AWB are the only required
+    // fields; dates stay optional).
+    const errs = {
+      carrier: carrier.trim() ? '' : 'Please select a carrier.',
+      awb: awb.trim() ? '' : 'AWB number is required.',
+    };
+    setFieldErrors(errs);
+    if (errs.carrier || errs.awb) {
+      setResponse({ tone: 'error', message: 'Please fix the highlighted fields before submitting.' });
       return;
     }
 
     setLoading(true);
-    setErrorMsg('');
+    setResponse(null);
 
     try {
       const payload = {
         reference: reference,
         CARRIER: carrier.trim().toUpperCase(),
         AWB_NUMBER: awb.trim().toUpperCase(),
+        notify: notifyOpts,
       };
       if (orderDate.trim()) payload.ORDER_DATE = new Date(orderDate.trim()).getTime();
       if (transitDate.trim()) payload.TRANSIT_DATE = new Date(transitDate.trim()).getTime();
@@ -132,13 +149,15 @@ export default function AssignCarrierModal({
         throw new Error(errData.detail || errData.message || 'Failed to assign carrier & AWB');
       }
 
+      if (onSuccess) onSuccess(reference, carrier.trim().toUpperCase(), awb.trim().toUpperCase());
       setLoading(false);
       Keyboard.dismiss();
-      onClose();
-      if (onSuccess) onSuccess(reference, carrier.trim().toUpperCase(), awb.trim().toUpperCase());
+      // Popup behaviour: green confirmation, then close (web acPopupModal).
+      setResponse({ tone: 'success', message: 'Order updated successfully.' });
+      setTimeout(() => onClose(), 700);
     } catch (err) {
       setLoading(false);
-      setErrorMsg(err.message || 'Network error assigning carrier');
+      setResponse({ tone: 'error', message: `Error: ${err.message || 'Network error assigning carrier'}` });
     }
   };
 
@@ -193,69 +212,107 @@ export default function AssignCarrierModal({
               keyboardShouldPersistTaps="handled"
               automaticallyAdjustKeyboardInsets={true}
             >
-              {errorMsg ? (
-                <View style={styles.errorBanner}>
-                  <Text style={styles.errorBannerText}>⚠️ {errorMsg}</Text>
-                </View>
-              ) : null}
+              {/* Notification audience — web Assign Carrier checkboxes */}
+              <View style={styles.notifyRow}>
+                {NOTIFY_OPTIONS.map((opt) => {
+                  const on = !!notifyOpts[opt.key];
+                  return (
+                    <Pressable
+                      key={opt.key}
+                      onPress={() => setNotifyOpts((prev) => ({ ...prev, [opt.key]: !prev[opt.key] }))}
+                      style={styles.notifyOption}
+                      accessibilityRole="checkbox"
+                      accessibilityState={{ checked: on }}
+                      accessibilityLabel={`Notify ${opt.label}`}
+                    >
+                      <View style={[styles.checkbox, on && styles.checkboxOn]}>
+                        {on ? <Icon name="check" size={11} color="#ffffff" /> : null}
+                      </View>
+                      <Text style={styles.notifyLabel}>{opt.label}</Text>
+                    </Pressable>
+                  );
+                })}
+              </View>
 
-              {/* Carrier Selection via Centralized Dropdown */}
-              <View style={{ marginBottom: 12 }}>
+              {/* Order — readonly reference (web fieldset) */}
+              <View style={styles.sectionCard}>
+                <Text style={styles.sectionTitle}>Order</Text>
+                <Text style={styles.fieldLabel}>REFERENCE ID</Text>
+                <View style={styles.readonlyField}>
+                  <Text style={styles.readonlyText} numberOfLines={1}>{reference}</Text>
+                </View>
+              </View>
+
+              {/* Fields to Update — web fieldset */}
+              <View style={styles.sectionCard}>
+                <Text style={styles.sectionTitle}>Fields to Update</Text>
+
                 <Dropdown
                   label="CARRIER *"
                   value={carrier}
                   options={carrierOptions}
-                  onChange={setCarrier}
-                  searchable
-                  placeholder="Select Carrier (e.g. DELHIVERY)"
-                />
-              </View>
-
-              {/* AWB Number Input matching BookOrder SearchBar with barcode scanner */}
-              <View style={{ marginBottom: 12 }}>
-                <Text style={styles.fieldLabel}>AWB NUMBER *</Text>
-                <SearchBar
-                  value={awb}
-                  onChangeText={(t) => setAwb(t.toUpperCase())}
-                  placeholder="Enter or scan AWB number"
-                  hints={['Scan barcode…', 'Type AWB number…', 'Tap refresh to Get AWB…']}
-                  onActionPress={() => {
-                    showToast({ title: 'Get AWB', msg: 'AWB fetch logic is not implemented yet. Enter an AWB manually if assigned.', tone: 'info' });
+                  onChange={(v) => {
+                    setCarrier(v);
+                    if (v) setFieldErrors((prev) => ({ ...prev, carrier: '' }));
                   }}
-                  actionIcon="refresh"
-                  actionLabel="Get AWB"
-                  onSubmitEditing={handleSubmit}
-                  style={{ marginBottom: 0 }}
+                  searchable
+                  placeholder="Select a carrier"
                 />
-              </View>
+                {fieldErrors.carrier ? <Text style={styles.fieldError}>{fieldErrors.carrier}</Text> : null}
 
-              {/* Optional Dates with DatePickerModal */}
-              <View style={styles.sectionCard}>
-                <Text style={styles.fieldLabel}>OPTIONAL DATES</Text>
+                <View style={{ marginTop: 12 }}>
+                  <Text style={styles.fieldLabel}>AWB NUMBER *</Text>
+                  <SearchBar
+                    value={awb}
+                    onChangeText={(t) => {
+                      setAwb(t.toUpperCase());
+                      if (t.trim()) setFieldErrors((prev) => ({ ...prev, awb: '' }));
+                    }}
+                    placeholder="AWB number"
+                    hints={['Scan barcode…', 'Type AWB number…']}
+                    onSubmitEditing={handleSubmit}
+                    style={{ marginBottom: 0 }}
+                  />
+                  {fieldErrors.awb ? <Text style={styles.fieldError}>{fieldErrors.awb}</Text> : null}
+                </View>
+
                 <View style={styles.fieldRow}>
-                  <TouchableOpacity
-                    style={styles.datePickerBtn}
-                    onPress={() => setDatePickerTarget('order')}
-                  >
-                    <Text style={styles.subLabel}>ORDER DATE</Text>
-                    <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: 2 }}>
-                      <Text style={styles.dateText}>{formatDateDisplay(orderDate)}</Text>
-                      <Icon name="calendar" size={16} color="#64748b" />
-                    </View>
-                  </TouchableOpacity>
+                  <View style={styles.dateField}>
+                    <Text style={styles.fieldLabel}>ORDER DATE</Text>
+                    <TouchableOpacity
+                      style={styles.datePickerBtn}
+                      onPress={() => setDatePickerTarget('order')}
+                    >
+                      <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
+                        <Text style={styles.dateText}>{formatDateDisplay(orderDate)}</Text>
+                        <Icon name="calendar" size={16} color="#64748b" />
+                      </View>
+                    </TouchableOpacity>
+                  </View>
 
-                  <TouchableOpacity
-                    style={styles.datePickerBtn}
-                    onPress={() => setDatePickerTarget('transit')}
-                  >
-                    <Text style={styles.subLabel}>TRANSIT DATE</Text>
-                    <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: 2 }}>
-                      <Text style={styles.dateText}>{formatDateDisplay(transitDate)}</Text>
-                      <Icon name="calendar" size={16} color="#64748b" />
-                    </View>
-                  </TouchableOpacity>
+                  <View style={styles.dateField}>
+                    <Text style={styles.fieldLabel}>TRANSIT DATE</Text>
+                    <TouchableOpacity
+                      style={styles.datePickerBtn}
+                      onPress={() => setDatePickerTarget('transit')}
+                    >
+                      <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
+                        <Text style={styles.dateText}>{formatDateDisplay(transitDate)}</Text>
+                        <Icon name="calendar" size={16} color="#64748b" />
+                      </View>
+                    </TouchableOpacity>
+                  </View>
                 </View>
               </View>
+
+              {/* Response banner — web #ac-response (green success / red error) */}
+              {response ? (
+                <View style={[styles.responseBanner, response.tone === 'success' ? styles.responseSuccess : styles.responseError]}>
+                  <Text style={[styles.responseText, response.tone === 'success' ? styles.responseTextSuccess : styles.responseTextError]}>
+                    {response.message}
+                  </Text>
+                </View>
+              ) : null}
             </ScrollView>
 
             {/* DatePickerModal Integration */}
@@ -285,7 +342,7 @@ export default function AssignCarrierModal({
                 size="md"
                 icon="check"
                 loading={loading}
-                label="Assign Carrier & AWB"
+                label="Update Order"
                 onPress={handleSubmit}
                 style={styles.footerSave}
               />
@@ -343,10 +400,47 @@ const styles = StyleSheet.create({
   metaDivider: { width: 1, height: 12, backgroundColor: '#e2e8f0' },
   body: { flex: 1, minHeight: 0 },
   bodyContent: { padding: 16, paddingBottom: 40 },
-  errorBanner: { backgroundColor: '#fef2f2', borderWidth: 1, borderColor: '#fecaca', borderRadius: 10, padding: 10, marginBottom: 14 },
-  errorBannerText: { color: '#b91c1c', fontSize: 12, fontWeight: '700' },
   fieldLabel: { color: '#64748b', fontSize: 10, fontWeight: '800', letterSpacing: 1, marginBottom: 6 },
-  subLabel: { color: '#94a3b8', fontSize: 9, fontWeight: '800', letterSpacing: 0.5 },
+  sectionTitle: { color: '#334155', fontSize: 12, fontWeight: '800', marginBottom: 10, letterSpacing: 0.2 },
+
+  // Notification audience checkboxes (web `.flex ... border ...` strip)
+  notifyRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    borderWidth: 1,
+    borderColor: '#cbd5e1',
+    borderRadius: 10,
+    paddingHorizontal: 8,
+    paddingVertical: 8,
+    marginBottom: 12,
+    gap: 6,
+  },
+  notifyOption: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 4, paddingVertical: 3 },
+  checkbox: {
+    width: 18,
+    height: 18,
+    borderRadius: 4,
+    borderWidth: 1.5,
+    borderColor: '#94a3b8',
+    backgroundColor: '#ffffff',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  checkboxOn: { backgroundColor: '#2563eb', borderColor: '#2563eb' },
+  notifyLabel: { color: '#334155', fontSize: 12.5, fontWeight: '700' },
+
+  readonlyField: {
+    backgroundColor: '#f1f5f9',
+    borderWidth: 1,
+    borderColor: '#e2e8f0',
+    borderRadius: 11,
+    paddingHorizontal: 12,
+    paddingVertical: 11,
+  },
+  readonlyText: { color: '#0f172a', fontSize: 13, fontWeight: '700' },
+  fieldError: { color: '#dc2626', fontSize: 11, fontWeight: '700', marginTop: 4 },
   sectionCard: {
     backgroundColor: '#f8fafc',
     borderWidth: 1,
@@ -355,17 +449,25 @@ const styles = StyleSheet.create({
     padding: 12,
     marginBottom: 12,
   },
-  fieldRow: { flexDirection: 'row', gap: 10, marginTop: 6 },
+  fieldRow: { flexDirection: 'row', gap: 10, marginTop: 14 },
+  dateField: { flex: 1, minWidth: 0 },
   datePickerBtn: {
-    flex: 1,
     backgroundColor: '#ffffff',
     borderWidth: 1,
     borderColor: '#cbd5e1',
     borderRadius: 11,
     paddingHorizontal: 12,
-    paddingVertical: 8,
+    paddingVertical: 10,
   },
   dateText: { fontSize: 13, color: '#0f172a', fontWeight: '700' },
+
+  // Response banner (web #ac-response)
+  responseBanner: { borderWidth: 1, borderRadius: 10, padding: 12, marginBottom: 12 },
+  responseSuccess: { backgroundColor: '#f0fdf4', borderColor: '#bbf7d0' },
+  responseError: { backgroundColor: '#fef2f2', borderColor: '#fecaca' },
+  responseText: { fontSize: 12, fontWeight: '700' },
+  responseTextSuccess: { color: '#15803d' },
+  responseTextError: { color: '#b91c1c' },
   footer: {
     flexDirection: 'row',
     paddingHorizontal: 16,

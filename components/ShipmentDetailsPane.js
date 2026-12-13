@@ -86,8 +86,12 @@ export default function ShipmentDetailsPane({
   onMail,
   onWhatsApp,
   onDelete,
+  onCharges,
+  onAssignCarrier,
 }) {
   const actions = [
+    ...(onCharges ? [{ icon: 'info', label: 'Charges Breakdown', onPress: onCharges }] : []),
+    ...(onAssignCarrier ? [{ icon: 'truck', label: 'Assign Carrier', onPress: onAssignCarrier }] : []),
     { icon: 'checkCircle', label: 'Update Status', onPress: onUpdateStatus },
     ...(canEdit ? [{ icon: 'edit', label: 'Edit', onPress: onEdit }] : []),
     { icon: 'copy', label: 'Copy', onPress: onCopy },

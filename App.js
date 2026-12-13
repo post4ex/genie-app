@@ -1235,6 +1235,9 @@ function MainApp() {
               modesMap={modesMap}
               ratesMap={ratesMap}
               branchesMap={branchesMap}
+              orders={orders}
+              productsMap={productsMap}
+              multiboxMap={multiboxMap}
               token={token}
               apiBase={API_BASE}
               user={user}
@@ -1285,6 +1288,8 @@ function MainApp() {
               carriersMap={carriersMap}
               modesMap={modesMap}
               shipmentsMap={shipmentsMap}
+              productsMap={productsMap}
+              multiboxMap={multiboxMap}
               token={token}
               apiBase={API_BASE}
               role={user?.ROLE || 'STAFF'}

@@ -1,7 +1,7 @@
 // invoice-utils.js — INVOICE_ID generation at booking time
 // BILL_CYCLE: E=each, D=daily, W=weekly, F=fortnightly, M=monthly
 
-export function generateInvoiceId(code, billCycle, orderDateUnix, isTopay) {
+export function generateInvoiceId(code, billCycle, orderDateUnix, isTopay, isCod) {
     if (!code || !billCycle) return '';
     if (billCycle === 'E') return '';
 
@@ -23,5 +23,9 @@ export function generateInvoiceId(code, billCycle, orderDateUnix, isTopay) {
         base = `${code}-W${ww}-${yy}`;
     }
 
-    return base ? (isTopay ? `${base}-TOPAY` : base) : '';
+    if (!base) return '';
+    if (isTopay && isCod) return `${base}-TOPAY-COD`;
+    if (isTopay) return `${base}-TOPAY`;
+    if (isCod) return `${base}-COD`;
+    return base;
 }

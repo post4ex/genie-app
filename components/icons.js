@@ -60,6 +60,7 @@ export const ICONS = {
   filter: 'sliders',
 
   // Actions & state
+  send: 'paper-plane',
   close: 'xmark',
   back: 'arrow-left',
   forward: 'arrow-right',

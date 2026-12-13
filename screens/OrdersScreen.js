@@ -5,6 +5,7 @@ import {
   useWindowDimensions
 } from 'react-native';
 import { COLORS } from '../styles/theme';
+import { ROLE_LEVELS } from '../core/config';
 import { getSheet, deleteFromSheet } from '../core/storage';
 import { fmtDate, parseDate } from '../utils/formatIST';
 import * as docgen from '../utils/docgen.js';
@@ -14,6 +15,8 @@ import UploaderScreen from './UploaderScreen';
 import { useToast } from '../components/Toast';
 import { shareViewAsImage } from '../utils/capture';
 import UpdateStatusModal from '../components/UpdateStatusModal';
+import AssignCarrierModal from '../components/AssignCarrierModal';
+import ShipmentsReportModal from '../components/ShipmentsReportModal';
 import SearchBar from '../components/SearchBar';
 import FilterBar from '../components/FilterBar';
 import FilterModal from '../components/FilterModal';
@@ -35,25 +38,30 @@ import { LinearGradient } from 'expo-linear-gradient';
 // Per-tile identity: bold MaterialCommunityIcons glyph painted in the tile's
 // gradient, plus a soft web-matching tint + border for the card.
 // (Assign Carrier moves to the Scans screen; Reports is a utility tile.)
+// Web tile order (jawaS/shipments.js _tileLabels) + React-only In Transit and
+// Reports extras. Assign Carrier keeps its dedicated split view.
 const TILES = [
-  { id: 'all',          label: 'Total',            icon: 'package-variant-closed', grad: ['#64748b', '#475569'], bg: '#f8fafc', border: '#e2e8f0' },
-  { id: 'delivered',    label: 'Delivered',        icon: 'check-circle',          grad: ['#16a34a', '#22c55e'], bg: '#f0fdf4', border: '#86efac' },
-  { id: 'ofd',          label: 'Out for Delivery', icon: 'truck-fast',            grad: ['#3b82f6', '#06b6d4'], bg: '#eff6ff', border: '#bfdbfe' },
-  { id: 'intransit',    label: 'In Transit',       icon: 'truck-delivery',        grad: ['#f59e0b', '#d97706'], bg: '#fffbeb', border: '#fde68a' },
-  { id: 'tat',          label: 'TAT Due (3 Days)', icon: 'timer-outline',         grad: ['#ef4444', '#dc2626'], bg: '#fef2f2', border: '#fca5a5' },
-  { id: 'overduetat',   label: 'Overdue TAT',      icon: 'timer-sand',            grad: ['#ef4444', '#f97316'], bg: '#fef2f2', border: '#fecaca' },
-  { id: 'exceptions',   label: 'Exceptions',       icon: 'alert',                 grad: ['#f43f5e', '#ef4444'], bg: '#fff1f1', border: '#fecaca' },
-  { id: 'topay',        label: 'To Pay',           icon: 'cash',                  grad: ['#f59e0b', '#ea580c'], bg: '#fffbeb', border: '#fde68a' },
-  { id: 'cod',          label: 'COD',              icon: 'credit-card',           grad: ['#8b5cf6', '#6d28d9'], bg: '#f5f3ff', border: '#ddd6fe' },
-  { id: 'new-bookings', label: 'New Bookings',     icon: 'calendar-month',        grad: ['#ca8a04', '#f59e0b'], bg: '#fefce8', border: '#fde047' },
-  { id: 'heavy',        label: 'Heavy (>25 kg)',   icon: 'weight-lifter',         grad: ['#059669', '#10b981'], bg: '#ecfdf5', border: '#a7f3d0' },
-  { id: 'highvalue',    label: 'High Value (>1L)', icon: 'diamond-stone',         grad: ['#1d4ed8', '#3b82f6'], bg: '#eff6ff', border: '#93c5fd' },
-  { id: 'fov',          label: 'FOV',              icon: 'file-document',         grad: ['#0d9488', '#14b8a6'], bg: '#f0fdf4', border: '#99f6e4' },
-  { id: 'reports',      label: 'Reports',          icon: 'chart-bar',             grad: ['#6366f1', '#8b5cf6'], bg: '#f5f3ff', border: '#ddd6fe' },
+  { id: 'all',           label: 'Total',            icon: 'package-variant-closed', grad: ['#64748b', '#475569'], bg: '#f8fafc', border: '#e2e8f0' },
+  { id: 'assign-carrier',label: 'Assign Carrier',   icon: 'truck-delivery',        grad: ['#0284c7', '#0ea5e9'], bg: '#f0f9ff', border: '#bae6fd' },
+  { id: 'overduetat',    label: 'Overdue TAT',      icon: 'timer-sand',            grad: ['#ef4444', '#f97316'], bg: '#fef2f2', border: '#fecaca' },
+  { id: 'exceptions',    label: 'Exceptions',       icon: 'alert',                 grad: ['#f43f5e', '#ef4444'], bg: '#fff1f1', border: '#fecaca' },
+  { id: 'pending-pod',   label: 'Pending PODs',     icon: 'file-sign',             grad: ['#a855f7', '#7c3aed'], bg: '#faf5ff', border: '#e9d5ff' },
+  { id: 'topay',         label: 'To Pay',           icon: 'cash',                  grad: ['#f59e0b', '#ea580c'], bg: '#fffbeb', border: '#fde68a' },
+  { id: 'cod',           label: 'COD',              icon: 'credit-card',           grad: ['#8b5cf6', '#6d28d9'], bg: '#f5f3ff', border: '#ddd6fe' },
+  { id: 'ofd',           label: 'Out for Delivery', icon: 'truck-fast',            grad: ['#3b82f6', '#06b6d4'], bg: '#eff6ff', border: '#bfdbfe' },
+  { id: 'new-bookings',  label: 'New Bookings',     icon: 'calendar-month',        grad: ['#ca8a04', '#f59e0b'], bg: '#fefce8', border: '#fde047' },
+  { id: 'tat',           label: 'TAT Due',          icon: 'timer-outline',         grad: ['#ef4444', '#dc2626'], bg: '#fef2f2', border: '#fca5a5' },
+  { id: 'heavy',         label: 'Heavy (>25 kg)',   icon: 'weight-lifter',         grad: ['#059669', '#10b981'], bg: '#ecfdf5', border: '#a7f3d0' },
+  { id: 'highvalue',     label: 'High Value (>1L)', icon: 'diamond-stone',         grad: ['#1d4ed8', '#3b82f6'], bg: '#eff6ff', border: '#93c5fd' },
+  { id: 'fov',           label: 'FOV',              icon: 'file-document',         grad: ['#0d9488', '#14b8a6'], bg: '#f0fdf4', border: '#99f6e4' },
+  { id: 'delivered',     label: 'Delivered',        icon: 'check-circle',          grad: ['#16a34a', '#22c55e'], bg: '#f0fdf4', border: '#86efac' },
+  { id: 'intransit',     label: 'In Transit',       icon: 'truck-delivery',        grad: ['#ea580c', '#f59e0b'], bg: '#fffbeb', border: '#fde68a' },
+  { id: 'reports',       label: 'Reports',          icon: 'chart-bar',             grad: ['#6366f1', '#8b5cf6'], bg: '#f5f3ff', border: '#ddd6fe' },
 ];
 
 const STATE_CONFIG = {
   delivered:       { label: 'Delivered',        bg: '#dcfce7', color: '#15803d' },
+  likelydelivered: { label: 'Delivered',        bg: '#dcfce7', color: '#15803d' },
   rto:             { label: 'RTO',              bg: '#fee2e2', color: '#b91c1c' },
   outfordelivery:  { label: 'Out for Delivery', bg: '#dbeafe', color: '#1d4ed8' },
   exception:       { label: 'Exception',        bg: '#ffedd5', color: '#c2410c' },
@@ -89,7 +97,7 @@ const _isOverdueTat = (o, state) => {
   const monthAgo = new Date(today); monthAgo.setDate(today.getDate() - 30);
   // Overdue = past due date, but not older than 1 month, and not delivered
   if (!(dueMs < today.getTime() && dueMs >= monthAgo.getTime())) return false;
-  if (state === 'delivered') return false;
+  if (isDeliveredState(state)) return false;
   return true;
 };
 
@@ -109,6 +117,9 @@ const normalizeShipmentState = (value) => String(value ?? '')
   .trim()
   .toLowerCase()
   .replace(/[\s_-]+/g, '');
+
+// Web parity (_isDelivered): the carrier reports both values as delivered.
+const isDeliveredState = (state) => state === 'delivered' || state === 'likelydelivered';
 
 const ASSIGN_DATE_RE = /^(\d{4})-(\d{2})-(\d{2})$/;
 const parseAssignmentDate = (value) => {
@@ -177,7 +188,6 @@ function OrdersScreen({
   const [assignAwb, setAssignAwb] = useState('');
   const [assignOrderDate, setAssignOrderDate] = useState('');
   const [assignTransitDate, setAssignTransitDate] = useState('');
-  const [assignDynaAwb, setAssignDynaAwb] = useState('');
   const [assignSaving, setAssignSaving] = useState(false);
   const [assignMessage, setAssignMessage] = useState('');
   const [assignFormDirty, setAssignFormDirty] = useState(false);
@@ -191,6 +201,18 @@ function OrdersScreen({
   const [podViewerIsPdf, setPodViewerIsPdf] = useState(false);
   const [tatQuickFilter, setTatQuickFilter] = useState(null); // 'delivered' | 'outfordelivery' | 'intransit' | null
   const [updateStatusTargetOrder, setUpdateStatusTargetOrder] = useState(null);
+  // Web parity: per-order Assign Carrier modal + Charges Breakdown modal
+  const [assignTargetOrder, setAssignTargetOrder] = useState(null);
+  const [chargesOrder, setChargesOrder] = useState(null);
+  // Web parity: Reports tile opens the tile-specific report sheet
+  const [reportVisible, setReportVisible] = useState(false);
+  const [reportTile, setReportTile] = useState('all');
+
+  // Web parity (_applyRoleVisibility / canDelete / buy cost): role levels.
+  const roleLevel = ROLE_LEVELS[String(role || '').toUpperCase()] || 0;
+  const isStaffPlus = roleLevel >= (ROLE_LEVELS.STAFF || 10);
+  const isManagerPlus = roleLevel >= (ROLE_LEVELS.MANAGER || 50);
+  const isAdminPlus = roleLevel >= (ROLE_LEVELS.ADMIN || 90);
 
   // Scroll preservation refs & effect
   const flatListRef = useRef(null);
@@ -270,6 +292,9 @@ function OrdersScreen({
     return normalizeShipmentState(s?.state || s?.STATE || o?.STATE || o?.state || 'pending');
   };
 
+  // Web parity (_hasPODUpload): delivered with no POD upload = pending POD.
+  const hasPodUpload = (ref) => (uploadsMap[ref] || []).some(u => String(u.UPLOAD_TYPE || '').toUpperCase() === 'POD');
+
   // Web parity (_sortMovements): newest activity_stamp first, then time_stamp.
   const sortMovements = (movs) => {
     if (!movs || !movs.length) return [];
@@ -307,7 +332,7 @@ function OrdersScreen({
   // adds the implicit month-start default, the tiles apply only explicit dates.
   const matchAdvancedFilters = (o) => {
     const state = getOrderState(o);
-    if (filterStatus !== 'ALL' && state !== filterStatus) return false;
+    if (filterStatus === 'delivered' ? !isDeliveredState(state) : (filterStatus !== 'ALL' && state !== filterStatus)) return false;
     // Web uses exact option values for these three dynamically populated
     // selects; do not silently merge distinct backend codes by case.
     if (filterBranch !== 'ALL' && String(o.BRANCH ?? '') !== filterBranch) return false;
@@ -323,7 +348,8 @@ function OrdersScreen({
       const cnor = b2b2cMap[o.CONSIGNOR] || {};
       const cnee = b2b2cMap[o.CONSIGNEE] || {};
       const haystack = [
-        o.REFERENCE, o.AWB_NUMBER, cnor.NAME || o.CONSIGNOR, cnee.NAME || o.CONSIGNEE,
+        o.REFERENCE, o.AWB_NUMBER, o.INVOICE_ID, o.INV_NUMBER,
+        cnor.NAME || o.CONSIGNOR, cnee.NAME || o.CONSIGNEE,
         cnee.CITY || o.DEST_CITY, cnee.PINCODE || o.DEST_PINCODE, cnor.CITY || o.ORIGIN_CITY,
       ].filter(Boolean).map(String).join('|').toLowerCase();
       if (!haystack.includes(q)) return false;
@@ -350,11 +376,11 @@ function OrdersScreen({
     filterStartDate, filterEndDate, searchQuery, b2b2cMap, shipmentsMap]);
 
   const tileCounts = useMemo(() => {
-    const counts = { all: tileBaseOrders.length, topay: 0, cod: 0, tat: 0, overduetat: 0, heavy: 0, highvalue: 0, exceptions: 0, ofd: 0, 'new-bookings': 0, fov: 0, delivered: 0, intransit: 0 };
+    const counts = { all: tileBaseOrders.length, topay: 0, cod: 0, tat: 0, overduetat: 0, heavy: 0, highvalue: 0, exceptions: 0, ofd: 0, 'pending-pod': 0, 'new-bookings': 0, fov: 0, delivered: 0, intransit: 0, 'assign-carrier': 0 };
 
     tileBaseOrders.forEach(o => {
       const state = getOrderState(o);
-      const isDelivered = state === 'delivered';
+      const isDelivered = isDeliveredState(state);
       const weight = parseFloat(o.WEIGHT || 0);
       const val = parseFloat(o.VALUE || 0);
 
@@ -367,14 +393,23 @@ function OrdersScreen({
       if (val > 100000 && !isDelivered) counts.highvalue++;
       if (state === 'exception') counts.exceptions++;
       if (state === 'outfordelivery') counts.ofd++;
-      if (state === 'delivered') counts.delivered++;
+      if (isDelivered) counts.delivered++;
       if (state === 'intransit') counts.intransit++;
       if (_isNewBooking(o)) counts['new-bookings']++;
       if (o.FOV === 'Yes' && !isDelivered) counts.fov++;
+      if (isDelivered && !hasPodUpload(o.REFERENCE)) counts['pending-pod']++;
     });
 
+    // Web tile count: unassigned, not delivered, booked within the last 30 days.
+    const cutoff = Date.now() - 30 * 24 * 60 * 60 * 1000;
+    counts['assign-carrier'] = tileBaseOrders.filter(o => {
+      if (o.CARRIER && o.AWB_NUMBER) return false;
+      if (isDeliveredState(getOrderState(o))) return false;
+      return (parseDate(o.ORDER_DATE)?.getTime() || 0) >= cutoff;
+    }).length;
+
     return counts;
-  }, [tileBaseOrders]);
+  }, [tileBaseOrders, uploadsMap]);
 
   // Web parity (applyFilters): when NO explicit filters, default the view to the
   // 1st of the current month (or 1st of the previous month when today ≤ 10th).
@@ -455,7 +490,7 @@ function OrdersScreen({
 
     const list = orders.filter(o => {
       const state = getOrderState(o);
-      const isDelivered = state === 'delivered';
+      const isDelivered = isDeliveredState(state);
 
       // ── Tile filters (web _tileFilterMatch parity) ──
       if (selectedTile === 'topay' && (o.TOPAY !== 'Yes' || isDelivered)) return false;
@@ -464,21 +499,24 @@ function OrdersScreen({
       if (selectedTile === 'highvalue' && (parseFloat(o.VALUE || 0) <= 100000 || isDelivered)) return false;
       if (selectedTile === 'exceptions' && state !== 'exception') return false;
       if (selectedTile === 'ofd' && state !== 'outfordelivery') return false;
-      if (selectedTile === 'delivered' && state !== 'delivered') return false;
+      if (selectedTile === 'delivered' && !isDelivered) return false;
+      if (selectedTile === 'pending-pod' && (!isDelivered || hasPodUpload(o.REFERENCE))) return false;
       if (selectedTile === 'intransit' && state !== 'intransit') return false;
       if (selectedTile === 'fov' && (o.FOV !== 'Yes' || isDelivered)) return false;
       if (selectedTile === 'new-bookings' && !_isNewBooking(o)) return false;
       if (selectedTile === 'tat') {
         if (!_isTatDue(o)) return false;
         if (tatQuickFilter) {
-          if (tatQuickFilter === 'intransit') return state && state !== 'delivered' && state !== 'outfordelivery';
+          if (tatQuickFilter === 'intransit') return state && !isDelivered && state !== 'outfordelivery';
+          if (tatQuickFilter === 'delivered') return isDelivered;
           return state === tatQuickFilter;
         }
       }
       if (selectedTile === 'overduetat') {
         if (!_isOverdueTat(o, state)) return false;
         if (tatQuickFilter) {
-          if (tatQuickFilter === 'intransit') return state && state !== 'delivered' && state !== 'outfordelivery';
+          if (tatQuickFilter === 'intransit') return state && !isDelivered && state !== 'outfordelivery';
+          if (tatQuickFilter === 'delivered') return isDelivered;
           return state === tatQuickFilter;
         }
       }
@@ -624,6 +662,11 @@ function OrdersScreen({
   }, [currentView]);
 
   const handleSelectTile = (tileId) => {
+    // Web parity: Assign Carrier is Staff+ only.
+    if (tileId === 'assign-carrier' && !isStaffPlus) {
+      Alert.alert('Access denied', 'Staff+ permission is required.');
+      return;
+    }
     setSelectedTile(tileId);
     setTatQuickFilter(null);
     setAssignMessage('');
@@ -804,6 +847,34 @@ function OrdersScreen({
     ]);
   };
 
+  // Web parity (resetShipmentTracking): admin-only wipe of tracking movements.
+  const resetTracking = (o) => {
+    if (!o?.REFERENCE) return;
+    Alert.alert(
+      'Reset tracking?',
+      `Delete ALL tracking movements of ${o.REFERENCE} and reset the shipment to 'Pickup'?\n\nOrder / AWB / Carrier records will NOT be touched. This cannot be undone.`,
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Delete Movements',
+          style: 'destructive',
+          onPress: async () => {
+            try {
+              const writeToken = await otpGate.open('movements_write', o.REFERENCE, 'Reset shipment tracking');
+              if (!writeToken) return;
+              const res = await apiCall('/api/deleteShipmentMovements', { reference: o.REFERENCE, write_token: writeToken }, 'POST');
+              toast('Tracking reset', `${res.deleted ?? 0} movements deleted — shipment is back to Pickup.`);
+              fetchTrackingHistory(o.REFERENCE, false);
+              onRefresh?.();
+            } catch (e) {
+              if (!e || e.message !== 'cancelled') toast('❌ Reset failed', (e && e.message) || 'Something went wrong');
+            }
+          },
+        },
+      ],
+    );
+  };
+
   const deleteUpload = (up) => {
     Alert.alert('Delete upload', 'Permanently remove this upload file?', [
       { text: 'Cancel', style: 'cancel' },
@@ -951,9 +1022,11 @@ function OrdersScreen({
   // Web Assign Carrier tile: recent shipments are sorted with incomplete rows
   // first, then complete rows, both newest-first. The tile's count itself still
   // counts only incomplete recent rows, exactly like the web.
-  const assignRows = useMemo(() => {
+    const assignRows = useMemo(() => {
     const cutoff = Date.now() - 30 * 24 * 60 * 60 * 1000;
-    const recent = orders.filter((o) => (parseDate(o?.ORDER_DATE)?.getTime() || 0) >= cutoff);
+    const within30 = orders.filter((o) => (parseDate(o?.ORDER_DATE)?.getTime() || 0) >= cutoff);
+    // Web parity: fall back to all orders when no recent rows exist.
+    const pool = within30.length ? within30 : orders;
     const q = assignSearch.trim().toLowerCase();
     const matches = (o) => {
       if (!q) return true;
@@ -962,13 +1035,15 @@ function OrdersScreen({
       return [o.REFERENCE, o.AWB_NUMBER, consignor, consignee]
         .filter(Boolean).map(String).join('|').toLowerCase().includes(q);
     };
-    return recent.filter(matches).sort((a, b) => {
-      const incompleteA = !a.CARRIER || !a.AWB_NUMBER;
-      const incompleteB = !b.CARRIER || !b.AWB_NUMBER;
+    // Web parity: unassigned + not delivered first, then everything else.
+    const isIncomplete = (o) => (!o.CARRIER || !o.AWB_NUMBER) && !isDeliveredState(getOrderState(o));
+    return pool.filter(matches).sort((a, b) => {
+      const incompleteA = isIncomplete(a);
+      const incompleteB = isIncomplete(b);
       if (incompleteA !== incompleteB) return incompleteA ? -1 : 1;
       return (parseDate(b.ORDER_DATE)?.getTime() || 0) - (parseDate(a.ORDER_DATE)?.getTime() || 0);
     });
-  }, [orders, assignSearch, b2b2cMap]);
+  }, [orders, assignSearch, b2b2cMap, shipmentsMap]);
 
   // If SSE/full sync removes or replaces the selected record, never leave an
   // orphaned assign form editing a shipment that no longer exists. Keep the
@@ -995,7 +1070,6 @@ function OrdersScreen({
         setAssignAwb(latest.AWB_NUMBER || '');
         setAssignOrderDate(toAssignmentDate(latest.ORDER_DATE));
         setAssignTransitDate(toAssignmentDate(latest.TRANSIT_DATE));
-        setAssignDynaAwb(latest.DYNA_AWB || '');
       }
     }
   }, [orders, assignSelectedOrder?.REFERENCE, assignFormDirty]);
@@ -1013,7 +1087,6 @@ function OrdersScreen({
     setAssignAwb(order.AWB_NUMBER || '');
     setAssignOrderDate(toAssignmentDate(order.ORDER_DATE));
     setAssignTransitDate(toAssignmentDate(order.TRANSIT_DATE));
-    setAssignDynaAwb(order.DYNA_AWB || '');
     setAssignMessage('');
   };
 
@@ -1035,7 +1108,6 @@ function OrdersScreen({
     };
     if (orderDate) fields.ORDER_DATE = orderDate.getTime();
     if (transitDate) fields.TRANSIT_DATE = transitDate.getTime();
-    if (assignDynaAwb.trim()) fields.DYNA_AWB = assignDynaAwb.trim();
 
     setAssignSaving(true);
     setAssignMessage('Updating…');
@@ -1098,7 +1170,11 @@ function OrdersScreen({
                   activeOpacity={0.85}
                   style={[styles.gridTile, { backgroundColor: tile.bg }, accentSparkle(tile.grad[0], isSel)]}
                   onPress={() => {
-                    if (isReports) { Alert.alert('Reports', 'Reports module coming soon.'); return; }
+                    if (isReports) {
+                      setReportTile(selectedTile !== 'reports' ? selectedTile : 'all');
+                      setReportVisible(true);
+                      return;
+                    }
                     handleSelectTile(tile.id);
                   }}
                 >
@@ -1138,7 +1214,7 @@ function OrdersScreen({
               <Text style={styles.assignListSummary}>{assignRows.length} recent shipment(s)</Text>
               <ScrollView style={styles.assignList}>
                 {assignRows.length ? assignRows.map((order) => {
-                  const incomplete = !order.CARRIER || !order.AWB_NUMBER;
+                  const incomplete = (!order.CARRIER || !order.AWB_NUMBER) && !isDeliveredState(getOrderState(order));
                   const consignor = b2b2cMap[order.CONSIGNOR]?.NAME || order.CONSIGNOR || 'Unknown';
                   const consignee = b2b2cMap[order.CONSIGNEE]?.NAME || order.CONSIGNEE || 'Unknown';
                   return (
@@ -1186,8 +1262,6 @@ function OrdersScreen({
                   <TextInput style={styles.assignInput} placeholder="YYYY-MM-DD" placeholderTextColor="#94a3b8" value={assignOrderDate} onChangeText={(value) => { setAssignFormDirty(true); setAssignOrderDate(value); }} />
                   <Text style={styles.assignLabel}>Transit Date</Text>
                   <TextInput style={styles.assignInput} placeholder="YYYY-MM-DD" placeholderTextColor="#94a3b8" value={assignTransitDate} onChangeText={(value) => { setAssignFormDirty(true); setAssignTransitDate(value); }} />
-                  <Text style={styles.assignLabel}>Dynamic AWB</Text>
-                  <TextInput style={styles.assignInput} placeholder="Optional" placeholderTextColor="#94a3b8" value={assignDynaAwb} onChangeText={(value) => { setAssignFormDirty(true); setAssignDynaAwb(value); }} autoCapitalize="characters" />
                   {assignMessage ? <Text style={[styles.assignMessage, assignMessage.includes('failed') || assignMessage.includes('required') ? styles.assignMessageError : styles.assignMessageSuccess]}>{assignMessage}</Text> : null}
                   <TouchableOpacity style={[styles.assignSubmit, assignSaving && styles.btnDisabled]} disabled={assignSaving} onPress={saveAssignOrder}>
                     {assignSaving ? <ActivityIndicator color="#fff" /> : <Text style={styles.assignSubmitText}>Update Order</Text>}
@@ -1424,6 +1498,8 @@ function OrdersScreen({
                 onMail={() => mailShipment(o)}
                 onWhatsApp={() => waShipment(o)}
                 onDelete={() => deleteOrder(o)}
+                onCharges={isStaffPlus ? () => setChargesOrder(o) : null}
+                onAssignCarrier={isStaffPlus ? () => setAssignTargetOrder(o) : null}
               />
 
               {/* ── CARD 3+4: Consignor & Consignee (centralized PartiesPane) ── */}
@@ -1466,6 +1542,9 @@ function OrdersScreen({
               infoRows={[
                 { l: 'AWB Number', v: o.AWB_NUMBER || shipment.awb_number || 'N/A' },
                 { l: 'Order Date', v: formattedOrderDate },
+                // Web parity (renderTrackingStatus static grid)
+                { l: 'Transit Date', v: fmtDate(o.TRANSIT_DATE, 'date') },
+                { l: 'Document Date', v: (o.INVOICE_DATE && o.INVOICE_DATE !== '0' && o.INVOICE_DATE !== 0) ? fmtDate(o.INVOICE_DATE, 'date') : 'N/A' },
                 { l: 'Origin', v: shipment.carrier_origin },
                 { l: 'Destination', v: shipment.carrier_destination },
                 { l: 'Info', v: shipment.additional_info, full: true },
@@ -1473,6 +1552,7 @@ function OrdersScreen({
               onMail={() => mailShipmentTracking(o)}
               onWhatsApp={() => waShipmentTracking(o)}
               onRefresh={() => fetchTrackingHistory(o.REFERENCE, true)}
+              onResetTracking={isAdminPlus ? () => resetTracking(o) : null}
               onViewPod={shipment.pod_image
                 ? () => openUploadViewer(shipment.pod_image, `POD — ${o.AWB_NUMBER || o.REFERENCE}`)
                 : null}
@@ -1535,6 +1615,159 @@ return (
       }}
     />
     {otpGate.gate}
+
+    {/* ── Assign Carrier modal (web #assignCarrierOrderBtn) ── */}
+    <AssignCarrierModal
+      visible={assignTargetOrder !== null}
+      onClose={() => setAssignTargetOrder(null)}
+      order={assignTargetOrder}
+      token={token}
+      apiBase={apiBase}
+      b2b2cMap={b2b2cMap}
+      carriersMap={carriersMap}
+      onSuccess={() => onRefresh?.()}
+    />
+
+    {/* ── Charges & Taxes Breakdown (web #chargesModal, Staff+) ── */}
+    <Modal
+      visible={chargesOrder !== null}
+      transparent
+      animationType="fade"
+      onRequestClose={() => setChargesOrder(null)}
+    >
+      <View style={styles.chargesOverlay}>
+        <TouchableOpacity style={styles.chargesBackdrop} activeOpacity={1} onPress={() => setChargesOrder(null)} />
+        <View style={styles.chargesSheet}>
+          <View style={styles.chargesHeader}>
+            <View style={{ flex: 1, minWidth: 0 }}>
+              <Text style={styles.chargesTitle}>Charges &amp; Taxes Breakdown</Text>
+              <Text style={styles.chargesSubtitle} numberOfLines={1}>
+                {chargesOrder ? `Ref: ${chargesOrder.REFERENCE}${chargesOrder.AWB_NUMBER ? ' | AWB: ' + chargesOrder.AWB_NUMBER : ''}` : ''}
+              </Text>
+            </View>
+            <TouchableOpacity onPress={() => setChargesOrder(null)} accessibilityLabel="Close charges">
+              <Text style={styles.chargesClose}>✕</Text>
+            </TouchableOpacity>
+          </View>
+          <ScrollView style={styles.chargesBody} contentContainerStyle={{ paddingBottom: 16 }}>
+            {chargesOrder ? (() => {
+              const money = (v) => `₹${parseFloat(v || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+              const charges = [
+                { label: 'Freight (Base)', v: chargesOrder.FRIGHT },
+                { label: 'Fuel Surcharge', v: chargesOrder.FUEL_CHG },
+                { label: 'Docket / Dev Charge', v: chargesOrder.DEV_CHG },
+                { label: 'AWB Charge', v: chargesOrder.AWB_CHG },
+                { label: 'Packaging Charge', v: chargesOrder.PACK_CHG },
+                { label: 'COD Charge', v: chargesOrder.COD_CHG },
+                { label: 'ToPay Charge', v: chargesOrder.TOPAY_CHG },
+                { label: 'FOV / Insurance Charge', v: chargesOrder.FOV_CHG },
+                { label: 'E-Way Bill Charge', v: chargesOrder.EWAY_CHG },
+              ].filter(item => Math.abs(parseFloat(item.v || 0)) > 0.001);
+              const taxes = [
+                { label: 'CGST', v: chargesOrder.CGST },
+                { label: 'SGST', v: chargesOrder.SGST },
+                { label: 'IGST', v: chargesOrder.IGST },
+              ].filter(item => Math.abs(parseFloat(item.v || 0)) > 0.001);
+              const hasInvoice = chargesOrder.INVOICE_ID || chargesOrder.INV_NUMBER || chargesOrder.INVOICE_DATE;
+              const buyTotal = parseFloat(chargesOrder.TOTAL_BUY_COST || 0);
+              const sellTotal = parseFloat(chargesOrder.TOTAL || 0);
+              return (
+                <>
+                  {hasInvoice ? (
+                    <View style={styles.invoiceBox}>
+                      <View style={styles.invoiceHeadRow}>
+                        <Text style={styles.invoiceHead}>BILLING &amp; INVOICE INFO</Text>
+                        <Text style={[styles.invoiceChip, chargesOrder.INV_NUMBER ? styles.invoiceChipBilled : styles.invoiceChipUnbilled]}>
+                          {chargesOrder.INV_NUMBER ? 'Billed' : 'Unbilled'}
+                        </Text>
+                      </View>
+                      <View style={styles.invoiceGrid}>
+                        <View style={styles.invoiceCell}><Text style={styles.invoiceLabel}>Invoice ID</Text><Text style={styles.invoiceValue}>{chargesOrder.INVOICE_ID || '—'}</Text></View>
+                        <View style={styles.invoiceCell}><Text style={styles.invoiceLabel}>Invoice No</Text><Text style={styles.invoiceValue}>{chargesOrder.INV_NUMBER || '—'}</Text></View>
+                        <View style={styles.invoiceCell}><Text style={styles.invoiceLabel}>Invoice Date</Text><Text style={styles.invoiceValue}>{chargesOrder.INVOICE_DATE ? fmtDate(chargesOrder.INVOICE_DATE, 'date') : '—'}</Text></View>
+                      </View>
+                    </View>
+                  ) : null}
+
+                  <Text style={styles.chargesSectionTitle}>FREIGHT &amp; HANDLING</Text>
+                  {charges.length ? charges.map((item, i) => (
+                    <View key={i} style={styles.chargeRow}>
+                      <Text style={styles.chargeLabel}>{item.label}</Text>
+                      <Text style={styles.chargeValue}>{money(item.v)}</Text>
+                    </View>
+                  )) : (
+                    <Text style={styles.chargesEmpty}>No base/handling charges applied</Text>
+                  )}
+
+                  <View style={[styles.chargeRow, styles.chargeSubtotalRow]}>
+                    <Text style={styles.chargeSubtotalLabel}>Taxable Subtotal</Text>
+                    <Text style={styles.chargeSubtotalValue}>{money(chargesOrder.TAXABLE)}</Text>
+                  </View>
+
+                  {taxes.length ? <Text style={styles.chargesSectionTitle}>TAXES</Text> : null}
+                  {taxes.map((item, i) => (
+                    <View key={`t${i}`} style={styles.chargeRow}>
+                      <Text style={styles.chargeLabel}>{item.label}</Text>
+                      <Text style={styles.chargeValue}>{money(item.v)}</Text>
+                    </View>
+                  ))}
+
+                  <View style={[styles.chargeRow, styles.chargeTotalRow]}>
+                    <Text style={styles.chargeTotalLabel}>Grand Total</Text>
+                    <Text style={styles.chargeTotalValue}>{money(chargesOrder.TOTAL)}</Text>
+                  </View>
+
+                  {isManagerPlus ? (
+                    <View style={styles.buyBox}>
+                      <View style={styles.buyHeadRow}>
+                        <Text style={styles.buyTitle}>Carrier Buy Cost ({chargesOrder.CARRIER || '—'})</Text>
+                        <Text style={[styles.buyMargin, (sellTotal - buyTotal) >= 0 ? styles.buyMarginPos : styles.buyMarginNeg]}>
+                          Margin: {money(sellTotal - buyTotal)}
+                        </Text>
+                      </View>
+                      {[
+                        { label: 'Buy Freight', v: chargesOrder.BUY_FREIGHT },
+                        { label: 'Buy CN Cost', v: chargesOrder.BUY_CN_COST },
+                        { label: 'Buy Fuel + Dev', v: chargesOrder.BUY_FUEL_DEV },
+                        { label: 'Buy VAS', v: chargesOrder.BUY_VAS },
+                        { label: 'Other Buy Cost', v: chargesOrder.OTHER_BUY_COST },
+                        { label: 'Buy GST', v: chargesOrder.BUY_GST },
+                      ].map((row, i) => (
+                        <View key={`b${i}`} style={styles.chargeRow}>
+                          <Text style={styles.chargeLabel}>{row.label}</Text>
+                          <Text style={styles.chargeValue}>{money(row.v)}</Text>
+                        </View>
+                      ))}
+                      <View style={[styles.chargeRow, styles.buyTotalRow]}>
+                        <Text style={styles.buyTotalLabel}>Total Buy Cost</Text>
+                        <Text style={styles.buyTotalValue}>{money(buyTotal)}</Text>
+                      </View>
+                    </View>
+                  ) : null}
+                </>
+              );
+            })() : null}
+          </ScrollView>
+        </View>
+      </View>
+    </Modal>
+
+    {/* ── Shipments Reports (web shipments-reports.js) ── */}
+    <ShipmentsReportModal
+      visible={reportVisible}
+      onClose={() => setReportVisible(false)}
+      initialTile={reportTile}
+      orders={orders}
+      b2b2cMap={b2b2cMap}
+      productsMap={productsMap}
+      multiboxMap={multiboxMap}
+      uploadsMap={uploadsMap}
+      shipmentsMap={shipmentsMap}
+      branchesMap={branchesMap}
+      carriersMap={carriersMap}
+      modesMap={modesMap}
+      canSeeCost={isManagerPlus}
+    />
 
     {/* ── Filter Modal — mounted for every view (tiles + list) ── */}
     <FilterModal
@@ -1743,6 +1976,53 @@ const styles = StyleSheet.create({
   uploadTypeChipActive: { backgroundColor: COLORS.primary, borderColor: COLORS.primary },
   uploadTypeChipText: { fontSize: 12, fontWeight: '700', color: '#475569' },
   uploadTypeChipTextActive: { color: '#ffffff' },
+
+  // Charges & Taxes Breakdown modal (web #chargesModal)
+  chargesOverlay: { flex: 1, backgroundColor: 'rgba(15,23,42,0.55)', justifyContent: 'center', alignItems: 'center', padding: 16 },
+  chargesBackdrop: { ...StyleSheet.absoluteFillObject },
+  chargesSheet: {
+    width: '100%', maxWidth: 520, maxHeight: '88%',
+    backgroundColor: '#ffffff', borderRadius: 16, overflow: 'hidden',
+    borderWidth: 1, borderColor: '#e2e8f0',
+    ...(Platform.OS === 'web'
+      ? { boxShadow: '0 12px 32px rgba(15,23,42,0.25)' }
+      : { shadowColor: '#0f172a', shadowOpacity: 0.25, shadowRadius: 18, shadowOffset: { width: 0, height: 8 }, elevation: 12 }),
+  },
+  chargesHeader: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 16, paddingVertical: 12, borderBottomWidth: 1, borderBottomColor: '#f1f5f9', backgroundColor: '#f8fafc' },
+  chargesTitle: { fontSize: 14, fontWeight: '900', color: '#1e293b' },
+  chargesSubtitle: { fontSize: 10.5, color: '#64748b', marginTop: 2, fontWeight: '600' },
+  chargesClose: { fontSize: 16, color: '#64748b', fontWeight: '900', padding: 4 },
+  chargesBody: { paddingHorizontal: 14, paddingTop: 12 },
+  invoiceBox: { backgroundColor: '#eff6ff', borderWidth: 1, borderColor: '#bfdbfe', borderRadius: 10, padding: 10, marginBottom: 12 },
+  invoiceHeadRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 6 },
+  invoiceHead: { fontSize: 9.5, fontWeight: '900', color: '#1e3a8a', letterSpacing: 0.8 },
+  invoiceChip: { fontSize: 9.5, fontWeight: '800', paddingHorizontal: 6, paddingVertical: 1, borderRadius: 4, overflow: 'hidden' },
+  invoiceChipBilled: { backgroundColor: '#bfdbfe', color: '#1e3a8a' },
+  invoiceChipUnbilled: { backgroundColor: '#e2e8f0', color: '#475569' },
+  invoiceGrid: { flexDirection: 'row', gap: 8 },
+  invoiceCell: { flex: 1, minWidth: 0 },
+  invoiceLabel: { fontSize: 9.5, color: '#64748b', fontWeight: '700' },
+  invoiceValue: { fontSize: 11, color: '#0f172a', fontWeight: '800', marginTop: 1 },
+  chargesSectionTitle: { fontSize: 9.5, fontWeight: '900', color: '#475569', letterSpacing: 0.8, marginTop: 8, marginBottom: 4 },
+  chargeRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingVertical: 6, borderBottomWidth: 1, borderBottomColor: '#f1f5f9' },
+  chargeLabel: { fontSize: 11.5, color: '#475569', fontWeight: '600', flex: 1, minWidth: 0 },
+  chargeValue: { fontSize: 11.5, color: '#0f172a', fontWeight: '800' },
+  chargesEmpty: { fontSize: 11, color: '#94a3b8', fontStyle: 'italic', paddingVertical: 8 },
+  chargeSubtotalRow: { backgroundColor: '#f8fafc', marginTop: 2 },
+  chargeSubtotalLabel: { fontSize: 11.5, color: '#334155', fontWeight: '800' },
+  chargeSubtotalValue: { fontSize: 11.5, color: '#0f172a', fontWeight: '900' },
+  chargeTotalRow: { backgroundColor: '#eff6ff', marginTop: 6, borderBottomWidth: 0, borderRadius: 8, paddingHorizontal: 8 },
+  chargeTotalLabel: { fontSize: 12.5, color: '#1e3a8a', fontWeight: '900' },
+  chargeTotalValue: { fontSize: 14, color: '#1d4ed8', fontWeight: '900' },
+  buyBox: { marginTop: 14, backgroundColor: '#eef2ff', borderWidth: 1, borderColor: '#c7d2fe', borderRadius: 10, padding: 10 },
+  buyHeadRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginBottom: 6 },
+  buyTitle: { fontSize: 10, color: '#312e81', fontWeight: '900', flex: 1, minWidth: 0 },
+  buyMargin: { fontSize: 9.5, fontWeight: '800', paddingHorizontal: 6, paddingVertical: 2, borderRadius: 4, overflow: 'hidden' },
+  buyMarginPos: { backgroundColor: '#d1fae5', color: '#065f46' },
+  buyMarginNeg: { backgroundColor: '#fee2e2', color: '#b91c1c' },
+  buyTotalRow: { borderBottomWidth: 0, paddingTop: 8 },
+  buyTotalLabel: { fontSize: 11.5, color: '#312e81', fontWeight: '900' },
+  buyTotalValue: { fontSize: 12.5, color: '#312e81', fontWeight: '900' },
 });
 
 export default React.memo(OrdersScreen);

@@ -214,6 +214,7 @@ export default function TrackingPane({
   onWhatsApp,
   onRefresh,
   onViewPod,
+  onResetTracking,
   podLabel = 'Show POD',
   style,
 }) {
@@ -253,6 +254,7 @@ export default function TrackingPane({
             ...(onMail ? [{ icon: 'envelope', label: 'Email tracking', onPress: onMail }] : []),
             ...(onWhatsApp ? [{ icon: 'whatsapp', label: 'WhatsApp tracking', onPress: onWhatsApp }] : []),
             ...(onViewPod ? [{ icon: 'eye', label: podLabel, onPress: onViewPod }] : []),
+            ...(onResetTracking ? [{ icon: 'trash', label: 'Reset tracking (Admin)', onPress: onResetTracking }] : []),
           ]}
         />
       }

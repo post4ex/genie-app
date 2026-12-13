@@ -307,11 +307,31 @@ export default function PackagingsPane({
                 <View style={styles.tableBox}>
                   <TableHead tint={TABLE_TINTS.product} cols={[{ label: 'DOC' }, { label: 'TYPE' }, { label: 'EWAY' }, { label: 'AMT', right: true }]} />
                   {products.map(function(p, i) {
+                    // Web parity (renderProductAndBoxDetails): DOC# / EWAY are links
+                    // when a matching Product upload exists.
+                    const docIdx = uploads.findIndex(function(up) {
+                      return up.UPLOAD_TYPE === 'Product' && up.DOC_NUMBER === p.DOC_NUMBER && String(up.DOC_TYPE || '').toUpperCase() !== 'EWB';
+                    });
+                    const ewayIdx = uploads.findIndex(function(up) {
+                      return up.UPLOAD_TYPE === 'Product' && up.DOC_NUMBER === p.EWAY_IF && String(up.DOC_TYPE || '').toUpperCase() === 'EWB';
+                    });
                     return (
                       <View key={i} style={[styles.tableRow, i % 2 === 1 && { backgroundColor: TABLE_TINTS.product.rowAlt }, i === products.length - 1 && styles.lastRow]}>
-                        <Text style={styles.cellStrong} numberOfLines={1}>{p.DOC_NUMBER || "N/A"}</Text>
+                        {docIdx >= 0 ? (
+                          <TouchableOpacity onPress={function() { setViewIndex(docIdx); }} accessibilityLabel={'Open document ' + (p.DOC_NUMBER || '')}>
+                            <Text style={[styles.cellStrong, styles.linkCell]} numberOfLines={1}>{p.DOC_NUMBER || "N/A"}</Text>
+                          </TouchableOpacity>
+                        ) : (
+                          <Text style={styles.cellStrong} numberOfLines={1}>{p.DOC_NUMBER || "N/A"}</Text>
+                        )}
                         <Text style={styles.cellMuted} numberOfLines={1}>{p.DOC_TYPE || "—"}</Text>
-                        <Text style={styles.cellMuted} numberOfLines={1}>{p.EWAY_IF || "—"}</Text>
+                        {ewayIdx >= 0 ? (
+                          <TouchableOpacity onPress={function() { setViewIndex(ewayIdx); }} accessibilityLabel={'Open e-way bill ' + (p.EWAY_IF || '')}>
+                            <Text style={[styles.cellMuted, styles.linkCell]} numberOfLines={1}>{p.EWAY_IF || "—"}</Text>
+                          </TouchableOpacity>
+                        ) : (
+                          <Text style={styles.cellMuted} numberOfLines={1}>{p.EWAY_IF || "—"}</Text>
+                        )}
                         <View style={styles.pillWrap}>
                           <Text style={[styles.amountPill, { backgroundColor: TABLE_TINTS.product.pillBg, color: TABLE_TINTS.product.pillText }]}>{parseFloat(p.AMOUNT || 0).toFixed(2)}</Text>
                         </View>
@@ -491,6 +511,7 @@ export default function PackagingsPane({
 }
 
 const styles = StyleSheet.create({
+  linkCell: { color: '#2563eb', textDecorationLine: 'underline' },
   actionRow:      { flexDirection: "row", gap: 4, alignItems: "center" },
   noDataText:     { fontSize: 12, color: "#94a3b8", fontStyle: "italic", paddingVertical: 4 },
   sections:       { paddingTop: 2 },

@@ -37,15 +37,15 @@ import { useOtpGate } from '../components/OtpGate';
 import { FieldValidation, InputValidator } from '../utils/input-validator';
 import { fmtDate } from '../utils/formatIST';
 
-const B2B_TYPE_OPTIONS = ['CLIENT', 'VENDOR', 'SUPPLIER'];
+const B2B_TYPE_OPTIONS = ['CLIENT', 'VENDOR', 'SUPPLIER', 'AGENT', 'SUPER'];
 const B2B_STATUS_OPTIONS = ['ACTIVE', 'BLOCKED', 'QUOTED', 'INACTIVE'];
 const B2B_RATE_LIST_OPTIONS = ['STANDARD', 'DYNAMIC', 'SIMPLIFIED'];
 const B2B_SUBSCRIPTION_OPTIONS = ['BASIC', 'STANDARD', 'PREMIUM', 'ENTERPRISE'];
 const B2B_ZONE_FIELDS = {
   1: ['CODE', 'BRANCH', 'B2B_NAME', 'B2B_TYPE', 'STATUS', 'RATE_LIST', 'RESP_MIN_WT', '20_DAYS_LIMIT'],
-  2: ['MOBILE_NUMBER', 'EMAIL', 'B2B_ADDRESS', 'B2B_LANDMARK', 'B2B_PINCODE', 'B2B_CITY', 'B2B_STATE', 'CODE_STATE', 'WP_ALERTS', 'WP_GROUP'],
+  2: ['MOBILE_NUMBER', 'EMAIL', 'B2B_ADDRESS', 'B2B_LANDMARK', 'B2B_PINCODE', 'B2B_CITY', 'B2B_STATE', 'CODE_STATE', 'WP_ALERTS', 'WP_GROUP', 'CRM_NAME', 'CRM_MOBILE', 'CSD_NAME', 'CSD_MOBILE', 'ACCOUNTS_NAME', 'ACCOUNTS_MOBILE', 'AREA_MANAGER_NAME', 'AREA_MANAGER_MOBILE', 'OPS_MOBILE', 'AREA_GROUPS'],
   3: ['GST_CODE', 'GSTIN', 'PAN', 'AADHAAR', 'GST_INC'],
-  4: ['BILL_CYCLE', 'SUBSCRIPTION_TYPE', 'CREDIT_LIMIT', 'MAX_USERS_ALLOWED', 'MAX_LOGINS_PER_USER', 'UNPAID_BILL_LIMIT', 'FUEL_CHARGES', 'DEV_CHARGES', 'PCT_TOPAY_IF', 'PCT_COD_IF', 'PCT_FOV_IF', 'AWB_CHARGES', 'PACKING_CHARGES', 'CLEARING_CHG', 'EWAY_IF', 'WEIGHT_CHANGE'],
+  4: ['BILL_CYCLE', 'SUBSCRIPTION_TYPE', 'CREDIT_LIMIT', 'MAX_USERS_ALLOWED', 'MAX_LOGINS_PER_USER', 'UNPAID_BILL_LIMIT', 'FUEL_CHARGES', 'DEV_CHARGES', 'PCT_TOPAY_IF', 'PCT_COD_IF', 'PCT_FOV_IF', 'AWB_CHARGES', 'PACKING_CHARGES', 'CLEARING_CHG', 'EWAY_IF', 'WEIGHT_CHANGE', 'CREDIT_DAYS', 'LATE_INTEREST_PCT', 'CHEQUE_BOUNCE_CHARGE', 'CN_STD', 'CN_STD_STICKER', 'CN_PRAX', 'CN_PRAX_STICKER', 'CN_VAS', 'CN_VAS_STICKER', 'CN_PRO', 'CN_PRO_STICKER', 'CN_INTL', 'CN_INTL_STICKER', 'COD_MIN_CHARGE', 'COD_SLABS', 'TOPAY_CHARGES', 'FOV_MIN_CHARGE', 'FOV_OWNER_SLABS', 'FOV_CARRIER_SLABS', 'VOL_DIVISORS', 'VOL_DIVISORS_NORTH', 'HEAVY_PIECE_HANDLING', 'SOFTWARE_SLABS', 'ODA_CHARGES', 'EXTRA_SURCHARGES', 'LIABILITY_RULES'],
 };
 
 const B2B_BILL_CYCLE_OPTIONS = [
@@ -2018,6 +2018,34 @@ export default function AdminScreen({
                 );
               })()}
             </View>
+            <Text style={[styles.sectionSubHeading, { marginTop: 10 }]}>Escalation Contacts &amp; Area Groups</Text>
+            {[
+              ['CRM_NAME', 'CRM Name', 'CRM_MOBILE', 'CRM Mobile'],
+              ['CSD_NAME', 'CSD Name', 'CSD_MOBILE', 'CSD Mobile'],
+              ['ACCOUNTS_NAME', 'Accounts Name', 'ACCOUNTS_MOBILE', 'Accounts Mobile'],
+              ['AREA_MANAGER_NAME', 'Area Manager', 'AREA_MANAGER_MOBILE', 'Area Manager Mobile'],
+            ].map(([nk, nl, mk, ml]) => (
+              <View key={nk} style={styles.formRow2}>
+                <View style={styles.formCol}>
+                  <Text style={styles.fieldLabel}>{nl}</Text>
+                  <TextInput style={styles.input} value={String(form[nk] || '')} onChangeText={val => setForm(c => ({ ...c, [nk]: val }))} placeholder={nl} />
+                </View>
+                <View style={styles.formCol}>
+                  <Text style={styles.fieldLabel}>{ml}</Text>
+                  <TextInput style={styles.input} value={String(form[mk] || '')} onChangeText={val => setForm(c => ({ ...c, [mk]: val }))} placeholder="91XXXXXXXXXX" maxLength={12} keyboardType="phone-pad" />
+                </View>
+              </View>
+            ))}
+            <View style={styles.formRow2}>
+              <View style={styles.formCol}>
+                <Text style={styles.fieldLabel}>Ops / Hub Mobile</Text>
+                <TextInput style={styles.input} value={String(form.OPS_MOBILE || '')} onChangeText={val => setForm(c => ({ ...c, OPS_MOBILE: val }))} placeholder="91XXXXXXXXXX" maxLength={12} keyboardType="phone-pad" />
+              </View>
+              <View style={styles.formCol}>
+                <Text style={styles.fieldLabel}>Area Groups (JSON / CSV)</Text>
+                <TextInput style={styles.input} value={String(form.AREA_GROUPS || '')} onChangeText={val => setForm(c => ({ ...c, AREA_GROUPS: val }))} placeholder='["UP West Ops"]' />
+              </View>
+            </View>
             {selected && (
               <View style={styles.zoneFooterRow}>
                 <Button variant="secondary" size="sm" icon="check" loading={savingZone === 2} disabled={saving || savingZone !== null} onPress={() => saveB2bSection(2, 'Zone 2')}>
@@ -2300,6 +2328,49 @@ export default function AdminScreen({
                 />
               </View>
             </View>
+            <Text style={[styles.sectionSubHeading, { marginTop: 10 }]}>CN Charges, Penalties &amp; Policy Rules</Text>
+            <View style={styles.formRow3}>
+              {[
+                ['CREDIT_DAYS', 'Credit Days'],
+                ['LATE_INTEREST_PCT', 'Late Int %'],
+                ['CHEQUE_BOUNCE_CHARGE', 'Bounce ₹'],
+                ['CN_STD', 'CN STD ₹'],
+                ['CN_STD_STICKER', 'STD Stk ₹'],
+                ['CN_PRAX', 'CN PRAX ₹'],
+                ['CN_PRAX_STICKER', 'PRAX Stk ₹'],
+                ['CN_VAS', 'CN VAS ₹'],
+                ['CN_VAS_STICKER', 'VAS Stk ₹'],
+                ['CN_PRO', 'CN PRO ₹'],
+                ['CN_PRO_STICKER', 'PRO Stk ₹'],
+                ['CN_INTL', 'CN INTL ₹'],
+                ['CN_INTL_STICKER', 'INTL Stk ₹'],
+                ['COD_MIN_CHARGE', 'COD Min ₹'],
+                ['TOPAY_CHARGES', 'To-Pay ₹'],
+                ['FOV_MIN_CHARGE', 'FOV Min ₹'],
+              ].map(([fk, fl]) => (
+                <View key={fk} style={styles.formCol}>
+                  <Text style={styles.fieldLabel}>{fl}</Text>
+                  <TextInput style={styles.input} value={String(form[fk] ?? '')} onChangeText={val => setForm(c => ({ ...c, [fk]: val }))} placeholder="0" keyboardType="numeric" />
+                </View>
+              ))}
+            </View>
+            {[
+              ['VOL_DIVISORS', 'Volumetric Divisors (JSON)'],
+              ['VOL_DIVISORS_NORTH', 'North Volumetric Divisors (JSON)'],
+              ['COD_SLABS', 'COD Slabs (JSON)'],
+              ['FOV_OWNER_SLABS', 'FOV Owner Slabs (JSON)'],
+              ['FOV_CARRIER_SLABS', 'FOV Carrier Slabs (JSON)'],
+              ['HEAVY_PIECE_HANDLING', 'Heavy Piece Handling (JSON)'],
+              ['SOFTWARE_SLABS', 'Software Slabs (JSON)'],
+              ['ODA_CHARGES', 'ODA Charges (JSON)'],
+              ['EXTRA_SURCHARGES', 'Extra Surcharges (JSON)'],
+              ['LIABILITY_RULES', 'Liability Rules (JSON)'],
+            ].map(([jk, jl]) => (
+              <View key={jk} style={styles.field}>
+                <Text style={styles.fieldLabel}>{jl}</Text>
+                <TextInput style={styles.input} value={String(form[jk] || '')} onChangeText={val => setForm(c => ({ ...c, [jk]: val }))} placeholder="{}" autoCapitalize="none" />
+              </View>
+            ))}
             {selected && (
               <View style={styles.zoneFooterRow}>
                 <Button variant="secondary" size="sm" icon="check" loading={savingZone === 4} disabled={saving || savingZone !== null} onPress={() => saveB2bSection(4, 'Zone 4')}>
