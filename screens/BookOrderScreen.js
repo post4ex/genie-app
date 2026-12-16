@@ -539,6 +539,7 @@ export default memo(function BookOrderScreen({
   // Add Contact modal (Web: book-order-add-contact.js)
   const [buyCostVisible, setBuyCostVisible] = useState(false); // Manager+ carrier cost breakdown
   const [addContactVisible, setAddContactVisible] = useState(false);
+  const [acKeyboardOpen, setAcKeyboardOpen] = useState(false);
   const [addContactType, setAddContactType] = useState('sender'); // 'sender' | 'receiver'
   const [acSaving, setAcSaving] = useState(false);
   const [acError, setAcError] = useState('');
@@ -1067,14 +1068,24 @@ export default memo(function BookOrderScreen({
   useEffect(() => {
     if (!addContactVisible) {
       acFocusedInputRef.current = null;
-      return;
+      setAcKeyboardOpen(false);
+      return undefined;
     }
-    const sub = Keyboard.addListener('keyboardDidShow', () => {
+    const showEv = Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow';
+    const hideEv = Platform.OS === 'ios' ? 'keyboardWillHide' : 'keyboardDidHide';
+    const subShow = Keyboard.addListener(showEv, () => {
+      setAcKeyboardOpen(true);
       if (acFocusedInputRef.current) {
         setTimeout(() => ensureAcInputVisible(acFocusedInputRef.current), 60);
       }
     });
-    return () => sub.remove();
+    const subHide = Keyboard.addListener(hideEv, () => {
+      setAcKeyboardOpen(false);
+    });
+    return () => {
+      subShow.remove();
+      subHide.remove();
+    };
   }, [addContactVisible]);
 
   const focusInput = (ref, needsDropdownRoom = false) => {
@@ -4486,7 +4497,7 @@ export default memo(function BookOrderScreen({
             behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
             style={styles.acSheetContainer}
           >
-            <View style={[styles.acSheet, { paddingBottom: Math.max(insets.bottom, 12) }]}>
+            <View style={[styles.acSheet, { paddingBottom: acKeyboardOpen ? 4 : Math.max(insets.bottom, 12) }]}>
               {/* Header */}
               <View style={styles.acHeader}>
                 <View style={styles.acHeaderTitleRow}>
@@ -4514,7 +4525,7 @@ export default memo(function BookOrderScreen({
               <ScrollView
                 ref={acScrollViewRef}
                 style={styles.acBody}
-                contentContainerStyle={[styles.acBodyContent, { paddingBottom: Math.max(insets.bottom, 24) + 140 }]}
+                contentContainerStyle={[styles.acBodyContent, { paddingBottom: acKeyboardOpen ? 28 : Math.max(insets.bottom, 24) + 32 }]}
                 keyboardShouldPersistTaps="handled"
                 automaticallyAdjustKeyboardInsets={true}
                 showsVerticalScrollIndicator={false}
@@ -4969,28 +4980,51 @@ export default memo(function BookOrderScreen({
                   </View>
                 ) : null}
                 </View>
+                {acKeyboardOpen ? (
+                  <View style={[styles.acFooter, { paddingHorizontal: 0, marginTop: 12 }]}>
+                    <Button
+                      variant="secondary"
+                      size="md"
+                      label="Cancel"
+                      onPress={() => setAddContactVisible(false)}
+                      disabled={acSaving}
+                      style={styles.acFooterCancel}
+                    />
+                    <Button
+                      variant="primary"
+                      size="md"
+                      icon="check"
+                      loading={acSaving}
+                      label="Save Contact"
+                      onPress={handleAcSave}
+                      style={styles.acFooterSave}
+                    />
+                  </View>
+                ) : null}
               </ScrollView>
 
               {/* Footer Actions */}
-              <View style={styles.acFooter}>
-                <Button
-                  variant="secondary"
-                  size="md"
-                  label="Cancel"
-                  onPress={() => setAddContactVisible(false)}
-                  disabled={acSaving}
-                  style={styles.acFooterCancel}
-                />
-                <Button
-                  variant="primary"
-                  size="md"
-                  icon="check"
-                  loading={acSaving}
-                  label="Save Contact"
-                  onPress={handleAcSave}
-                  style={styles.acFooterSave}
-                />
-              </View>
+              {!acKeyboardOpen ? (
+                <View style={styles.acFooter}>
+                  <Button
+                    variant="secondary"
+                    size="md"
+                    label="Cancel"
+                    onPress={() => setAddContactVisible(false)}
+                    disabled={acSaving}
+                    style={styles.acFooterCancel}
+                  />
+                  <Button
+                    variant="primary"
+                    size="md"
+                    icon="check"
+                    loading={acSaving}
+                    label="Save Contact"
+                    onPress={handleAcSave}
+                    style={styles.acFooterSave}
+                  />
+                </View>
+              ) : null}
             </View>
           </KeyboardAvoidingView>
         </View>

@@ -1,6 +1,6 @@
 import React, { useRef, useEffect, useState } from 'react';
 import {
-  StyleSheet, View, TouchableOpacity, Platform, Animated
+  StyleSheet, View, TouchableOpacity, Platform, Animated, Keyboard,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { GradientIcon } from './icons';
@@ -51,7 +51,19 @@ const floatingShadow = Platform.OS === 'web'
 function BottomMenuSheet({ activeTab, onNavigate }) {
   const insets = useSafeAreaInsets();
   const [barWidth, setBarWidth] = useState(0);
+  const [keyboardOpen, setKeyboardOpen] = useState(false);
   const indicatorAnim = useRef(new Animated.Value(0)).current;
+
+  useEffect(() => {
+    const showEv = Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow';
+    const hideEv = Platform.OS === 'ios' ? 'keyboardWillHide' : 'keyboardDidHide';
+    const s = Keyboard.addListener(showEv, () => setKeyboardOpen(true));
+    const h = Keyboard.addListener(hideEv, () => setKeyboardOpen(false));
+    return () => {
+      s.remove();
+      h.remove();
+    };
+  }, []);
 
   // Active tab index for the sliding pill (-1 when on Dashboard / off-bar screen)
   const activeIndex = TABS.findIndex((t) => t.key === activeTab);
@@ -66,6 +78,8 @@ function BottomMenuSheet({ activeTab, onNavigate }) {
       tension: 90,
     }).start();
   }, [activeIndex, indicatorAnim]);
+
+  if (keyboardOpen) return null;
 
   return (
     <View style={[styles.container, { marginBottom: Math.max(insets.bottom + 6, 12) }]}>
