@@ -221,6 +221,8 @@ function OrdersScreen({
   const isAdminPlus = roleLevel >= (ROLE_LEVELS.ADMIN || 90);
 
   // Scroll preservation refs & effect
+  const tilesScrollRef = useRef(null);
+  const tilesScrollOffsetRef = useRef(0);
   const flatListRef = useRef(null);
   const listScrollOffsetRef = useRef(0);
 
@@ -246,6 +248,19 @@ function OrdersScreen({
   }, [navigationRequest, orders]);
 
   useEffect(() => {
+    listScrollOffsetRef.current = 0;
+  }, [selectedTile]);
+
+  useEffect(() => {
+    if (currentView === 'tiles' && tilesScrollOffsetRef.current > 0) {
+      const timer = setTimeout(() => {
+        tilesScrollRef.current?.scrollTo({
+          y: tilesScrollOffsetRef.current,
+          animated: false,
+        });
+      }, 30);
+      return () => clearTimeout(timer);
+    }
     if (currentView === 'list' && listScrollOffsetRef.current > 0) {
       const timer = setTimeout(() => {
         flatListRef.current?.scrollToOffset({
@@ -1238,7 +1253,12 @@ function OrdersScreen({
     if (currentView === 'tiles') {
       return (
       <ScrollView
+        ref={tilesScrollRef}
         style={styles.container}
+        onScroll={(e) => {
+          tilesScrollOffsetRef.current = e.nativeEvent.contentOffset.y;
+        }}
+        scrollEventThrottle={16}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={COLORS.primary} />}
       >
         <PageHeader

@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -409,6 +409,29 @@ function AdminScreen({
   const [activeTile, setActiveTile] = useState(null);
   const [selected, setSelected] = useState(null);
   const [mobileDetailVisible, setMobileDetailVisible] = useState(false);
+  const tilesScrollRef = useRef(null);
+  const tilesScrollOffsetRef = useRef(0);
+  const listScrollRef = useRef(null);
+  const listScrollOffsetRef = useRef(0);
+
+  useEffect(() => {
+    listScrollOffsetRef.current = 0;
+  }, [activeTile]);
+
+  useEffect(() => {
+    if (!activeTile && tilesScrollOffsetRef.current > 0) {
+      const timer = setTimeout(() => {
+        tilesScrollRef.current?.scrollTo({ y: tilesScrollOffsetRef.current, animated: false });
+      }, 30);
+      return () => clearTimeout(timer);
+    }
+    if (activeTile && (!isMobile || !mobileDetailVisible) && listScrollOffsetRef.current > 0) {
+      const timer = setTimeout(() => {
+        listScrollRef.current?.scrollToOffset({ offset: listScrollOffsetRef.current, animated: false });
+      }, 30);
+      return () => clearTimeout(timer);
+    }
+  }, [activeTile, isMobile, mobileDetailVisible]);
   const [tileSearchQuery, setTileSearchQuery] = useState('');
   const [query, setQuery] = useState('');
   const [loading, setLoading] = useState(false);
@@ -4242,7 +4265,10 @@ function AdminScreen({
   if (!activeTile) {
     return (
       <ScrollView
+        ref={tilesScrollRef}
         style={styles.container}
+        onScroll={(e) => { tilesScrollOffsetRef.current = e.nativeEvent.contentOffset.y; }}
+        scrollEventThrottle={16}
         refreshControl={<RefreshControl refreshing={loading} onRefresh={reload} tintColor={COLORS.primary} />}
       >
         <PageHeader
@@ -4329,9 +4355,12 @@ function AdminScreen({
                 style={styles.listTrayFill}
               >
                 <FlatList
+                  ref={listScrollRef}
                   style={{ flex: 1 }}
                   data={filteredRecords}
                   renderItem={renderListRecord}
+                  onScroll={(e) => { listScrollOffsetRef.current = e.nativeEvent.contentOffset.y; }}
+                  scrollEventThrottle={16}
                   keyExtractor={(item, index) => `${String(keyFor(activeTile, item))}-${index}`}
                   refreshControl={<RefreshControl refreshing={loading} onRefresh={reload} tintColor={COLORS.primary} />}
                   contentContainerStyle={{ paddingTop: 6, paddingBottom: 10, flexGrow: 1 }}

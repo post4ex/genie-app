@@ -12,6 +12,7 @@ import {
 import * as Print from 'expo-print';
 import { File as FSFile, Paths } from 'expo-file-system';
 import * as Sharing from 'expo-sharing';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import DatePickerModal from './DatePickerModal';
 import Dropdown from './Dropdown';
 import Button from './Button';
@@ -185,6 +186,7 @@ export default function ShipmentsReportModal({
   token = '',
   apiBase = '',
 }) {
+  const insets = useSafeAreaInsets();
   const [tile, setTile] = useState(initialTile);
   const [period, setPeriod] = useState('30d');
   const [start, setStart] = useState('');
@@ -718,10 +720,10 @@ export default function ShipmentsReportModal({
   if (!visible) return null;
 
   return (
-    <Modal visible animationType="slide" transparent onRequestClose={onClose}>
+    <Modal visible animationType="slide" transparent statusBarTranslucent onRequestClose={onClose}>
       <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : 'height'} style={styles.overlay}>
         <TouchableOpacity style={styles.backdrop} activeOpacity={1} onPress={onClose} />
-        <View style={styles.sheet}>
+        <View style={[styles.sheet, { paddingBottom: Math.max(insets.bottom, 12) }]}>
           <View style={styles.header}>
             <GradientGlyph name="chart-bar" size={22} colors={BRAND} />
             <View style={{ flex: 1, minWidth: 0 }}>

@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator, Alert, BackHandler, FlatList, Modal, Platform, RefreshControl, ScrollView, StyleSheet,
   Text, TextInput, TouchableOpacity, View, useWindowDimensions,
@@ -98,6 +98,29 @@ function VaultScreen({ token = '', apiBase = '', user = {}, onEditOrder = null, 
   const [currentView, setCurrentView] = useState('tiles'); // 'tiles' | 'list'
   const [selectedTile, setSelectedTile] = useState(null);
   const [selected, setSelected] = useState(null);
+  const tilesScrollRef = useRef(null);
+  const tilesScrollOffsetRef = useRef(0);
+  const listScrollRef = useRef(null);
+  const listScrollOffsetRef = useRef(0);
+
+  useEffect(() => {
+    listScrollOffsetRef.current = 0;
+  }, [selectedTile]);
+
+  useEffect(() => {
+    if ((currentView === 'tiles' || !selectedTile) && tilesScrollOffsetRef.current > 0) {
+      const timer = setTimeout(() => {
+        tilesScrollRef.current?.scrollTo({ y: tilesScrollOffsetRef.current, animated: false });
+      }, 30);
+      return () => clearTimeout(timer);
+    }
+    if (selectedTile && (!selected || !isCompact) && listScrollOffsetRef.current > 0) {
+      const timer = setTimeout(() => {
+        listScrollRef.current?.scrollToOffset({ offset: listScrollOffsetRef.current, animated: false });
+      }, 30);
+      return () => clearTimeout(timer);
+    }
+  }, [currentView, selectedTile, selected, isCompact]);
 
   const [appData, setAppData] = useState({});
   const [datasets, setDatasets] = useState({});
@@ -1453,7 +1476,10 @@ function VaultScreen({ token = '', apiBase = '', user = {}, onEditOrder = null, 
   if (currentView === 'tiles' || !selectedTile) {
     return (
       <ScrollView
+        ref={tilesScrollRef}
         style={[styles.screen, styles.container]}
+        onScroll={(e) => { tilesScrollOffsetRef.current = e.nativeEvent.contentOffset.y; }}
+        scrollEventThrottle={16}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => loadLedger(true)} tintColor={COLORS.primary} />}
       >
         <PageHeader title="Ledger" subtitle="Accounting & Finance" />
@@ -1801,10 +1827,13 @@ function VaultScreen({ token = '', apiBase = '', user = {}, onEditOrder = null, 
             {!isCompact ? stage2SearchAndFilters : null}
             {isCompact ? (
               <FlatList
+                ref={listScrollRef}
                 data={noBranch || loading ? [] : searchedRows}
                 keyExtractor={(row, index) => String(row?.id ?? row?.CODE ?? row?.key ?? row?.doc_no ?? index)}
                 style={styles.listScroll}
                 contentContainerStyle={{ paddingBottom: 16 }}
+                onScroll={(e) => { listScrollOffsetRef.current = e.nativeEvent.contentOffset.y; }}
+                scrollEventThrottle={16}
                 keyboardShouldPersistTaps="handled"
                 keyboardDismissMode="on-drag"
                 initialNumToRender={12}

@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { ActivityIndicator, Image, Modal, Platform, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Tray from './Tray';
 import IconTray from './IconTray';
 import Icon, { GradientGlyph, GradientIcon } from './icons';
@@ -257,6 +258,7 @@ export default function PackagingsPane({
   onShareArea,
   resolveUrl = (u) => u,
 }) {
+  const insets = useSafeAreaInsets();
   const [viewIndex, setViewIndex] = useState(null);
   const viewing = viewIndex != null ? uploads[viewIndex] || null : null;
   const noProducts = products.length === 0;
@@ -405,9 +407,9 @@ export default function PackagingsPane({
       )}
 
       {/* ── Upload bottom sheet — 3/4 height, icon actions in the header ── */}
-      <Modal visible={!!viewing} transparent animationType="slide" onRequestClose={function() { setViewIndex(null); }}>
+      <Modal visible={!!viewing} transparent animationType="slide" statusBarTranslucent onRequestClose={function() { setViewIndex(null); }}>
         <View style={styles.sheetOverlay}>
-          <View style={styles.sheet}>
+          <View style={[styles.sheet, { paddingBottom: Math.max(insets.bottom, 12) }]}>
             <View style={styles.sheetHeader}>
               <View style={styles.sheetTitleRow}>
                 <GradientIcon name="upload" size={30} iconSize={14} colors={UPLOAD_GRAD} />

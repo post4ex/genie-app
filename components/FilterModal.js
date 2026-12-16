@@ -22,6 +22,7 @@
 
 import React, { useMemo, useState } from 'react';
 import { Modal, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Icon from './icons';
 import GradientText from './GradientText';
 import Button from './Button';
@@ -42,6 +43,7 @@ export default function FilterModal({
   onReset,
   onClose,
 }) {
+  const insets = useSafeAreaInsets();
   const start = dateRange?.start || '';
   const end = dateRange?.end || '';
   const onStart = dateRange?.onStart;
@@ -103,9 +105,9 @@ export default function FilterModal({
 
   return (
     <>
-      <Modal visible={visible} animationType="slide" transparent onRequestClose={onClose}>
+      <Modal visible={visible} animationType="slide" transparent statusBarTranslucent onRequestClose={onClose}>
         <View style={styles.overlay}>
-          <View style={styles.sheet}>
+          <View style={[styles.sheet, { paddingBottom: Math.max(insets.bottom, 12) }]}>
             <View style={styles.header}>
               <GradientText colors={['#047857', '#065f46']} style={styles.headerTitle}>{title}</GradientText>
               <Button

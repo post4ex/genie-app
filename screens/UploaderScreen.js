@@ -2360,8 +2360,8 @@ function UploaderScreen({
       {nativeCropVisible && Platform.OS !== 'web' ? renderNativeCropModal() : null}
 
       {nativeScanVisible ? (
-      <Modal visible={nativeScanVisible} animationType="slide" onRequestClose={() => setNativeScanVisible(false)}>
-        <View style={styles.scanModal}>
+      <Modal visible={nativeScanVisible} animationType="slide" statusBarTranslucent onRequestClose={() => setNativeScanVisible(false)}>
+        <View style={[styles.scanModal, { paddingTop: Math.max(insets.top, 12), paddingBottom: Math.max(insets.bottom, 16) }]}>
           <View style={styles.scanHeader}>
             <Text style={styles.scanTitle}>Scan barcode / QR</Text>
             <TouchableOpacity onPress={() => setNativeScanVisible(false)}><Text style={styles.scanClose}>✕ Close</Text></TouchableOpacity>
