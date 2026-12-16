@@ -11,7 +11,7 @@ import {
   Text, TextInput, TouchableOpacity, View, useWindowDimensions,
 } from 'react-native';
 import * as ImagePicker from 'expo-image-picker';
-import { File as FSFile, Paths } from 'expo-file-system';
+import * as FileSystem from 'expo-file-system/legacy';
 import * as Print from 'expo-print';
 import * as DocumentPicker from 'expo-document-picker';
 import { manipulateAsync, SaveFormat } from 'expo-image-manipulator';
@@ -55,13 +55,20 @@ const displayDate = (value) => {
   return Number.isNaN(date.getTime()) ? 'N/A' : date.toLocaleDateString();
 };
 
+const readUriBase64 = async (uri) => {
+  if (!uri) return '';
+  if (String(uri).startsWith('data:')) return String(uri).split(',')[1] || '';
+  try {
+    return await FileSystem.readAsStringAsync(uri, { encoding: FileSystem.EncodingType.Base64 });
+  } catch (_) {}
+  return '';
+};
+
 const assetData = async (asset) => {
   if (asset?.base64) return `data:${asset.mimeType || 'image/jpeg'};base64,${asset.base64}`;
   if (asset?.uri && Platform.OS !== 'web') {
-    try {
-      const base64 = await new FSFile(asset.uri).base64();
-      return `data:${asset.mimeType || 'image/jpeg'};base64,${base64}`;
-    } catch (_) {}
+    const base64 = await readUriBase64(asset.uri);
+    if (base64) return `data:${asset.mimeType || 'image/jpeg'};base64,${base64}`;
   }
   return asset?.uri || '';
 };
@@ -71,9 +78,10 @@ const dataUrlToCacheUri = async (dataUrl) => {
   const encoded = String(dataUrl).split(',')[1] || '';
   const mime = String(dataUrl).split(';')[0].split(':')[1] || 'image/jpeg';
   const ext = mime === 'image/png' ? 'png' : mime === 'application/pdf' ? 'pdf' : 'jpg';
-  const file = new FSFile(Paths.cache, `genie-uploader-${Date.now()}-${Math.random().toString(36).slice(2)}.${ext}`);
-  file.write(encoded, { encoding: 'base64' });
-  return file.uri;
+  const baseDir = FileSystem.cacheDirectory || '';
+  const uri = `${baseDir}genie-uploader-${Date.now()}-${Math.random().toString(36).slice(2)}.${ext}`;
+  await FileSystem.writeAsStringAsync(uri, encoded, { encoding: FileSystem.EncodingType.Base64 });
+  return uri;
 };
 
 // Web applyEnhancements() — exact CSS filter string. Sharpen is a web
@@ -266,6 +274,8 @@ function UploaderScreen({
   }, [isActive, previewVisible, existingViewer, nativeScanVisible, nativeCameraActive, enhancePanelVisible, nativeCropVisible, modalMode, onClose, selectedOrder, onBackHome]);
 
   // ── Hidden / restricted types (mini-uploader RBAC parity) ─────────────────
+  const hiddenTypesKey = Array.isArray(hiddenTypes) ? hiddenTypes.join('|') : '';
+  const initialOrderRefKey = initialOrder?.REFERENCE ? String(initialOrder.REFERENCE) : '';
   const effectiveHiddenTypes = useMemo(() => {
     const configured = hiddenTypes?.length ? hiddenTypes : (modalMode ? DEFAULT_HIDDEN_TYPES : []);
     const result = new Set(restrictedUploadTypes(role, configured, enforceRoleRestrictions));
@@ -275,7 +285,7 @@ function UploaderScreen({
     // are hidden until close().
     if (defaultType) UPLOAD_TYPES.filter((type) => type !== defaultType).forEach((type) => result.add(type));
     return result;
-  }, [hiddenTypes, defaultType, modalMode, role, enforceRoleRestrictions]);
+  }, [hiddenTypesKey, defaultType, modalMode, role, enforceRoleRestrictions]);
 
   // ── Derived data (web processAppData/filterAndRenderOrders) ───────────────
   const visibleOrders = useMemo(
@@ -341,7 +351,7 @@ function UploaderScreen({
     }
     setSelectedOrder(initialOrder);
     reply(`Ready. Uploading for: ${initialOrder.AWB_NUMBER || initialOrder.REFERENCE}`);
-  }, [initialOrder, initialType, defaultType, launchKey, modalMode, effectiveHiddenTypes]);
+  }, [initialOrderRefKey, initialType, defaultType, launchKey, modalMode]);
 
   useEffect(() => {
     let active = true;
@@ -742,11 +752,12 @@ function UploaderScreen({
     }
   };
 
-  const selectImageAt = (index) => {
+  const selectImageAt = (index, queueOverride = null) => {
+    const activeQueue = queueOverride || imageQueue;
     setImageIndex(index);
     setIsPreviewing(false);
     if (Platform.OS === 'web') setCropMode(true);
-    else if (imageQueue[index]) openNativeCrop(imageQueue[index]);
+    else if (activeQueue[index]) openNativeCrop(activeQueue[index]);
   };
 
   const makeCropPreviewDataUrl = async (uri) => {
@@ -760,6 +771,10 @@ function UploaderScreen({
       });
       if (result?.base64) return `data:image/jpeg;base64,${result.base64}`;
     } catch (_) {}
+    if (!String(uri).startsWith('data:')) {
+      const b64 = await readUriBase64(uri);
+      if (b64) return `data:image/jpeg;base64,${b64}`;
+    }
     return uri;
   };
 
@@ -914,8 +929,18 @@ function UploaderScreen({
   const scanBarcodeFromNativeImage = async (dataUrl) => {
     if (Platform.OS === 'web' || !dataUrl || String(dataUrl).startsWith('data:application/pdf')) return;
     try {
-      const uri = await dataUrlToCacheUri(dataUrl);
-      const barcodes = await scanFromURLAsync(uri, NATIVE_BARCODE_TYPES);
+      let uri = await dataUrlToCacheUri(dataUrl);
+      let barcodes = [];
+      try {
+        barcodes = await scanFromURLAsync(uri, NATIVE_BARCODE_TYPES);
+      } catch (firstErr) {
+        const reEncoded = await manipulateAsync(uri, [], { compress: 0.9, format: SaveFormat.JPEG, base64: false });
+        if (reEncoded?.uri) {
+          barcodes = await scanFromURLAsync(reEncoded.uri, NATIVE_BARCODE_TYPES);
+        } else {
+          throw firstErr;
+        }
+      }
       if (barcodes && barcodes.length > 0 && barcodes[0].data) {
         applyScanResult(String(barcodes[0].data || '').trim());
       } else {
@@ -1060,7 +1085,7 @@ function UploaderScreen({
               if (pageUri) next.push(pageUri);
             }
           } else {
-            const base64 = await new FSFile(asset.uri).base64();
+            const base64 = await readUriBase64(asset.uri);
             if (base64) next.push(`data:application/pdf;base64,${base64}`);
           }
         } else {
@@ -1246,7 +1271,7 @@ function UploaderScreen({
     }
     if (result.base64) return `data:image/jpeg;base64,${result.base64}`;
     if (result.uri) {
-      const base64 = await new FSFile(result.uri).base64();
+      const base64 = await readUriBase64(result.uri);
       if (base64) return `data:image/jpeg;base64,${base64}`;
       return result.uri;
     }
@@ -1266,12 +1291,19 @@ function UploaderScreen({
         let captureRefFunc = null;
         try { captureRefFunc = require('react-native-view-shot').captureRef; } catch (_) {}
         if (hasFilter && nativeProcessingRef.current && !isPdfItem && captureRefFunc) {
-          await new Promise((resolve) => setTimeout(resolve, 40));
+          await new Promise((resolve) => setTimeout(resolve, 25));
           const filteredBase64 = await captureRefFunc(nativeProcessingRef.current, {
-            format: 'jpg', quality: 0.9, result: 'base64',
-            width: nativeProcessingSize.width, height: nativeProcessingSize.height,
+            format: 'jpg', quality: 0.78, result: 'base64',
+            width: Math.min(nativeProcessingSize.width || maxDim, maxDim),
+            height: Math.min(nativeProcessingSize.height || maxDim, maxDim),
           });
-          if (filteredBase64) return await processNativeImage(`data:image/jpeg;base64,${filteredBase64}`, rotation, false, targetKB, maxDim);
+          if (filteredBase64) {
+            const approxBytes = filteredBase64.length * 0.75;
+            if (!rotation && approxBytes <= targetKB * 1024 * 1.15) {
+              return `data:image/jpeg;base64,${filteredBase64}`;
+            }
+            return await processNativeImage(`data:image/jpeg;base64,${filteredBase64}`, rotation, false, targetKB, maxDim);
+          }
         }
         return await processNativeImage(dataUrl, rotation, false, targetKB, maxDim);
       }
@@ -1302,11 +1334,12 @@ function UploaderScreen({
       reply(`Added ${task.type} for ${task.ref} to table.`);
       if (!locked) {
         if (imageQueue.length > 0) {
-          const remaining = imageQueue.length - 1;
+          const nextQueue = imageQueue.filter((_, i) => i !== imageIndex);
+          const remaining = nextQueue.length;
           const nextIndex = imageIndex < remaining ? imageIndex : 0;
-          setImageQueue((q) => q.filter((_, i) => i !== imageIndex));
+          setImageQueue(nextQueue);
           if (remaining > 0) {
-            selectImageAt(nextIndex);
+            selectImageAt(nextIndex, nextQueue);
           } else {
             setImageIndex(0);
             setRotation(0);
@@ -1345,10 +1378,11 @@ function UploaderScreen({
       return;
     }
     if (locked || imageQueue.length === 0) { resetUploader(); return; }
-    const remaining = imageQueue.length - 1;
+    const nextQueue = imageQueue.filter((_, i) => i !== imageIndex);
+    const remaining = nextQueue.length;
     const nextIndex = imageIndex < remaining ? imageIndex : 0;
-    setImageQueue((q) => q.filter((_, i) => i !== imageIndex));
-    if (remaining > 0) selectImageAt(nextIndex); else resetUploader();
+    setImageQueue(nextQueue);
+    if (remaining > 0) selectImageAt(nextIndex, nextQueue); else resetUploader();
   };
 
   // ── Staged rows (web #table-actions) ──────────────────────────────────────
@@ -1398,8 +1432,8 @@ function UploaderScreen({
 
   const nativeImagesAsDataUrls = async (images) => Promise.all(images.map(async (image) => {
     if (String(image).startsWith('data:')) return image;
-    const base64 = await new FSFile(image).base64();
-    return `data:image/png;base64,${base64}`;
+    const base64 = await readUriBase64(image);
+    return `data:image/jpeg;base64,${base64}`;
   }));
 
   const submitRows = async () => {
@@ -1447,11 +1481,11 @@ function UploaderScreen({
           } else if (images.length > 1 && Platform.OS !== 'web') {
             const printableImages = await nativeImagesAsDataUrls(images);
             const html = `<html><head><style>@page{size:A4;margin:10mm}html,body{margin:0;padding:0} .page{page-break-after:always;width:190mm;height:277mm;display:flex;align-items:flex-start;justify-content:center;overflow:hidden}.page:last-child{page-break-after:auto}img{max-width:190mm;max-height:277mm;object-fit:contain}</style></head><body>${printableImages.map((image) => `<div class="page"><img src="${image}" /></div>`).join('')}</body></html>`;
-            const pdf = await Print.printToFileAsync({ html, width: 794, height: 1123, margins: { left: 38, right: 38, top: 38, bottom: 38 } });
-            fileData = await new FSFile(pdf.uri).base64();
+            const pdf = await Print.printToFileAsync({ html, width: 794, height: 1123, base64: true, margins: { left: 38, right: 38, top: 38, bottom: 38 } });
+            fileData = pdf.base64 || (await readUriBase64(pdf.uri));
             contentType = 'application/pdf';
           } else if (!fileData && firstImage && Platform.OS !== 'web') {
-            fileData = await new FSFile(firstImage).base64();
+            fileData = await readUriBase64(firstImage);
           }
           if (!fileData) throw new Error('The selected file could not be converted to base64.');
           if (submitGeneration !== sessionGenerationRef.current) { aborted = true; return; }
@@ -1480,7 +1514,7 @@ function UploaderScreen({
           resetUploader();
           reply('Table cleared.');
           if (modalMode && onClose) onClose();
-        }, 1200);
+        }, 250);
         onRefresh?.();
       }
     } finally { setBusy(false); }
