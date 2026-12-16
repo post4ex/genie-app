@@ -26,6 +26,7 @@ import Icon, { GradientGlyph, GradientIcon } from '../components/icons';
 import GradientText from '../components/GradientText';
 import PageHeader from '../components/PageHeader';
 import Tray from '../components/Tray';
+import Button from '../components/Button';
 import { useOtpGate } from '../components/OtpGate';
 import DocCenterPane from '../components/DocCenterPane';
 import ShipmentDetailsPane from '../components/ShipmentDetailsPane';
@@ -154,8 +155,8 @@ const optionLabel = (options, v) => (options.find(o => o.value === v) || {}).lab
 function OrdersScreen({
   orders = [], searchQuery, setSearchQuery, refreshing, onRefresh,
   b2b2cMap = {}, b2bList = [], carriersMap = {}, modesMap = {}, productsMap = {}, multiboxMap = {}, uploadsMap = {}, shipmentsMap = {},
-  branchesMap = {}, token = '', apiBase = '', user = null, onEditOrder = null, role = 'STAFF', navigationRequest = null,
-  onBackHome = null
+  branchesMap = {}, token = '', apiBase = '', user = null, onEditOrder = null, onOpenUploader = null, role = 'STAFF', navigationRequest = null,
+  onBackHome = null, isActive = true
 }) {
   const requestedOrder = navigationRequest?.type === 'detail' && navigationRequest.reference != null
     ? orders.find((order) => String(order?.REFERENCE) === String(navigationRequest.reference)) || null
@@ -253,17 +254,34 @@ function OrdersScreen({
 
   // Back button handling across Orders views (detail → list → tiles → dashboard)
   useEffect(() => {
+    if (!isActive || (Platform.OS === 'android' && !BackHandler?.addEventListener)) return undefined;
     const handleBack = () => {
-      if (filterModalVisible) {
-        setFilterModalVisible(false);
+      if (reportVisible) {
+        setReportVisible(false);
+        return true;
+      }
+      if (chargesOrder !== null) {
+        setChargesOrder(null);
+        return true;
+      }
+      if (assignTargetOrder !== null) {
+        setAssignTargetOrder(null);
         return true;
       }
       if (updateStatusTargetOrder !== null) {
         setUpdateStatusTargetOrder(null);
         return true;
       }
+      if (uploadVisible) {
+        closeUpload();
+        return true;
+      }
       if (podImageUrl !== null) {
         setPodImageUrl(null);
+        return true;
+      }
+      if (filterModalVisible) {
+        setFilterModalVisible(false);
         return true;
       }
       if (currentView === 'detail') {
@@ -271,7 +289,9 @@ function OrdersScreen({
         setCurrentView('list');
         return true;
       }
-      if (currentView === 'list' || currentView === 'assign') {
+      if (currentView === 'list' || currentView === 'assign' || currentView === 'assign-carrier') {
+        setSelectedOrder(null);
+        setAssignSelectedOrder(null);
         setCurrentView('tiles');
         return true;
       }
@@ -283,7 +303,10 @@ function OrdersScreen({
     };
     const sub = BackHandler.addEventListener('hardwareBackPress', handleBack);
     return () => sub.remove();
-  }, [currentView, filterModalVisible, updateStatusTargetOrder, podImageUrl, onBackHome]);
+  }, [
+    isActive, currentView, filterModalVisible, updateStatusTargetOrder, assignTargetOrder,
+    uploadVisible, chargesOrder, reportVisible, podImageUrl, onBackHome
+  ]);
 
   // Web parity — state comes from the SHIPMENTS sheet first (shipmentsDataMap),
   // falling back to the order record (web: `s?.state || s?.STATE || order...`).
@@ -601,33 +624,6 @@ function OrdersScreen({
       fetchTrackingHistory(selectedOrder.REFERENCE, false);
     }
   }, [currentView, selectedOrder]);
-
-  // Android hardware back: close the filter sheet first, then walk back
-  // detail → list → tiles. On the tiles grid itself the event is not
-  // consumed, so the OS default (exit) applies.
-  useEffect(() => {
-    if (Platform.OS !== 'android' || !BackHandler?.addEventListener) return undefined;
-    const handleHardwareBack = () => {
-      if (filterModalVisible) {
-        setFilterModalVisible(false);
-        return true;
-      }
-      if (currentView === 'detail') {
-        setSelectedOrder(null);
-        setCurrentView('list');
-        return true;
-      }
-      if (currentView === 'list' || currentView === 'assign-carrier') {
-        setSelectedOrder(null);
-        setAssignSelectedOrder(null);
-        setCurrentView('tiles');
-        return true;
-      }
-      return false;
-    };
-    const subscription = BackHandler.addEventListener('hardwareBackPress', handleHardwareBack);
-    return () => subscription?.remove?.();
-  }, [currentView, filterModalVisible]);
 
   // Web browser back: each time we move into a sub-view push a history entry
   // so the browser's back button walks detail → list → tiles. A backHandledRef
@@ -1000,13 +996,31 @@ function OrdersScreen({
     showToast({ title: 'Label Layout', msg: next === '4up-portrait' ? 'Switched to 4-up Portrait' : 'Switched to 2-up Landscape' });
   };
 
-  const openUpload = (o) => { setUploadTarget(o); setUploadVisible(true); };
+  const openUpload = (o, opts = {}) => {
+    if (onOpenUploader) {
+      onOpenUploader(o, opts);
+      return;
+    }
+    setUploadTarget(o);
+    setUploadVisible(true);
+  };
   const closeUpload = () => { setUploadVisible(false); setUploadTarget(null); };
 
-  const handleSelectOrder = (order) => {
+  const handleSelectOrder = React.useCallback((order) => {
     setSelectedOrder(order);
     setCurrentView('detail');
-  };
+  }, []);
+
+  const renderOrderItem = React.useCallback(({ item }) => (
+    <WebShipmentListItem
+      order={item}
+      b2b2cMap={b2b2cMap}
+      modesMap={modesMap}
+      shipmentsMap={shipmentsMap}
+      isSelected={selectedOrder?.REFERENCE === item.REFERENCE}
+      onSelect={handleSelectOrder}
+    />
+  ), [b2b2cMap, modesMap, shipmentsMap, selectedOrder?.REFERENCE, handleSelectOrder]);
 
   const handleResetAdvancedFilters = () => {
     setFilterStatus('ALL');
@@ -1201,36 +1215,71 @@ function OrdersScreen({
       <View style={styles.container}>
         <View style={styles.navHeader}>
           <Text style={styles.navTitle}>🚚 Assign Carrier</Text>
+          <Button
+            variant="secondary"
+            size="sm"
+            icon="chart-bar"
+            label="Reports"
+            onPress={() => {
+              setReportTile('assign-carrier');
+              setReportVisible(true);
+            }}
+          />
         </View>
         <View style={[styles.assignLayout, isCompact && styles.assignLayoutCompact]}>
           {(!isCompact || !assignSelectedOrder) && (
-            <View style={[styles.assignListPane, isCompact && styles.assignListPaneCompact]}>
+            <View style={[isCompact ? { flex: 1 } : styles.assignListPane, !isCompact && { backgroundColor: 'transparent', borderWidth: 0, padding: 0 }]}>
               <SearchBar
                 placeholder="Search AWB, Ref, Consignor, Consignee..."
                 value={assignSearch}
                 onChangeText={setAssignSearch}
                 style={styles.searchGap}
               />
-              <Text style={styles.assignListSummary}>{assignRows.length} recent shipment(s)</Text>
-              <ScrollView style={styles.assignList}>
-                {assignRows.length ? assignRows.map((order) => {
-                  const incomplete = (!order.CARRIER || !order.AWB_NUMBER) && !isDeliveredState(getOrderState(order));
-                  const consignor = b2b2cMap[order.CONSIGNOR]?.NAME || order.CONSIGNOR || 'Unknown';
-                  const consignee = b2b2cMap[order.CONSIGNEE]?.NAME || order.CONSIGNEE || 'Unknown';
-                  return (
-                    <TouchableOpacity
-                      key={order.REFERENCE}
-                      style={[styles.assignItem, incomplete && styles.assignItemIncomplete, assignSelectedOrder?.REFERENCE === order.REFERENCE && styles.assignItemSelected]}
-                      onPress={() => selectAssignOrder(order)}
-                    >
-                      <Text style={styles.assignItemAwb}>{order.AWB_NUMBER || 'No AWB'}</Text>
-                      <Text style={styles.assignItemRoute}>{consignor} → {consignee}</Text>
-                      <Text style={styles.assignItemMeta}>Ref: {order.REFERENCE} · {fmtDate(order.ORDER_DATE, 'display')}</Text>
-                      <Text style={styles.assignItemCarrier}>{order.CARRIER || 'No Carrier'}</Text>
-                    </TouchableOpacity>
-                  );
-                }) : <Text style={styles.emptyText}>No recent shipments found.</Text>}
-              </ScrollView>
+              <Tray
+                title={`Assign Carrier (${assignRows.length})`}
+                icon="truck-delivery"
+                iconColors={['#0284c7', '#0ea5e9']}
+                headerStyle={styles.listTrayHeader}
+                style={styles.listTrayFill}
+              >
+                <FlatList
+                  data={assignRows}
+                  keyExtractor={(item, idx) => String(item?.REFERENCE || idx)}
+                  contentContainerStyle={{ paddingTop: 12, paddingBottom: 10 }}
+                  initialNumToRender={10}
+                  maxToRenderPerBatch={10}
+                  windowSize={7}
+                  removeClippedSubviews={Platform.OS === 'android'}
+                  renderItem={({ item: order }) => {
+                    const incomplete = (!order.CARRIER || !order.AWB_NUMBER) && !isDeliveredState(getOrderState(order));
+                    const consignor = b2b2cMap[order.CONSIGNOR]?.NAME || order.CONSIGNOR || 'Unknown';
+                    const consignee = b2b2cMap[order.CONSIGNEE]?.NAME || order.CONSIGNEE || 'Unknown';
+                    return (
+                      <ListItem
+                        title={order.AWB_NUMBER || 'No AWB'}
+                        subtitle={[
+                          `${consignor} → ${consignee}`,
+                          `Ref: ${order.REFERENCE} | ${fmtDate(order.ORDER_DATE, 'display')}`,
+                          order.CARRIER || 'No Carrier',
+                        ]}
+                        status={incomplete ? 'UNASSIGNED' : (order.CARRIER || 'ASSIGNED')}
+                        statusColor={incomplete ? ['#f59e0b', '#d97706'] : ['#0ea5e9', '#2563eb']}
+                        onPress={() => selectAssignOrder(order)}
+                        style={[
+                          incomplete && { backgroundColor: '#fffbeb', borderColor: '#fcd34d' },
+                          assignSelectedOrder?.REFERENCE === order.REFERENCE && styles.listItemSelected,
+                        ]}
+                      />
+                    );
+                  }}
+                  ListEmptyComponent={
+                    <View style={styles.emptyBox}>
+                      <Text style={styles.emptyIcon}>🚚</Text>
+                      <Text style={styles.emptyTitle}>No recent shipments found.</Text>
+                    </View>
+                  }
+                />
+              </Tray>
             </View>
           )}
 
@@ -1413,6 +1462,18 @@ function OrdersScreen({
             iconColors={activeTileObj.grad}
             headerStyle={styles.listTrayHeader}
             style={styles.listTrayFill}
+            right={
+              <Button
+                variant="secondary"
+                size="sm"
+                icon="chart-bar"
+                label="Reports"
+                onPress={() => {
+                  setReportTile(selectedTile || 'all');
+                  setReportVisible(true);
+                }}
+              />
+            }
           >
             <FlatList
               ref={flatListRef}
@@ -1428,16 +1489,7 @@ function OrdersScreen({
                 listScrollOffsetRef.current = e.nativeEvent.contentOffset.y;
               }}
               scrollEventThrottle={16}
-              renderItem={({ item }) => (
-                <WebShipmentListItem
-                  order={item}
-                  b2b2cMap={b2b2cMap}
-                  modesMap={modesMap}
-                  shipmentsMap={shipmentsMap}
-                  isSelected={selectedOrder?.REFERENCE === item.REFERENCE}
-                  onPress={() => handleSelectOrder(item)}
-                />
-              )}
+              renderItem={renderOrderItem}
               ListEmptyComponent={
                 <View style={styles.emptyBox}>
                   <Text style={styles.emptyIcon}>📦</Text>
@@ -1559,28 +1611,31 @@ function OrdersScreen({
             />
 
             {/* ── Mini-uploader adapter (web mini-uploader.setReference parity) ── */}
-            <Modal
-              visible={uploadVisible}
-              animationType="slide"
-              presentationStyle="pageSheet"
-              onRequestClose={closeUpload}
-            >
-              <UploaderScreen
-                orders={uploadTarget ? [uploadTarget] : []}
-                b2b2cMap={b2b2cMap}
-                productsMap={productsMap}
-                uploadsMap={uploadsMap}
-                token={token}
-                apiBase={apiBase}
-                role={role}
-                enforceRoleRestrictions
-                hiddenTypes={['KYC']}
-                initialOrder={uploadTarget}
-                modalMode
-                onClose={closeUpload}
-                onRefresh={onRefresh}
-              />
-            </Modal>
+            {uploadVisible ? (
+              <Modal
+                visible={uploadVisible}
+                animationType="slide"
+                presentationStyle="pageSheet"
+                onRequestClose={closeUpload}
+              >
+                <UploaderScreen
+                  orders={uploadTarget ? [uploadTarget] : []}
+                  b2b2cMap={b2b2cMap}
+                  productsMap={productsMap}
+                  uploadsMap={uploadsMap}
+                  token={token}
+                  apiBase={apiBase}
+                  user={user}
+                  role={role}
+                  enforceRoleRestrictions
+                  hiddenTypes={['KYC']}
+                  initialOrder={uploadTarget}
+                  modalMode
+                  onClose={closeUpload}
+                  onRefresh={onRefresh}
+                />
+              </Modal>
+            ) : null}
 
             <UploadViewer
               visible={podImageUrl !== null}
@@ -1602,39 +1657,44 @@ function OrdersScreen({
 return (
   <View style={{ flex: 1 }}>
     {renderContent()}
-    <UpdateStatusModal
-      visible={updateStatusTargetOrder !== null}
-      onClose={() => setUpdateStatusTargetOrder(null)}
-      order={updateStatusTargetOrder}
-      token={token}
-      apiBase={apiBase}
-      role={role}
-      b2b2cMap={b2b2cMap}
-      onSuccess={(ref, statusRaw) => {
-        if (onRefresh) onRefresh();
-      }}
-    />
+    {updateStatusTargetOrder !== null ? (
+      <UpdateStatusModal
+        visible={updateStatusTargetOrder !== null}
+        onClose={() => setUpdateStatusTargetOrder(null)}
+        order={updateStatusTargetOrder}
+        token={token}
+        apiBase={apiBase}
+        role={role}
+        b2b2cMap={b2b2cMap}
+        onSuccess={(ref, statusRaw) => {
+          if (onRefresh) onRefresh();
+        }}
+      />
+    ) : null}
     {otpGate.gate}
 
     {/* ── Assign Carrier modal (web #assignCarrierOrderBtn) ── */}
-    <AssignCarrierModal
-      visible={assignTargetOrder !== null}
-      onClose={() => setAssignTargetOrder(null)}
-      order={assignTargetOrder}
-      token={token}
-      apiBase={apiBase}
-      b2b2cMap={b2b2cMap}
-      carriersMap={carriersMap}
-      onSuccess={() => onRefresh?.()}
-    />
+    {assignTargetOrder !== null ? (
+      <AssignCarrierModal
+        visible={assignTargetOrder !== null}
+        onClose={() => setAssignTargetOrder(null)}
+        order={assignTargetOrder}
+        token={token}
+        apiBase={apiBase}
+        b2b2cMap={b2b2cMap}
+        carriersMap={carriersMap}
+        onSuccess={() => onRefresh?.()}
+      />
+    ) : null}
 
     {/* ── Charges & Taxes Breakdown (web #chargesModal, Staff+) ── */}
-    <Modal
-      visible={chargesOrder !== null}
-      transparent
-      animationType="fade"
-      onRequestClose={() => setChargesOrder(null)}
-    >
+    {chargesOrder !== null ? (
+      <Modal
+        visible={chargesOrder !== null}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setChargesOrder(null)}
+      >
       <View style={styles.chargesOverlay}>
         <TouchableOpacity style={styles.chargesBackdrop} activeOpacity={1} onPress={() => setChargesOrder(null)} />
         <View style={styles.chargesSheet}>
@@ -1751,23 +1811,28 @@ return (
         </View>
       </View>
     </Modal>
+    ) : null}
 
     {/* ── Shipments Reports (web shipments-reports.js) ── */}
-    <ShipmentsReportModal
-      visible={reportVisible}
-      onClose={() => setReportVisible(false)}
-      initialTile={reportTile}
-      orders={orders}
-      b2b2cMap={b2b2cMap}
-      productsMap={productsMap}
-      multiboxMap={multiboxMap}
-      uploadsMap={uploadsMap}
-      shipmentsMap={shipmentsMap}
-      branchesMap={branchesMap}
-      carriersMap={carriersMap}
-      modesMap={modesMap}
-      canSeeCost={isManagerPlus}
-    />
+    {reportVisible ? (
+      <ShipmentsReportModal
+        visible={reportVisible}
+        onClose={() => setReportVisible(false)}
+        initialTile={reportTile}
+        orders={orders}
+        b2b2cMap={b2b2cMap}
+        productsMap={productsMap}
+        multiboxMap={multiboxMap}
+        uploadsMap={uploadsMap}
+        shipmentsMap={shipmentsMap}
+        branchesMap={branchesMap}
+        carriersMap={carriersMap}
+        modesMap={modesMap}
+        canSeeCost={isManagerPlus}
+        token={token}
+        apiBase={apiBase}
+      />
+    ) : null}
 
     {/* ── Filter Modal — mounted for every view (tiles + list) ── */}
     <FilterModal
@@ -1798,7 +1863,11 @@ return (
 }
 
 // ── Shipment List Row — centralized ListItem (same design as Dashboard) ────────
-const WebShipmentListItem = React.memo(function WebShipmentListItem({ order, b2b2cMap, modesMap = {}, shipmentsMap = {}, isSelected, onPress }) {
+const WebShipmentListItem = React.memo(function WebShipmentListItem({ order, b2b2cMap, modesMap = {}, shipmentsMap = {}, isSelected, onPress, onSelect }) {
+  const handlePress = React.useCallback(() => {
+    if (onSelect) onSelect(order);
+    else if (onPress) onPress();
+  }, [onSelect, onPress, order]);
   // Web parity — state from the SHIPMENTS sheet first (shipmentsDataMap)
   const shipState = shipmentsMap[order.REFERENCE];
   const stateRaw = normalizeShipmentState(shipState?.state || shipState?.STATE || order.STATE || order.state || 'pending');
@@ -1826,7 +1895,7 @@ const WebShipmentListItem = React.memo(function WebShipmentListItem({ order, b2b
         `📍 ${order.ORIGIN_CITY || 'DDN'} → 🏁 ${order.DEST_CITY || 'DEST'}`,
       ]}
       status={stateCfg.label}
-      onPress={onPress}
+      onPress={handlePress}
       style={isSelected ? styles.listItemSelected : undefined}
     />
   );

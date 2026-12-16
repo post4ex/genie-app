@@ -36,8 +36,8 @@ const STATUS_LABEL = {
   offline:      'Offline',
 };
 
-export default function Header({
-  user, onRefresh, onNotif, onLogout, onTrack,
+function Header({
+  user, onHome, onRefresh, onNotif, onLogout, onTrack,
   unreadCount = 0, syncStatus = 'idle', refreshing = false,
 }) {
   const insets = useSafeAreaInsets();
@@ -66,10 +66,17 @@ export default function Header({
 
   return (
     <View style={[styles.webHeader, { marginTop: Math.max(insets.top + 8, 16) }]}>
-      {/* Left: App Logo (web genie-logo) */}
-      <View style={styles.webHeaderLeft}>
+      {/* Left: App Logo (web genie-logo) — taps navigate to Dashboard */}
+      <TouchableOpacity
+        style={styles.webHeaderLeft}
+        onPress={onHome}
+        disabled={!onHome}
+        activeOpacity={0.75}
+        accessibilityRole="button"
+        accessibilityLabel="Go to Dashboard"
+      >
         <Image source={require('../assets/genie-logo.png')} style={styles.logoImage} resizeMode="contain" />
-      </View>
+      </TouchableOpacity>
 
       {/* Right: Gradient Action Icons */}
       <View style={styles.webHeaderRight}>
@@ -185,3 +192,5 @@ const styles = StyleSheet.create({
     fontWeight: 'bold',
   },
 });
+
+export default React.memo(Header);

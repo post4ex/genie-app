@@ -26,7 +26,7 @@ const CATEGORY_MODES = [
   { key: 'coload', label: 'Coload', icon: 'truck-cargo-container' },
 ];
 
-export default function ScanScreen({ orders = [], b2b2cMap = {}, shipmentsMap = {}, onBackHome = null }) {
+export default function ScanScreen({ orders = [], b2b2cMap = {}, shipmentsMap = {}, onBackHome = null, isActive = true }) {
   const [direction, setDirection] = useState('inscan'); // 'inscan' | 'outscan'
   const [category, setCategory] = useState('pickup'); // 'pickup' | 'runsheet' | 'manifest' | 'coload'
   const [scanInput, setScanInput] = useState('');
@@ -34,6 +34,7 @@ export default function ScanScreen({ orders = [], b2b2cMap = {}, shipmentsMap = 
   const showToast = useToast();
 
   useEffect(() => {
+    if (!isActive) return undefined;
     const handleBack = () => {
       if (onBackHome) {
         onBackHome();
@@ -43,7 +44,7 @@ export default function ScanScreen({ orders = [], b2b2cMap = {}, shipmentsMap = 
     };
     const sub = BackHandler.addEventListener('hardwareBackPress', handleBack);
     return () => sub.remove();
-  }, [onBackHome]);
+  }, [isActive, onBackHome]);
 
   const activeDirCfg = DIRECTION_MODES.find(d => d.key === direction) || DIRECTION_MODES[0];
   const activeCatCfg = CATEGORY_MODES.find(c => c.key === category) || CATEGORY_MODES[0];

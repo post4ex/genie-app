@@ -240,10 +240,15 @@ const formatFieldValue = (key, value) => {
   return String(value);
 };
 
+// Minimum role per tile — copied from web admin.html early guard + admin.js
+// TILE_MIN_ROLE:
+//   users, registrations, services -> ADMIN
+//   branches, pincodes, clients, b2b2c, holidays, modes, carriers -> CLIENT
+//   staff, attendance, shifts -> STAFF
 const TILE_MIN_ROLE = {
   users: 'ADMIN', registrations: 'ADMIN', services: 'ADMIN', branches: 'CLIENT',
-  staff: 'ADMIN', attendance: 'STAFF', pincodes: 'CLIENT', clients: 'CLIENT',
-  b2b2c: 'CLIENT', holidays: 'STAFF', shifts: 'MANAGER', modes: 'MASTER', carriers: 'MASTER',
+  staff: 'STAFF', attendance: 'STAFF', pincodes: 'CLIENT', clients: 'CLIENT',
+  b2b2c: 'CLIENT', holidays: 'CLIENT', shifts: 'STAFF', modes: 'CLIENT', carriers: 'CLIENT',
 };
 
 // Master tiles — OrdersScreen TILES identity: a bold MaterialCommunityIcons
@@ -251,19 +256,22 @@ const TILE_MIN_ROLE = {
 // emoji. Each tile also maps to the icon registry so the Tray header can
 // reuse the same glyph.
 const TILES = [
-  { id: 'users',         label: 'Users',           icon: 'account-group',       grad: ['#0ea5e9', '#2563eb'], bg: '#eff6ff', border: '#bfdbfe', min: 'ADMIN', sheet: 'USERS' },
-  { id: 'registrations', label: 'Registrations',   icon: 'clipboard-check',     grad: ['#8b5cf6', '#6366f1'], bg: '#f5f3ff', border: '#ddd6fe', min: 'ADMIN', sheet: null },
-  { id: 'services',      label: 'Services',        icon: 'cog-outline',         grad: ['#6366f1', '#8b5cf6'], bg: '#eef2ff', border: '#c7d2fe', min: 'ADMIN', sheet: null },
-  { id: 'branches',      label: 'Branches',        icon: 'home-variant-outline', grad: ['#059669', '#10b981'], bg: '#ecfdf5', border: '#a7f3d0', min: 'CLIENT', sheet: 'BRANCHES' },
-  { id: 'staff',         label: 'Staff',           icon: 'account-multiple',    grad: ['#0d9488', '#14b8a6'], bg: '#f0fdfa', border: '#99f6e4', min: 'ADMIN', sheet: 'STAFF' },
-  { id: 'attendance',    label: 'Attendance',      icon: 'clock-outline',       grad: ['#f59e0b', '#d97706'], bg: '#fffbeb', border: '#fde68a', min: 'STAFF', sheet: 'ATTENDANCE' },
-  { id: 'pincodes',      label: 'Pincodes',        icon: 'map-marker-radius',   grad: ['#3b82f6', '#06b6d4'], bg: '#eff6ff', border: '#bfdbfe', min: 'CLIENT', sheet: null },
-  { id: 'clients',       label: 'Clients (B2B)',   icon: 'handshake-outline',   grad: ['#16a34a', '#22c55e'], bg: '#f0fdf4', border: '#86efac', min: 'CLIENT', sheet: 'B2B' },
-  { id: 'b2b2c',         label: 'B2B2C',           icon: 'shopping-outline',    grad: ['#a855f7', '#d946ef'], bg: '#fdf4ff', border: '#f5d0fe', min: 'CLIENT', sheet: 'B2B2C' },
-  { id: 'holidays',      label: 'Holidays',        icon: 'calendar-month',      grad: ['#ca8a04', '#f59e0b'], bg: '#fefce8', border: '#fde047', min: 'STAFF', sheet: 'HOLIDAYS' },
-  { id: 'shifts',        label: 'Shifts & Leaves', icon: 'swap-horizontal',     grad: ['#f43f5e', '#ec4899'], bg: '#fff1f2', border: '#fecdd3', min: 'MANAGER', sheet: 'ATTENDANCE' },
-  { id: 'modes',         label: 'Modes',           icon: 'airplane-takeoff',    grad: ['#7c3aed', '#4f46e5'], bg: '#eef2ff', border: '#c7d2fe', min: 'MASTER', sheet: 'MODES' },
-  { id: 'carriers',      label: 'Carriers',        icon: 'truck-delivery',      grad: ['#0891b2', '#06b6d4'], bg: '#ecfeff', border: '#a5f3fc', min: 'MASTER', sheet: 'CARRIERS' },
+  // Colors are the web ct-* tokens (assets/css/style.css: ct-indigo, ct-amber, …)
+  // so each tile matches admin.html: --icon-grad → grad, tint tail → bg,
+  // --tile-border → border.
+  { id: 'users',         label: 'Users',           icon: 'account-group',       grad: ['#4338ca', '#6366f1'], bg: '#eef2ff', border: '#c7d2fe', min: TILE_MIN_ROLE.users, sheet: 'USERS' },            // ct-indigo
+  { id: 'registrations', label: 'Registrations',   icon: 'clipboard-check',     grad: ['#d97706', '#ef4444'], bg: '#fffbeb', border: '#fde68a', min: TILE_MIN_ROLE.registrations, sheet: null },  // ct-amber
+  { id: 'services',      label: 'Services',        icon: 'cog-outline',         grad: ['#9333ea', '#c084fc'], bg: '#faf5ff', border: '#e9d5ff', min: TILE_MIN_ROLE.services, sheet: null },        // ct-purple
+  { id: 'branches',      label: 'Branches',        icon: 'home-variant-outline', grad: ['#059669', '#10b981'], bg: '#ecfdf5', border: '#a7f3d0', min: TILE_MIN_ROLE.branches, sheet: 'BRANCHES' },    // ct-emerald
+  { id: 'staff',         label: 'Staff',           icon: 'account-multiple',    grad: ['#3b82f6', '#06b6d4'], bg: '#eff6ff', border: '#bfdbfe', min: TILE_MIN_ROLE.staff, sheet: 'STAFF' },          // ct-blue
+  { id: 'attendance',    label: 'Attendance',      icon: 'clock-outline',       grad: ['#16a34a', '#22c55e'], bg: '#f0fdf4', border: '#bbf7d0', min: TILE_MIN_ROLE.attendance, sheet: 'ATTENDANCE' }, // ct-green
+  { id: 'pincodes',      label: 'Pincodes',        icon: 'map-marker-radius',   grad: ['#475569', '#64748b'], bg: '#f8fafc', border: '#cbd5e1', min: TILE_MIN_ROLE.pincodes, sheet: null },        // ct-slate
+  { id: 'clients',       label: 'Clients',         icon: 'handshake-outline',   grad: ['#9333ea', '#c084fc'], bg: '#faf5ff', border: '#e9d5ff', min: TILE_MIN_ROLE.clients, sheet: 'B2B' },          // ct-purple
+  { id: 'b2b2c',         label: 'B2B2C',           icon: 'shopping-outline',    grad: ['#e11d48', '#fb7185'], bg: '#fff1f2', border: '#fecdd3', min: TILE_MIN_ROLE.b2b2c, sheet: 'B2B2C' },          // ct-rose
+  { id: 'holidays',      label: 'Holidays',        icon: 'calendar-month',      grad: ['#ca8a04', '#f59e0b'], bg: '#fefce8', border: '#fde047', min: TILE_MIN_ROLE.holidays, sheet: 'HOLIDAYS' },    // ct-yellow
+  { id: 'shifts',        label: 'Shifts & Leaves', icon: 'swap-horizontal',     grad: ['#0891b2', '#0ea5e9'], bg: '#ecfeff', border: '#a5f3fc', min: TILE_MIN_ROLE.shifts, sheet: 'ATTENDANCE' }, // ct-cyan
+  { id: 'modes',         label: 'Modes',           icon: 'airplane-takeoff',    grad: ['#0284c7', '#38bdf8'], bg: '#f0f9ff', border: '#bae6fd', min: TILE_MIN_ROLE.modes, sheet: 'MODES' },          // ct-sky
+  { id: 'carriers',      label: 'Carriers',        icon: 'truck-delivery',      grad: ['#ea580c', '#f97316'], bg: '#fff7ed', border: '#fed7aa', min: TILE_MIN_ROLE.carriers, sheet: 'CARRIERS' },       // ct-orange
 ];
 
 const tileById = (id) => TILES.find((t) => t.id === id);
@@ -385,8 +393,8 @@ const roleLevel = (role) => ROLE_LEVELS[role] || 0;
 const can = (role, required) => roleLevel(role) >= (ROLE_LEVELS[required] || 0);
 const displayValue = (value) => value == null || value === '' ? '—' : String(value);
 
-export default function AdminScreen({
-  token = '', apiBase = '', user = {}, onRefresh, onBackHome = null,
+function AdminScreen({
+  token = '', apiBase = '', user = {}, onRefresh, onBackHome = null, isActive = true,
 }) {
   const role = user?.ROLE || 'CLIENT';
   const otpGate = useOtpGate({ apiBase, token, user });
@@ -440,6 +448,7 @@ export default function AdminScreen({
   const [resolvedGeoAddress, setResolvedGeoAddress] = useState('');
 
   useEffect(() => {
+    if (!isActive) return undefined;
     const handleBack = () => {
       // 1. Modals & Overlays
       if (addUserOtpVisible) {
@@ -516,7 +525,7 @@ export default function AdminScreen({
     const sub = BackHandler.addEventListener('hardwareBackPress', handleBack);
     return () => sub.remove();
   }, [
-    addUserOtpVisible, sudoVisible, serviceLog,
+    isActive, addUserOtpVisible, sudoVisible, serviceLog,
     showForm, editingRates, rateMode, savedRateRows, mobileDetailVisible, pinResult, selected, query,
     activeTile, tileSearchQuery, onBackHome
   ]);
@@ -589,6 +598,9 @@ export default function AdminScreen({
     if (tileId === 'registrations') return remote.registrations.length;
     if (tileId === 'services') return Object.keys(serviceStatuses).length ? `${Object.values(serviceStatuses).filter(s => s.status === 'online').length}/${SERVICES.length}` : '…';
     if (tileId === 'pincodes') return getPincodeCount().toLocaleString('en-IN');
+    // Web admin.js: shifts count = attendance rows that have a SHIFT value
+    // (Object.values(ATTENDANCE).filter(r => r.SHIFT).length).
+    if (tileId === 'shifts') return asRecords(localData.ATTENDANCE).filter(r => r && r.SHIFT).length;
     const sheet = tileById(tileId)?.sheet;
     return asRecords(localData[sheet]).length;
   };
@@ -5719,3 +5731,5 @@ const styles = StyleSheet.create({
     color: '#64748b',
   },
 });
+
+export default React.memo(AdminScreen);

@@ -11,7 +11,7 @@
 // Fully static — no Animated (crash-free pattern).
 
 import React, { useMemo, useState } from 'react';
-import { Modal, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import { GradientGlyph } from './icons';
 import SearchBar from './SearchBar';
@@ -23,7 +23,7 @@ const normalizeOptions = (options) => (options || []).map(o =>
 const ACTIVE = ['#047857', '#065f46'];    // deep emerald (active option)
 const GRAY = ['#94a3b8', '#94a3b8'];      // neutral chevron colour
 
-export default function Dropdown({
+function Dropdown({
   label,
   value,
   options = [],
@@ -70,8 +70,9 @@ export default function Dropdown({
         </Pressable>
       </View>
 
-      <Modal visible={open} transparent animationType="fade" onRequestClose={() => setOpen(false)}>
-        <View style={styles.overlay}>
+      {open ? (
+      <Modal visible={open} transparent animationType="none" statusBarTranslucent hardwareAccelerated onRequestClose={() => setOpen(false)}>
+        <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : 'height'} style={styles.overlay}>
           <Pressable style={StyleSheet.absoluteFill} onPress={() => setOpen(false)} />
           <View style={styles.menu}>
             <View style={styles.menuHeader}>
@@ -158,8 +159,9 @@ export default function Dropdown({
               {filtered.length === 0 ? <Text style={styles.emptyText}>No options match “{q}”</Text> : null}
             </ScrollView>
           </View>
-        </View>
+        </KeyboardAvoidingView>
       </Modal>
+      ) : null}
     </>
   );
 }
@@ -367,3 +369,5 @@ const styles = StyleSheet.create({
     paddingVertical: 18,
   },
 });
+
+export default React.memo(Dropdown);

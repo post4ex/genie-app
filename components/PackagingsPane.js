@@ -244,6 +244,7 @@ function UploadPreview({ uri, isPdf, title }) {
 }
 
 export default function PackagingsPane({
+  title = 'Packagings & Uploads',
   products = [],
   boxes = [],
   uploads = [],
@@ -275,20 +276,20 @@ export default function PackagingsPane({
     : '';
 
   const trayActions = [
-    { icon: 'upload', label: 'Upload File', onPress: onUpload },
+    ...(onUpload ? [{ icon: 'upload', label: 'Upload File', onPress: onUpload }] : []),
     ...(onShareArea ? [{ icon: 'shareImage', label: 'Share shipment area as image', onPress: onShareArea }] : []),
     ...(!noUploads
       ? [
           { icon: 'eye', label: 'View uploads', onPress: function() { setViewIndex(0); } },
-          { icon: 'envelope', label: 'Mail All', onPress: onMailAll },
-          { icon: 'whatsapp', label: 'WhatsApp All', onPress: onWhatsAppAll },
+          ...(onMailAll ? [{ icon: 'envelope', label: 'Mail All', onPress: onMailAll }] : []),
+          ...(onWhatsAppAll ? [{ icon: 'whatsapp', label: 'WhatsApp All', onPress: onWhatsAppAll }] : []),
         ]
       : []),
   ];
 
   return (
     <Tray
-      title="Packagings & Uploads"
+      title={title}
       colors={PANE_GRAD}
       floating
       actionTray={

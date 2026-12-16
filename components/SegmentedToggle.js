@@ -58,7 +58,7 @@ export default function SegmentedToggle({
   return (
     <View style={[styles.group, style]} accessibilityRole="tablist">
       {options.map((item) => {
-        const active = value === item.key;
+        const active = Array.isArray(value) ? value.includes(item.key) : value === item.key;
         return (
           <Pressable
             key={item.key}

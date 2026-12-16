@@ -51,6 +51,25 @@ function PageHeader({
             <View style={styles.navSpacer} />
           )}
         </View>
+      ) : rightAction ? (
+        <View style={styles.navRow}>
+          <View style={styles.navSpacer} />
+          <View style={styles.navTitleCenter}>
+            <GradientText colors={colors} style={[styles.navTitle, titleStyle]} numberOfLines={1}>
+              {title}
+            </GradientText>
+            <LinearGradient
+              colors={colors}
+              start={{ x: 0, y: 0 }}
+              end={{ x: 1, y: 1 }}
+              style={styles.pageTitleBar}
+            />
+            {subtitle ? (
+              <Text style={[styles.pageSubtitle, subtitleStyle]} numberOfLines={1}>{subtitle}</Text>
+            ) : null}
+          </View>
+          <View style={styles.navRightAction}>{rightAction}</View>
+        </View>
       ) : (
         <View style={styles.centerBlock}>
           <View style={styles.titleWrapper}>

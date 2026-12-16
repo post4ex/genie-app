@@ -3,6 +3,8 @@
 // ============================================================================
 
 export const MAX_FILES = 50;
+import { fmtDate } from '../utils/formatIST';
+
 export const UPLOAD_TYPES = ['POD', 'Reciept', 'KYC', 'Product', 'MultiBox'];
 export const DEFAULT_HIDDEN_TYPES = ['KYC'];
 
@@ -31,7 +33,11 @@ export const CAM_CONSTRAINTS = [
   { facingMode: { ideal: 'environment' } },
 ];
 
-const asList = (value) => Array.isArray(value) ? value : Object.values(value || {});
+const asList = (value) => {
+  if (Array.isArray(value)) return value;
+  const values = Object.values(value || {});
+  return values.flatMap((entry) => (Array.isArray(entry) ? entry : [entry]));
+};
 const text = (value) => String(value ?? '');
 
 export const normalizeUploaderData = ({ orders = {}, b2b2c = {}, products = {}, uploads = {} } = {}) => {
@@ -68,7 +74,7 @@ export const filterOrders = (orders, contacts, searchTerm = '', displayDays = 90
       if (!q) return true;
       const cnor = contacts.get(String(order.CONSIGNOR)) || {};
       const cnee = contacts.get(String(order.CONSIGNEE)) || {};
-      const formattedDate = Number.isNaN(date.getTime()) ? '' : date.toLocaleDateString();
+      const formattedDate = Number.isNaN(date.getTime()) ? '' : fmtDate(date.getTime(), 'date');
       return [order.REFERENCE, order.AWB_NUMBER, cnor.NAME, cnee.NAME, order.DEST_CITY, formattedDate]
         .filter(Boolean).map(String).join('|').toLowerCase().includes(q);
     })
@@ -114,11 +120,18 @@ export const restrictedUploadTypes = (role, hiddenTypes = DEFAULT_HIDDEN_TYPES, 
   return [...new Set(restricted)];
 };
 
-export const buildDynamicTasks = (order, contacts, productMap, uploadMap, currentType = null, hiddenTypes = DEFAULT_HIDDEN_TYPES, role = 'STAFF', stagedItems = [], enforceRole = true) => {
+// Web parity (jawaS/uploader.js renderDynamicInputs): the type strip is
+// MULTI-select. `selectedTypes` is the array of active types; an empty array
+// means "All" (web showAll). `currentUploadType` in the web is only the single
+// type when exactly one is active — callers do not need to pass it.
+export const buildDynamicTasks = (order, contacts, productMap, uploadMap, selectedTypes = [], hiddenTypes = DEFAULT_HIDDEN_TYPES, role = 'STAFF', stagedItems = [], enforceRole = true) => {
   if (!order) return [];
   const { consignorName, consigneeName } = getOrderParties(order, contacts);
   const status = checkUploadStatus(order.REFERENCE, order.AWB_NUMBER, uploadMap, stagedItems);
   const hidden = new Set(restrictedUploadTypes(role, hiddenTypes, enforceRole));
+  const selected = Array.isArray(selectedTypes) ? selectedTypes : [];
+  const showAll = selected.length === 0;
+  const isActive = (type) => showAll || selected.includes(type);
   // Web parity: an existing POD ends the task list only when POD is actually
   // available to this caller. BookOrder/other contexts may intentionally hide
   // POD, in which case the remaining visible task types must still render.
@@ -128,17 +141,20 @@ export const buildDynamicTasks = (order, contacts, productMap, uploadMap, curren
   const details = { ref: order.REFERENCE, awb: order.AWB_NUMBER || '' };
   const tasks = [];
   const add = (type, extra = {}) => {
-    if (!hidden.has(type) && (!currentType || currentType === type)) tasks.push({ type, ...details, ...extra });
+    if (!hidden.has(type) && isActive(type)) tasks.push({ type, ...details, ...extra });
   };
   add('POD', { inputLabel: 'Status', defaultValue: 'Delivered' });
-  if (!status.reciept) add('Reciept', { inputLabel: 'Status', defaultValue: 'Booked' });
+  // Web parity (jawaS/uploader.js and jawaS/mini-uploader.js): the Reciept row
+  // is always rendered — "Multiple receipts allowed". checkUploadStatus still
+  // reports `reciept`, but no web renderer hides the row with it.
+  add('Reciept', { inputLabel: 'Status', defaultValue: 'Booked' });
   add('KYC', { customerName: consignorName, customerUid: order.CONSIGNOR || '', inputLabel: 'KYC Number', secondInput: 'KYC Type' });
   add('KYC', { customerName: consigneeName, customerUid: order.CONSIGNEE || '', inputLabel: 'KYC Number', secondInput: 'KYC Type', party: 'consignee' });
   const products = productMap.get(String(order.REFERENCE)) || [];
   if (products.length) products.forEach((product) => add('Product', {
     docNumber: product.DOC_NUMBER || '', docType: product.TYPE || '', inputLabel: 'Remark', defaultValue: 'PAPERS UPLOADED',
   }));
-  else if (currentType === 'Product') tasks.push({ type: 'empty', ref: order.REFERENCE, message: 'No products found for this order.' });
+  else if (selected.length === 1 && selected[0] === 'Product') tasks.push({ type: 'empty', ref: order.REFERENCE, message: 'No products found for this order.' });
   add('MultiBox', { inputLabel: 'Child AWB', defaultValue: order.AWB_NUMBER || '' });
   return tasks;
 };

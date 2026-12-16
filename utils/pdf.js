@@ -30,22 +30,36 @@ import * as Sharing from 'expo-sharing';
 // ── Native: render HTML → PDF file → OS save/share sheet ────────────────────
 export async function saveHtmlAsPdfNative({ title, html }) {
   const safe = String(title).replace(/[\\/:*?"<>|]+/g, '-').trim() || 'Document';
-  const pdf = await Print.printToFileAsync({ html });
-  // New expo-file-system API (SDK 54) — copy into the persistent documents
-  // directory; the legacy copyAsync is deprecated.
-  const dest = new File(Paths.document, `${safe}.pdf`);
-  // copy() throws if the destination already exists — a repeat download of
-  // the same title would fail. Remove any stale file first.
-  if (dest.exists) dest.delete();
-  new File(pdf.uri).copy(dest);
+  const pdf = await Print.printToFileAsync({ html, base64: true });
+  let shareUri = pdf.uri;
+  if (pdf.base64) {
+    const dest = new File(Paths.document, `${safe}.pdf`);
+    if (dest.exists) dest.delete();
+    const bin = globalThis.atob(pdf.base64);
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i += 1) bytes[i] = bin.charCodeAt(i);
+    await dest.write(bytes);
+    shareUri = dest.uri;
+  } else {
+    try {
+      const dest = new File(Paths.document, `${safe}.pdf`);
+      if (dest.exists) dest.delete();
+      await new File(pdf.uri).copy(dest);
+      shareUri = dest.uri;
+    } catch (_) {
+      shareUri = pdf.uri;
+    }
+  }
   if (await Sharing.isAvailableAsync()) {
-    await Sharing.shareAsync(dest.uri, {
+    await Sharing.shareAsync(shareUri, {
       mimeType: 'application/pdf',
       dialogTitle: `${safe}.pdf`,
       UTI: 'com.adobe.pdf',
     });
+  } else {
+    await Print.printAsync({ html });
   }
-  return { uri: dest.uri, fileName: `${safe}.pdf` };
+  return { uri: shareUri, fileName: `${safe}.pdf` };
 }
 
 // ── Web: html2pdf.js (html2canvas + jsPDF) loaded on demand from a CDN ──────

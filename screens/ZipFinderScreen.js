@@ -96,7 +96,7 @@ function LocationPanel({ side, state, setState, onSearch, onCountry, onCity }) {
   );
 }
 
-export default function ZipFinderScreen({ onBackHome = null }) {
+export default function ZipFinderScreen({ onBackHome = null, isActive = true }) {
   const { width } = useWindowDimensions();
   const isDesktop = width >= 768;
   const [from, setFrom] = useState(emptySide());
@@ -106,6 +106,7 @@ export default function ZipFinderScreen({ onBackHome = null }) {
   const setSide = (side, updater) => side === 'from' ? setFrom(updater) : setTo(updater);
 
   useEffect(() => {
+    if (!isActive) return undefined;
     const handleBack = () => {
       if (from.results.length > 0 || to.results.length > 0) {
         setFrom(emptySide());
@@ -120,7 +121,7 @@ export default function ZipFinderScreen({ onBackHome = null }) {
     };
     const sub = BackHandler.addEventListener('hardwareBackPress', handleBack);
     return () => sub.remove();
-  }, [from.results.length, to.results.length, onBackHome]);
+  }, [isActive, from.results.length, to.results.length, onBackHome]);
 
   const fetchLocation = async (side) => {
     const current = getSide(side);

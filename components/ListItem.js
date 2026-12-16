@@ -18,7 +18,6 @@
 
 import React from 'react';
 import { Platform, Pressable, StyleSheet, Text, View } from 'react-native';
-import { LinearGradient } from 'expo-linear-gradient';
 import { accentSparkle } from './Tile';
 
 // Status → gradient chip colors (keys are lowercased, spaces stripped).
@@ -55,6 +54,7 @@ function ListItem({
   status,
   statusColor,
   trailing,
+  compact = false,
   onPress,
   style,
   ...rest
@@ -65,18 +65,18 @@ function ListItem({
   const chipColors = statusColor || STATUS_COLORS[st] || DEFAULT_STATUS;
 
   const renderCard = (pressed) => (
-    <View style={[styles.card, style, pressed && styles.cardPressed]}>
+    <View style={[styles.card, compact && styles.cardCompact, style, pressed && styles.cardPressed]}>
       <View style={styles.body}>
-        <Text style={styles.title} numberOfLines={1}>{title}</Text>
+        <Text style={[styles.title, compact && styles.titleCompact]} numberOfLines={1}>{title}</Text>
         {subs.map((line, i) => (
-          <Text key={i} style={[styles.subtitle, { color: SUBTITLE_COLORS[i % SUBTITLE_COLORS.length] }]} numberOfLines={1}>{line}</Text>
+          <Text key={i} style={[styles.subtitle, compact && styles.subtitleCompact, { color: SUBTITLE_COLORS[i % SUBTITLE_COLORS.length] }]} numberOfLines={1}>{line}</Text>
         ))}
       </View>
 
       {status != null ? (
-        <LinearGradient colors={chipColors} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={styles.chip}>
+        <View style={[styles.chip, { backgroundColor: chipColors[0] || '#64748b' }]}>
           <Text style={styles.chipText} numberOfLines={1}>{status}</Text>
-        </LinearGradient>
+        </View>
       ) : null}
 
       {trailing != null ? trailing : null}
@@ -84,18 +84,18 @@ function ListItem({
   );
 
   if (onPress == null) {
-    return <View style={styles.row}>{renderCard(false)}</View>;
+    return <View style={[styles.row, compact && styles.rowCompact]}>{renderCard(false)}</View>;
   }
 
   return (
-    <View style={styles.row}>
+    <View style={[styles.row, compact && styles.rowCompact]}>
       <Pressable
         accessibilityRole="button"
         accessibilityLabel={title || undefined}
         delayPressIn={0}
         unstable_pressDelay={0}
         onPress={onPress}
-        style={styles.pressable}
+        style={[styles.pressable, compact && styles.pressableCompact]}
         {...rest}
       >
         {({ pressed }) => renderCard(pressed)}
@@ -108,11 +108,17 @@ const styles = StyleSheet.create({
   row: {
     marginBottom: 10,
   },
+  rowCompact: {
+    marginBottom: 5,
+  },
   pressable: {
     borderRadius: 16,
     ...(Platform.OS === 'web'
       ? { outlineStyle: 'none', userSelect: 'none', WebkitTapHighlightColor: 'transparent' }
       : {}),
+  },
+  pressableCompact: {
+    borderRadius: 11,
   },
   card: {
     flexDirection: 'row',
@@ -124,6 +130,11 @@ const styles = StyleSheet.create({
     paddingVertical: 12,
     paddingHorizontal: 14,
     ...SEAGREEN_SPARKLE,
+  },
+  cardCompact: {
+    borderRadius: 11,
+    paddingVertical: 6,
+    paddingHorizontal: 10,
   },
   cardPressed: {
     backgroundColor: '#f1f5f9',
@@ -141,9 +152,16 @@ const styles = StyleSheet.create({
     fontWeight: '700',
     letterSpacing: 0.2,
   },
+  titleCompact: {
+    fontSize: 13.5,
+  },
   subtitle: {
     fontSize: 11,
     fontWeight: '600',
+    marginTop: 2,
+  },
+  subtitleCompact: {
+    fontSize: 11.5,
     marginTop: 2,
   },
   chip: {
@@ -154,15 +172,6 @@ const styles = StyleSheet.create({
     paddingHorizontal: 8,
     paddingVertical: 3,
     maxWidth: 84,
-    ...(Platform.OS === 'web'
-      ? { boxShadow: '0px 1px 3px rgba(15, 23, 42, 0.18)' }
-      : {
-          shadowColor: '#0f172a',
-          shadowOpacity: 0.22,
-          shadowRadius: 3,
-          shadowOffset: { width: 0, height: 1 },
-          elevation: 2,
-        }),
   },
   chipText: {
     color: '#ffffff',

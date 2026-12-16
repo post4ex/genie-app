@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import { View, Text, StyleSheet } from 'react-native';
 import GradientText from '../../components/GradientText';
 import ListItem from '../../components/ListItem';
@@ -31,11 +31,27 @@ export function Row({ item, isSelected, onSelect }) {
   );
 }
 
-export function Detail({ item }) {
+export function Detail({ item, apiCall }) {
   const rate = item.rate != null ? Number(item.rate) : 18;
   const debit = Number(item.DEBIT || item.debit || 0);
   const credit = Number(item.CREDIT || item.credit || 0);
   const net = Number(item.net || item.balance || (debit - credit));
+  const [gst, setGst] = useState(null);
+
+  // Web vault-taxes.js loads the live GST summary beside the tax rates.
+  useEffect(() => {
+    let cancelled = false;
+    if (apiCall) {
+      apiCall('/api/accounting/reports/gst-summary')
+        .then((res) => { if (!cancelled) setGst(res || null); })
+        .catch(() => { if (!cancelled) setGst(null); });
+    }
+    return () => { cancelled = true; };
+  }, []);
+
+  const outputGst = Number(gst?.output_gst?.total ?? gst?.total_output_tax ?? 0);
+  const inputGst = Number(gst?.input_gst_itc?.total ?? gst?.total_input_itc ?? 0);
+  const netGst = Number(gst?.net_gst_payable ?? (outputGst - inputGst));
 
   return (
     <View style={vaultSharedStyles.detailBody}>
@@ -56,6 +72,22 @@ export function Detail({ item }) {
             {moneySigned(net)}
           </GradientText>
           <Text style={vaultSharedStyles.metricLabel}>Net Tax Balance</Text>
+        </View>
+      </View>
+
+      <Text style={[vaultSharedStyles.detailHeading, { fontSize: 14, marginTop: 14 }]}>GST Summary (GSTR-3B)</Text>
+      <View style={vaultSharedStyles.metricGrid}>
+        <View style={[vaultSharedStyles.metric, { backgroundColor: '#fef2f2' }]}>
+          <GradientText colors={['#dc2626', '#ef4444']} style={vaultSharedStyles.metricValue}>{money(outputGst)}</GradientText>
+          <Text style={vaultSharedStyles.metricLabel}>Output Tax</Text>
+        </View>
+        <View style={[vaultSharedStyles.metric, { backgroundColor: '#f0fdf4' }]}>
+          <GradientText colors={['#16a34a', '#22c55e']} style={vaultSharedStyles.metricValue}>{money(inputGst)}</GradientText>
+          <Text style={vaultSharedStyles.metricLabel}>Input Tax Credit</Text>
+        </View>
+        <View style={[vaultSharedStyles.metric, { backgroundColor: '#eef2ff' }]}>
+          <GradientText colors={['#4338ca', '#6366f1']} style={vaultSharedStyles.metricValue}>{moneySigned(netGst)}</GradientText>
+          <Text style={vaultSharedStyles.metricLabel}>Net GST Payable</Text>
         </View>
       </View>
 

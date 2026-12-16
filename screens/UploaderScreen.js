@@ -1,6 +1,13 @@
+// ============================================================================
+// UploaderScreen.js — 1:1 React replica of WEBAPP/uploader.html + jawaS/uploader.js
+// Section order follows the web source: state → data → order list → type strip
+// → pickup table → camera → upload → PDF → cropper → enhancements → preview
+// → OCR/barcode → pick → staging → submit → existing uploads.
+// Shared engine: core/uploader-engine.js, core/uploader-image.js, core/upload-api.js
+// ============================================================================
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  Alert, BackHandler, Image, Modal, PanResponder, Platform, ScrollView, StyleSheet,
+  Alert, BackHandler, FlatList, Image, Keyboard, KeyboardAvoidingView, Modal, Platform, ScrollView, StyleSheet,
   Text, TextInput, TouchableOpacity, View, useWindowDimensions,
 } from 'react-native';
 import * as ImagePicker from 'expo-image-picker';
@@ -11,16 +18,27 @@ import { manipulateAsync, SaveFormat } from 'expo-image-manipulator';
 import { CameraView, scanFromURLAsync, useCameraPermissions } from 'expo-camera';
 import PdfPageImageModule from 'expo-pdf-page-image';
 import { FilterImage } from 'react-native-svg/filter-image';
-import { COLORS } from '../styles/theme';
 import Dropdown from '../components/Dropdown';
 import { useOtpGate } from '../components/OtpGate';
-import { LinearGradient } from 'expo-linear-gradient';
-import GradientText from '../components/GradientText';
 import PageHeader from '../components/PageHeader';
-import Icon from '../components/icons';
-import { UploadViewer, resolveUploadUri, isPdfUpload } from '../utils/upload-viewer';
+import Tray from '../components/Tray';
+import Button from '../components/Button';
+import SearchBar from '../components/SearchBar';
+import SegmentedToggle from '../components/SegmentedToggle';
+import ListItem from '../components/ListItem';
+import PackagingsPane from '../components/PackagingsPane';
+import { GradientGlyph } from '../components/icons';
+import { COLORS } from '../styles/theme';
+import { UploadViewer, resolveUploadUri, isPdfUpload, downloadUploadNative, shareUploadNative } from '../utils/upload-viewer';
+import { buildNativeCropperHtml } from '../utils/native-cropper-html';
+
+let NativeWebView = null;
+if (Platform.OS !== 'web') {
+  try { NativeWebView = require('react-native-webview').WebView; } catch (_) {}
+}
+import { ROLE_LEVELS } from '../core/config';
 import {
-  BARCODE_FORMATS, CAM_CONSTRAINTS,  DEFAULT_HIDDEN_TYPES, KYC_OPTIONS, KYC_OPTION_GROUPS,
+  BARCODE_FORMATS, CAM_CONSTRAINTS, DEFAULT_HIDDEN_TYPES, KYC_OPTIONS, KYC_OPTION_GROUPS,
   MAX_FILES, UPLOAD_TYPES, bundleKey, restrictedUploadTypes,
   buildDynamicTasks, buildUploadPayload, describeStagedRow,
   filterOrders, getOrderParties, makeUploadRow, mergeStagedRow,
@@ -29,6 +47,8 @@ import {
 import { compressImage, getRotatedImage, createPdfFromImages } from '../core/uploader-image';
 import { submitUpload } from '../core/upload-api';
 
+// ── Web helpers ─────────────────────────────────────────────────────────────
+// Web fmtDate(order.ORDER_DATE) — same numeric (s or ms) handling.
 const displayDate = (value) => {
   const n = Number(value);
   const date = n ? new Date(n > 1e10 ? n : n * 1000) : new Date(value);
@@ -49,8 +69,6 @@ const assetData = async (asset) => {
 const dataUrlToCacheUri = async (dataUrl) => {
   if (!String(dataUrl).startsWith('data:')) return dataUrl;
   const encoded = String(dataUrl).split(',')[1] || '';
-  // Extension follows the actual MIME type (png pages from the PDF rasterizer,
-  // raw pdf fallback, jpeg photos) so image tools never see a mismatched file.
   const mime = String(dataUrl).split(';')[0].split(':')[1] || 'image/jpeg';
   const ext = mime === 'image/png' ? 'png' : mime === 'application/pdf' ? 'pdf' : 'jpg';
   const file = new FSFile(Paths.cache, `genie-uploader-${Date.now()}-${Math.random().toString(36).slice(2)}.${ext}`);
@@ -58,9 +76,8 @@ const dataUrlToCacheUri = async (dataUrl) => {
   return file.uri;
 };
 
-// Web applyEnhancements() parity — the exact CSS filter string used for both
-// the cropper preview and the baked crop output. Sharpen is a preview-only
-// control in the web app and never enters the filter string.
+// Web applyEnhancements() — exact CSS filter string. Sharpen is a web
+// preview-only flag and never enters the string.
 const buildFilterString = (opts = {}) => {
   if (opts.bw) return 'grayscale(100%) contrast(170%) brightness(105%)';
   if (opts.greyscale) return 'grayscale(100%)';
@@ -69,9 +86,7 @@ const buildFilterString = (opts = {}) => {
   return `brightness(${100 + b * 2}%) contrast(${100 + c * 2}%)`;
 };
 
-// Native preview equivalent of the web CSS filters. FilterImage keeps the
-// controls live on Android/iOS without pretending that ImageManipulator has
-// unsupported brightness/contrast actions.
+// Native equivalent of the CSS filter (react-native-svg FilterImage).
 const buildNativeFilters = (opts = {}) => {
   const brightness = (Number(opts.brightness) || 0) / 100;
   const contrast = (100 + (Number(opts.contrast) || 0) * 2) / 100;
@@ -94,252 +109,186 @@ const buildNativeFilters = (opts = {}) => {
   return [{ name: 'feColorMatrix', type: 'matrix', values: matrix }];
 };
 
-// Native expo-camera barcode set — the same list the live scanner modal uses.
 const NATIVE_BARCODE_TYPES = ['qr', 'code128', 'code39', 'ean13', 'ean8', 'upc_a', 'upc_e', 'itf14', 'datamatrix', 'pdf417', 'aztec', 'code93', 'codabar'];
 
-// React Native has no DOM BarcodeDetector, so the visible preview is rendered
-// through react-native-svg FilterImage: the enhancement controls (Auto /
-// Greyscale / B&W / brightness / contrast) change the image live, the same
-// effect the web's CSS filters have on its cropper preview.
+const UPLOAD_GRAD = ['#0284c7', '#2563eb'];
 
-export default function UploaderScreen({
+function UploaderScreen({
   orders = [], b2b2cMap = {}, productsMap = {}, uploadsMap = {}, token = '', apiBase = '',
   user = null, role = 'STAFF', onRefresh, onClose, initialOrder = null, initialType = null,
   defaultType = null, hiddenTypes = [], enforceRoleRestrictions = false, modalMode = false,
-  onBackHome = null,
+  launchKey = '', onBackHome = null, isActive = true,
 }) {
   const { width: windowWidth, height: windowHeight } = useWindowDimensions();
-  // The web uploader switches to its stacked mobile layout below 1024px.
+  // Web breakpoint: stacked layout below 1024px.
   const isCompactMobile = windowWidth < 1024;
-  const normalized = useMemo(() => normalizeUploaderData({ orders, b2b2c: b2b2cMap, products: productsMap, uploads: uploadsMap }), [orders, b2b2cMap, productsMap, uploadsMap]);
+  const normalized = useMemo(
+    () => normalizeUploaderData({ orders, b2b2c: b2b2cMap, products: productsMap, uploads: uploadsMap }),
+    [orders, b2b2cMap, productsMap, uploadsMap],
+  );
   const otpGate = useOtpGate({ apiBase, token, user });
+
+  // ── State (web globals) ───────────────────────────────────────────────────
   const [search, setSearch] = useState('');
-  const [displayDays, setDisplayDays] = useState(90);
+  const [displayDays, setDisplayDays] = useState(90);          // web displayDays
   const [mobileOrderListCollapsed, setMobileOrderListCollapsed] = useState(false);
   const [selectedOrder, setSelectedOrder] = useState(null);
-  const [uploadType, setUploadType] = useState(null);
-  const [imageQueue, setImageQueue] = useState([]);
-  const [imageIndex, setImageIndex] = useState(0);
-  const [stagedRows, setStagedRows] = useState([]);
-  const [rowFields, setRowFields] = useState({});
-  const [locked, setLocked] = useState(false);
-  const [rotation, setRotation] = useState(0);
+  // Web selectedUploadTypes = Set(['Product','MultiBox'])
+  const [selectedTypes, setSelectedTypes] = useState(['Product', 'MultiBox']);
+  // Web #notify-options-strip — client/groups checked by default.
+  const [notify, setNotify] = useState({ consignor: false, consignee: false, client: true, groups: true });
+  const [imageQueue, setImageQueue] = useState([]);             // web imageQueue
+  const [imageIndex, setImageIndex] = useState(0);              // web currentImageIndex
+  const [stagedRows, setStagedRows] = useState([]);             // web #data-table-body rows
+  const [rowFields, setRowFields] = useState({});               // pickup-row inputs
+  const [locked, setLocked] = useState(false);                  // web isImageLocked
+  const [rotation, setRotation] = useState(0);                  // web currentRotation
   const [busy, setBusy] = useState(false);
-  const [status, setStatus] = useState('Select an order or start capture.');
+  const [processingImage, setProcessingImage] = useState(false); // web isProcessingImage
+  const [status, setStatus] = useState('Select an order or start capture');
   const [statusError, setStatusError] = useState(false);
+  const [enhancements, setEnhancements] = useState({ brightness: 0, contrast: 0, sharpen: false, greyscale: false, bw: false });
+  const [enhancePanelVisible, setEnhancePanelVisible] = useState(false);
+  const workPaneRef = useRef(null);
+  const workContentRef = useRef(null);
+  const orderSearchWrapRef = useRef(null);
+  const taskInputWrapRefs = useRef({});
+  const activeFocusNodeRef = useRef(null);
+  const [keyboardHeight, setKeyboardHeight] = useState(0);
+  const [isPreviewing, setIsPreviewing] = useState(false);      // web setInterfaceState('preview')
+  const [selectedTaskIndex, setSelectedTaskIndex] = useState(null); // web selectedPickupRow
   const [previewVisible, setPreviewVisible] = useState(false);
   const [existingViewer, setExistingViewer] = useState(null);
   const [deletingUpload, setDeletingUpload] = useState(false);
-  const [processingImage, setProcessingImage] = useState(false);
-  const [enhancements, setEnhancements] = useState({ brightness: 0, contrast: 0, sharpen: false, greyscale: false, bw: false });
-  const [nativeProcessingSize, setNativeProcessingSize] = useState({ width: 1024, height: 1024 });
   const [deletedUploadIds, setDeletedUploadIds] = useState(() => new Set());
   const [submitStates, setSubmitStates] = useState({});
-  const webInputRef = useRef(null);
-  const sessionGenerationRef = useRef(0);
-  const [enhancePanelVisible, setEnhancePanelVisible] = useState(false);
-  // Web setInterfaceState('preview') parity: true only after the current image
-  // has been confirmed in the cropper. The strip's preview row (Rotate / Lock /
-  // Cancel / Cancel All) stays hidden while an uncropped image sits in the
-  // workspace, exactly like uploader.html hides them until crop-confirm.
-  const [isPreviewing, setIsPreviewing] = useState(false);
-  // ── Native crop modal (web initCropper parity: 95% box, drag-move, corner resize, rotate) ──
+  const [nativeProcessingSize, setNativeProcessingSize] = useState({ width: 1024, height: 1024 });
+
+  // Web cropper (Cropper.js inline) + native crop modal
+  const [cropMode, setCropMode] = useState(false);
+  const [enhanceVisible, setEnhanceVisible] = useState(false);
   const [nativeCropVisible, setNativeCropVisible] = useState(false);
   const [cropImageUri, setCropImageUri] = useState('');
-  const [cropRect, setCropRect] = useState(null);
+  const [cropPreviewUri, setCropPreviewUri] = useState('');
   const [cropBusy, setCropBusy] = useState(false);
+  // Web getUserMedia live camera / native CameraView
+  const [webCameraActive, setWebCameraActive] = useState(false);
+  const [webCaptured, setWebCaptured] = useState(false);
+  const [nativeCameraActive, setNativeCameraActive] = useState(false);
+  const [nativeCameraReady, setNativeCameraReady] = useState(false);
+  const [nativeCameraCaptured, setNativeCameraCaptured] = useState(false);
+  const [cameraFocusMode, setCameraFocusMode] = useState('off');
+  const [cameraFlash, setCameraFlash] = useState('off');
+  const [nativeScanVisible, setNativeScanVisible] = useState(false);
+  const [scanPaused, setScanPaused] = useState(false);
+  const [scanPermission, requestScanPermission] = useCameraPermissions();
+
+  // ── Refs ──────────────────────────────────────────────────────────────────
+  const webInputRef = useRef(null);
+  const webCropperRef = useRef(null);
+  const webCropperImgRef = useRef(null);
+  const webCropperWrapRef = useRef(null);
+  const webPreviewRef = useRef(null);
+  const webSelectionCanvasRef = useRef(null);
+  const webImageRef = useRef(null);
+  const webVideoRef = useRef(null);
+  const nativeCameraRef = useRef(null);
+  const nativeProcessingRef = useRef(null);
+  const streamRef = useRef(null);
+  const pdfPageUrisRef = useRef(new Set());
+  const lastScanRef = useRef(0);
+  const rotationRef = useRef(0);
+  const isSelectingRef = useRef(false);
+  const isProcessingOCRRef = useRef(false);
+  const selectionStateRef = useRef({ rect: { startX: 0, startY: 0 }, ctx: null });
+  const applyScanResultRef = useRef(null);
+  const sessionGenerationRef = useRef(0);
+  const webLibrariesPromiseRef = useRef(null);
+  const cropWebRef = useRef(null);
+  const cropNormRectRef = useRef({ nx: 0.025, ny: 0.025, nw: 0.95, nh: 0.95 });
+  const cropSourceSizeRef = useRef(null);
+  const scanTargetRowRef = useRef(null);
+
+  const reply = (message, error = false) => { setStatus(message); setStatusError(error); };
+
+  const scrollNodeAboveKeyboard = (node) => {
+    if (!node || !workContentRef.current || !workPaneRef.current || typeof node.measureLayout !== 'function') return;
+    try {
+      node.measureLayout(
+        workContentRef.current,
+        (_x, y) => {
+          workPaneRef.current?.scrollTo?.({ y: Math.max(0, y - 96), animated: true });
+        },
+        () => {},
+      );
+    } catch (_) {}
+  };
 
   useEffect(() => {
+    if (Platform.OS === 'web') return undefined;
+    const showSub = Keyboard.addListener('keyboardDidShow', (event) => {
+      const h = event?.endCoordinates?.height || 0;
+      setKeyboardHeight(h);
+      setTimeout(() => scrollNodeAboveKeyboard(activeFocusNodeRef.current), 120);
+    });
+    const hideSub = Keyboard.addListener('keyboardDidHide', () => {
+      setKeyboardHeight(0);
+    });
+    return () => {
+      showSub.remove();
+      hideSub.remove();
+    };
+  }, []);
+
+  const focusAndScrollField = (node, onExtra) => {
+    activeFocusNodeRef.current = node || null;
+    if (onExtra) onExtra();
+    setTimeout(() => scrollNodeAboveKeyboard(node), 140);
+  };
+
+  // ── Back handling (web navigation guard substitute) ───────────────────────
+  useEffect(() => {
+    if (!isActive) return undefined;
     const handleBack = () => {
-      if (previewVisible) {
-        setPreviewVisible(false);
-        return true;
-      }
-      if (existingViewer) {
-        setExistingViewer(null);
-        return true;
-      }
-      if (enhancePanelVisible) {
-        setEnhancePanelVisible(false);
-        return true;
-      }
-      if (nativeCropVisible) {
-        setNativeCropVisible(false);
-        return true;
-      }
-      if (modalMode && onClose) {
-        onClose();
-        return true;
-      }
-      if (selectedOrder) {
-        setSelectedOrder(null);
-        return true;
-      }
-      if (onBackHome) {
-        onBackHome();
-        return true;
-      }
+      if (previewVisible) { setPreviewVisible(false); return true; }
+      if (existingViewer) { setExistingViewer(null); return true; }
+      if (nativeScanVisible) { setNativeScanVisible(false); return true; }
+      if (nativeCameraActive) { stopNativeCamera(); return true; }
+      if (enhancePanelVisible) { setEnhancePanelVisible(false); return true; }
+      if (nativeCropVisible) { setNativeCropVisible(false); return true; }
+      if (modalMode && onClose) { confirmClose(); return true; }
+      if (selectedOrder) { setSelectedOrder(null); return true; }
+      if (onBackHome) { onBackHome(); return true; }
       return false;
     };
     const sub = BackHandler.addEventListener('hardwareBackPress', handleBack);
     return () => sub.remove();
-  }, [previewVisible, existingViewer, enhancePanelVisible, nativeCropVisible, modalMode, onClose, selectedOrder, onBackHome]);
-  const cropRectRef = useRef(null);
-  const cropStageSizeRef = useRef(null);
-  const cropBoundsRef = useRef(null);
-  const cropGestureRef = useRef(null);
-  const cropPanResponderRef = useRef(null);
-  // Drag-to-move / corner-resize for the crop box. Refs only, so the responder
-  // never goes stale across renders.
-  if (!cropPanResponderRef.current) {
-    cropPanResponderRef.current = PanResponder.create({
-      onStartShouldSetPanResponder: () => true,
-      onMoveShouldSetPanResponder: () => true,
-      onPanResponderGrant: (evt) => {
-        const rect = cropRectRef.current;
-        if (!rect) return;
-        const { locationX, locationY } = evt.nativeEvent;
-        let mode = 'move';
-        const tolerance = 28;
-        const corners = [['tl', 0, 0], ['tr', rect.w, 0], ['bl', 0, rect.h], ['br', rect.w, rect.h]];
-        for (const [key, cx, cy] of corners) {
-          if (Math.abs(locationX - cx) <= tolerance && Math.abs(locationY - cy) <= tolerance) { mode = key; break; }
-        }
-        cropGestureRef.current = { mode, orig: { ...rect } };
-      },
-      onPanResponderMove: (evt) => {
-        const gesture = cropGestureRef.current;
-        const bounds = cropBoundsRef.current;
-        if (!gesture || !bounds) return;
-        const { dx, dy } = evt.nativeEvent;
-        const min = 48;
-        const minX = bounds.offsetX;
-        const minY = bounds.offsetY;
-        const maxX = bounds.offsetX + bounds.renderedW;
-        const maxY = bounds.offsetY + bounds.renderedH;
-        const rect = { ...gesture.orig };
-        if (gesture.mode === 'move') {
-          rect.x = Math.max(minX, Math.min(maxX - rect.w, gesture.orig.x + dx));
-          rect.y = Math.max(minY, Math.min(maxY - rect.h, gesture.orig.y + dy));
-        } else if (gesture.mode === 'br') {
-          rect.w = Math.max(min, Math.min(maxX - rect.x, gesture.orig.w + dx));
-          rect.h = Math.max(min, Math.min(maxY - rect.y, gesture.orig.h + dy));
-        } else if (gesture.mode === 'tl') {
-          const nx = Math.min(gesture.orig.x + gesture.orig.w - min, Math.max(minX, gesture.orig.x + dx));
-          const ny = Math.min(gesture.orig.y + gesture.orig.h - min, Math.max(minY, gesture.orig.y + dy));
-          rect.w = gesture.orig.x + gesture.orig.w - nx;
-          rect.h = gesture.orig.y + gesture.orig.h - ny;
-          rect.x = nx;
-          rect.y = ny;
-        } else if (gesture.mode === 'tr') {
-          const nx = Math.max(minX, Math.min(maxX - min, gesture.orig.x + dx));
-          rect.x = nx;
-          rect.w = Math.max(min, gesture.orig.x + gesture.orig.w - nx);
-          rect.h = Math.max(min, Math.min(maxY - rect.y, gesture.orig.h + dy));
-        } else if (gesture.mode === 'bl') {
-          const ny = Math.max(minY, Math.min(maxY - min, gesture.orig.y + dy));
-          rect.y = ny;
-          rect.h = Math.max(min, gesture.orig.y + gesture.orig.h - ny);
-          rect.w = Math.max(min, Math.min(maxX - rect.x, gesture.orig.w + dx));
-        }
-        cropRectRef.current = rect;
-        setCropRect({ ...rect });
-      },
-      onPanResponderTerminationRequest: () => false,
-    });
-  }
+  }, [isActive, previewVisible, existingViewer, nativeScanVisible, nativeCameraActive, enhancePanelVisible, nativeCropVisible, modalMode, onClose, selectedOrder, onBackHome]);
 
-  // ── Web-parity engine state (cropper / camera / OCR / scan) ────────────────
-  const [cropMode, setCropMode] = useState(false);        // web inline Cropper.js overlay
-  const [enhanceVisible, setEnhanceVisible] = useState(false); // web cropper enhancement controls
-  const [webCameraActive, setWebCameraActive] = useState(false); // web getUserMedia live feed
-  const [webCaptured, setWebCaptured] = useState(false);  // web 'Cancel' -> 'Done' after first capture
-  const [nativeScanVisible, setNativeScanVisible] = useState(false); // expo-camera live scanner
-  const [nativeCameraActive, setNativeCameraActive] = useState(false);
-  const [nativeCameraReady, setNativeCameraReady] = useState(false);
-  const [nativeCameraCaptured, setNativeCameraCaptured] = useState(false);
-  const [scanPaused, setScanPaused] = useState(false);
-  const [selectedTaskIndex, setSelectedTaskIndex] = useState(null); // web pickup-row selection
-  const [scanPermission, requestScanPermission] = useCameraPermissions();
-
-  const webCropperRef = useRef(null);
-  const webCropperImgRef = useRef(null);      // DOM <img> Cropper attaches to
-  const webCropperWrapRef = useRef(null);     // DOM container (filter queries)
-  const webPreviewRef = useRef(null);         // DOM preview area (selection OCR)
-  const webSelectionCanvasRef = useRef(null); // DOM canvas overlay (selection rect)
-  const webImageRef = useRef(null);           // hidden <img> with natural dims / detector source
-  const webVideoRef = useRef(null);           // DOM <video> live feed
-  const nativeCameraRef = useRef(null);
-  const nativeProcessingRef = useRef(null);
-  const streamRef = useRef(null);             // active MediaStream
-  const pdfPageUrisRef = useRef(new Set());
-  const lastScanRef = useRef(0);              // native scanner throttle
-  const rotationRef = useRef(0);              // mirror for DOM OCR handlers
-  const isSelectingRef = useRef(false);
-  const isProcessingOCRRef = useRef(false);
-  const selectionStateRef = useRef({ rect: { startX: 0, startY: 0 }, ctx: null });
-  const applyScanResultRef = useRef(null);    // latest applyScanResult for DOM handlers
-
-  // mini-uploader.js setReference()/setReferenceWithDefaultType() parity:
-  // callers can open this same state machine for one order and one type, while
-  // the full uploader keeps the searchable order list and all type buttons.
-  useEffect(() => {
-    // Every mini-uploader reference is a new upload session. Invalidate any
-    // asynchronous picker/processing work belonging to the previous target.
-    sessionGenerationRef.current += 1;
-    // Clear transient
-    // camera/table state so images or staged rows from another shipment can
-    // never be submitted against this reference.
-    setImageQueue([]);
-    setImageIndex(0);
-    setStagedRows([]);
-    setRowFields({});
-    setLocked(false);
-    setRotation(0);
-    setEnhancements({ brightness: 0, contrast: 0, sharpen: false, greyscale: false, bw: false });
-    setExistingViewer(null);
-    setDeletedUploadIds(new Set());
-    setSubmitStates({});
-    setNativeCropVisible(false);
-    setNativeCameraActive(false);
-    setNativeCameraReady(false);
-    setNativeCameraCaptured(false);
-    setIsPreviewing(false);
-    setUploadType(initialType || defaultType || null);
-    setMobileOrderListCollapsed(Boolean(initialOrder));
-    if (!initialOrder) {
-      setSelectedOrder(null);
-      setMessage('Select an order or start capture.');
-      return;
-    }
-    setSelectedOrder(initialOrder);
-    setMessage(`Ready. Uploading for: ${initialOrder.AWB_NUMBER || initialOrder.REFERENCE}`);
-  }, [initialOrder, initialType, defaultType]);
-
-  // KYC is hidden by default everywhere (product decision): the button and its
-  // pickup rows never render unless a caller explicitly opens the mini-uploader
-  // with defaultType='KYC' (web setReferenceWithDefaultType parity).
-  // Client-level Reciept/POD restrictions apply only in modal (mini) contexts.
+  // ── Hidden / restricted types (mini-uploader RBAC parity) ─────────────────
   const effectiveHiddenTypes = useMemo(() => {
     const configured = hiddenTypes?.length ? hiddenTypes : (modalMode ? DEFAULT_HIDDEN_TYPES : []);
     const result = new Set(restrictedUploadTypes(role, configured, enforceRoleRestrictions));
-    if (defaultType !== 'KYC') result.add('KYC');
+    // Web uploader.html shows all five type buttons; only mini-uploader contexts
+    // hide KYC (DEFAULT_HIDDEN_TYPES) or pass their own list.
+    // Web mini-uploader setReferenceWithDefaultType(): all other type buttons
+    // are hidden until close().
     if (defaultType) UPLOAD_TYPES.filter((type) => type !== defaultType).forEach((type) => result.add(type));
     return result;
   }, [hiddenTypes, defaultType, modalMode, role, enforceRoleRestrictions]);
 
+  // ── Derived data (web processAppData/filterAndRenderOrders) ───────────────
   const visibleOrders = useMemo(
     () => filterOrders(normalized.orders, normalized.contacts, search, displayDays),
     [normalized, search, displayDays],
   );
-  // Web parity: the Load More label shows (rendered / total-by-search) — no date cut.
   const totalOrders = useMemo(
     () => filterOrders(normalized.orders, normalized.contacts, search, 9999999).length,
     [normalized, search],
   );
-  const existingUploads = selectedOrder ? (normalized.uploadMap.get(String(selectedOrder.REFERENCE)) || []).filter((item) => !deletedUploadIds.has(String(item.UPLOAD_UID || ''))) : [];
-  // Rebuild the task input map after a local delete so the task list updates
-  // immediately, without waiting for the next full sync/refresh.
+  const existingUploads = selectedOrder
+    ? (normalized.uploadMap.get(String(selectedOrder.REFERENCE)) || []).filter((item) => !deletedUploadIds.has(String(item.UPLOAD_UID || '')))
+    : [];
   const uploadMapForTasks = useMemo(() => {
     if (!selectedOrder) return normalized.uploadMap;
     const next = new Map(normalized.uploadMap);
@@ -351,18 +300,48 @@ export default function UploaderScreen({
     normalized.contacts,
     normalized.productMap,
     uploadMapForTasks,
-    uploadType,
+    selectedTypes,
     effectiveHiddenTypes,
     role,
     stagedRows,
     enforceRoleRestrictions,
-  ), [selectedOrder, normalized, uploadMapForTasks, uploadType, effectiveHiddenTypes, role, stagedRows, enforceRoleRestrictions]);
+  ), [selectedOrder, normalized, uploadMapForTasks, selectedTypes, effectiveHiddenTypes, role, stagedRows, enforceRoleRestrictions]);
+
   const currentImage = imageQueue[imageIndex] || '';
   const nativeFilters = buildNativeFilters(enhancements);
   const parties = selectedOrder ? getOrderParties(selectedOrder, normalized.contacts) : null;
-  // Raw PDF is only a defensive fallback; selected native PDFs are rasterized
-  // into page images before entering the queue, matching the web pipeline.
   const isPdfItem = String(currentImage || '').startsWith('data:application/pdf');
+
+  // Web processAppData(): on a data refresh the selected order is re-read from
+  // the new ORDERS map, so AWB/BRANCH/CODE do not stay stale.
+  useEffect(() => {
+    if (!selectedOrder) return;
+    const fresh = normalized.orders.find((order) => String(order.REFERENCE) === String(selectedOrder.REFERENCE));
+    if (fresh && fresh !== selectedOrder) setSelectedOrder(fresh);
+  }, [normalized.orders, selectedOrder]);
+
+  // Web startup: a new reference = a new session (mini-uploader setReference).
+  useEffect(() => {
+    sessionGenerationRef.current += 1;
+    setSearch('');
+    setImageQueue([]); setImageIndex(0); setStagedRows([]); setRowFields({});
+    setLocked(false); setRotation(0);
+    setEnhancements({ brightness: 0, contrast: 0, sharpen: false, greyscale: false, bw: false });
+    setExistingViewer(null); setDeletedUploadIds(new Set()); setSubmitStates({});
+    setNativeCropVisible(false); setNativeCameraActive(false); setNativeCameraReady(false);
+    setNativeCameraCaptured(false); setIsPreviewing(false); setSelectedTaskIndex(null);
+    const startType = initialType || defaultType;
+    const availableTypes = UPLOAD_TYPES.filter((type) => !effectiveHiddenTypes.has(type));
+    setSelectedTypes(startType ? [startType] : (modalMode ? availableTypes : ['Product', 'MultiBox']));
+    setMobileOrderListCollapsed(Boolean(initialOrder));
+    if (!initialOrder) {
+      setSelectedOrder(null);
+      reply('Select an order or start capture');
+      return;
+    }
+    setSelectedOrder(initialOrder);
+    reply(`Ready. Uploading for: ${initialOrder.AWB_NUMBER || initialOrder.REFERENCE}`);
+  }, [initialOrder, initialType, defaultType, launchKey, modalMode, effectiveHiddenTypes]);
 
   useEffect(() => {
     let active = true;
@@ -378,12 +357,7 @@ export default function UploaderScreen({
     return () => { active = false; };
   }, [currentImage, isPdfItem]);
 
-  const setMessage = (message, error = false) => { setStatus(message); setStatusError(error); };
-
-  // uploader.html loads these browser libraries before uploader.js. Expo web
-  // has no HTML script list, so load the same libraries on demand before a
-  // crop/PDF/OCR/submit operation starts.
-  const webLibrariesPromiseRef = useRef(null);
+  // ── Web libraries (uploader.html script order) ────────────────────────────
   const loadWebScript = (src, globalName) => new Promise((resolve, reject) => {
     if (globalThis[globalName]) { resolve(globalThis[globalName]); return; }
     const existing = document.querySelector(`script[data-genie-uploader="${globalName}"]`);
@@ -423,15 +397,11 @@ export default function UploaderScreen({
     return webLibrariesPromiseRef.current;
   };
 
-  // Keep DOM OCR/barcode handlers on the latest closure (web engine parity).
-  // applyScanResultRef.current is refreshed right after applyScanResult's
-  // definition below so every render exposes the freshest closure.
-
-  // ── Web Cropper lifecycle (web initCropper parity) ──────────────────────────
+  // ── Web cropper lifecycle (initCropper parity) ────────────────────────────
   useEffect(() => {
-    if (Platform.OS !== 'web' || !cropMode || !currentImage) return;
+    if (Platform.OS !== 'web' || !cropMode || !currentImage) return undefined;
     const imgEl = webCropperImgRef.current;
-    if (!imgEl) return;
+    if (!imgEl) return undefined;
     if (webCropperRef.current) { webCropperRef.current.destroy(); webCropperRef.current = null; }
     setEnhancements({ brightness: 0, contrast: 0, sharpen: false, greyscale: false, bw: false });
     let timer;
@@ -444,7 +414,6 @@ export default function UploaderScreen({
         viewMode: 1, background: false, autoCrop: true, autoCropArea: 0.95,
         zoomable: true, movable: true, scalable: true,
       });
-      // web initCropper parity: auto-enhance + reveal controls after 200ms
       timer = setTimeout(() => {
         setEnhancements({ brightness: 10, contrast: 10, sharpen: true, greyscale: false, bw: false });
         setEnhanceVisible(true);
@@ -456,7 +425,7 @@ export default function UploaderScreen({
       if (cancelled) return;
       if (imgEl.complete) initialize();
     }).catch((error) => {
-      if (!cancelled) { setMessage(`Uploader libraries could not load: ${error.message}`, true); setCropMode(false); }
+      if (!cancelled) { reply(`Uploader libraries could not load: ${error.message}`, true); setCropMode(false); }
     });
     if (imgEl.complete) initialize();
     return () => {
@@ -467,28 +436,25 @@ export default function UploaderScreen({
     };
   }, [cropMode, currentImage]);
 
-  // Live CSS filters on the cropper preview (web applyEnhancements parity)
+  // Live CSS filters on cropper preview (web applyEnhancements)
   useEffect(() => {
     if (Platform.OS !== 'web' || !cropMode || !webCropperWrapRef.current) return;
     const wrap = webCropperWrapRef.current;
+    const filterStr = buildFilterString(enhancements);
     const canvasImg = wrap.querySelector('.cropper-canvas img');
     const viewboxImg = wrap.querySelector('.cropper-view-box img');
-    const filterStr = buildFilterString(enhancements);
     if (canvasImg) canvasImg.style.filter = filterStr;
     if (viewboxImg) viewboxImg.style.filter = filterStr;
   }, [enhancements, cropMode]);
 
-  // Mirror rotation for the DOM selection-OCR handler
   useEffect(() => { rotationRef.current = rotation; }, [rotation]);
 
-  // Attach the web live-camera <video> when the camera modal opens
   useEffect(() => {
     if (!webCameraActive || !webVideoRef.current || !streamRef.current) return;
     webVideoRef.current.srcObject = streamRef.current;
     webVideoRef.current.play().catch(() => {});
   }, [webCameraActive]);
 
-  // Stop the web camera + destroy the cropper if the screen unmounts mid-session
   useEffect(() => () => {
     if (streamRef.current) { streamRef.current.getTracks().forEach((t) => t.stop()); streamRef.current = null; }
     if (webCropperRef.current) { webCropperRef.current.destroy(); webCropperRef.current = null; }
@@ -498,13 +464,13 @@ export default function UploaderScreen({
     }
   }, []);
 
-  // Web preview selection-OCR listeners (web onSelectionStart/Move/Up parity)
+  // ── Web preview drag-selection OCR (onSelectionStart/Move/Up parity) ──────
   useEffect(() => {
-    if (Platform.OS !== 'web' || cropMode || webCameraActive) return;
+    if (Platform.OS !== 'web' || cropMode || webCameraActive) return undefined;
     const node = webPreviewRef.current;
     const canvas = webSelectionCanvasRef.current;
     const imgEl = webImageRef.current;
-    if (!node || !canvas || !imgEl || !currentImage) return;
+    if (!node || !canvas || !imgEl || !currentImage) return undefined;
 
     const move = (e) => {
       if (!isSelectingRef.current) return;
@@ -539,7 +505,7 @@ export default function UploaderScreen({
       const naturalW = imgEl.naturalWidth || 0, naturalH = imgEl.naturalHeight || 0;
       const containerW = rect.width, containerH = rect.height;
       if (!naturalW || !naturalH || !containerW || !containerH) {
-        setMessage('OCR failed: Image dimensions are zero.', true);
+        reply('OCR failed: Image dimensions are zero.', true);
         return;
       }
       const imgAspect = naturalW / naturalH, contAspect = containerW / containerH;
@@ -566,21 +532,21 @@ export default function UploaderScreen({
       const sourceWidth = unrotatedSelW * scaleFactor;
       const sourceHeight = unrotatedSelH * scaleFactor;
       if (sourceX < 0 || sourceY < 0 || (sourceX + sourceWidth) > naturalW || (sourceY + sourceHeight) > naturalH) {
-        setMessage('Selection was outside the image area.', true);
+        reply('Selection was outside the image area.', true);
         return;
       }
       const cropCanvas = document.createElement('canvas');
       cropCanvas.width = sourceWidth; cropCanvas.height = sourceHeight;
       cropCanvas.getContext('2d').drawImage(imgEl, sourceX, sourceY, sourceWidth, sourceHeight, 0, 0, sourceWidth, sourceHeight);
-      if (!globalThis.Tesseract) { setMessage('OCR library not loaded.', true); return; }
+      if (!globalThis.Tesseract) { reply('OCR library not loaded.', true); return; }
       isProcessingOCRRef.current = true;
-      setMessage('Running OCR on selected area...');
+      reply('Running OCR on selected area...');
       try {
         const { data: { text } } = await globalThis.Tesseract.recognize(cropCanvas, 'eng');
         const ocrText = text.trim().replace(/\s+/g, '');
         if (ocrText) applyScanResultRef.current(ocrText);
-        else setMessage('OCR could not find any text in the selected area.');
-      } catch (err) { setMessage('OCR failed on selection.', true); }
+        else reply('OCR could not find any text in the selected area.');
+      } catch (err) { reply('OCR failed on selection.', true); }
       finally { setTimeout(() => { isProcessingOCRRef.current = false; }, 300); }
     };
 
@@ -611,7 +577,7 @@ export default function UploaderScreen({
     };
   }, [cropMode, webCameraActive, currentImage, selectedOrder]);
 
-  // Web crop-confirm (web confirmCropHandler parity) — bakes CSS filters into bytes
+  // ── Web crop confirm (confirmCropHandler parity) ──────────────────────────
   const confirmWebCrop = async () => {
     const cropper = webCropperRef.current;
     if (!cropper || processingImage) return;
@@ -621,7 +587,7 @@ export default function UploaderScreen({
         minWidth: 256, minHeight: 256, maxWidth: 4096, maxHeight: 4096,
         fillColor: '#fff', imageSmoothingEnabled: true, imageSmoothingQuality: 'high',
       });
-      if (!croppedCanvas) { setMessage('Crop failed.', true); return; }
+      if (!croppedCanvas) { reply('Crop failed.', true); return; }
       const filteredCanvas = document.createElement('canvas');
       filteredCanvas.width = croppedCanvas.width;
       filteredCanvas.height = croppedCanvas.height;
@@ -635,106 +601,77 @@ export default function UploaderScreen({
       setEnhanceVisible(false);
       setImageQueue((q) => q.map((item, i) => (i === imageIndex ? dataUrl : item)));
       setRotation(0);
-      setIsPreviewing(true); // web setInterfaceState('preview') after crop confirm
-      setMessage('Crop applied.');
-      scanBarcodeFromData(dataUrl); // web parity: auto-scan after crop confirm
-    } catch (err) { setMessage(`Crop failed: ${err.message}`, true); }
+      setIsPreviewing(true);
+      reply('Crop applied.');
+      scanBarcodeFromData(dataUrl);
+    } catch (err) { reply(`Crop failed: ${err.message}`, true); }
     finally { setProcessingImage(false); }
   };
 
-  // ── Web live camera (web uploader-camera.js getUserMedia parity) ──────────
+  // ── Camera (web uploader-camera.js + native CameraView) ───────────────────
   const stopWebCamera = () => {
     if (streamRef.current) { streamRef.current.getTracks().forEach((t) => t.stop()); streamRef.current = null; }
     setWebCameraActive(false);
     setWebCaptured(false);
   };
 
-  const startNativeCamera = async () => {
-    if (processingImage || nativeCameraActive) return;
-    resetUploader();
-    const permission = await ImagePicker.requestCameraPermissionsAsync();
-    if (!permission.granted) { setMessage('Camera permission is required.', true); return; }
-    setImageQueue([]);
-    setImageIndex(0);
-    setNativeCameraReady(false);
-    setNativeCameraCaptured(false);
-    setIsPreviewing(false);
-    setNativeCameraActive(true);
-    setMessage('Starting camera...');
-  };
-
-  const stopNativeCamera = () => {
-    setNativeCameraActive(false);
-    setNativeCameraReady(false);
-    setNativeCameraCaptured(false);
-  };
-
-  const captureNativeFrame = async () => {
-    if (processingImage || !nativeCameraRef.current || !nativeCameraReady) {
-      setMessage('Camera is still starting…', true);
-      return;
-    }
-    if (imageQueue.length >= MAX_FILES) { setMessage(`Maximum of ${MAX_FILES} images reached.`, true); return; }
-    setProcessingImage(true);
-    try {
-      const picture = await nativeCameraRef.current.takePictureAsync({ base64: true, quality: 0.95, skipProcessing: false });
-      const dataUrl = picture?.base64 ? `data:image/jpeg;base64,${picture.base64}` : picture?.uri;
-      if (!dataUrl) throw new Error('Camera returned no image.');
-      setImageQueue((queue) => [...queue, dataUrl]);
-      setImageIndex(0);
-      setNativeCameraCaptured(true);
-      setMessage(`${imageQueue.length + 1} image(s) captured.`);
-    } catch (error) { setMessage(`Capture failed: ${error.message}`, true); }
-    finally { setProcessingImage(false); }
-  };
-
-  const doneNativeCamera = () => {
-    stopNativeCamera();
-    if (imageQueue.length > 0) {
-      setImageIndex(0);
-      setRotation(0);
-      setIsPreviewing(false);
-      // Web 'Done' -> stopCamera -> displayImage(0) -> initCropper parity:
-      // open the crop UI on the first captured frame instead of a plain preview.
-      if (imageQueue[0] && !String(imageQueue[0]).startsWith('data:application/pdf')) openNativeCrop(imageQueue[0]);
-      setMessage(`Captured ${imageQueue.length} photo(s). Crop to continue.`);
-    }
-  };
-
-  const captureWebFrame = async () => {
+  // Web centre-square frame grab (camera feeds can be wider than tall).
+  const grabWebFrameDataUrl = async () => {
     const video = webVideoRef.current;
-    if (!video || !streamRef.current) return;
-    if (imageQueue.length >= MAX_FILES) { setMessage(`Maximum of ${MAX_FILES} images reached.`, true); return; }
+    if (!video || !streamRef.current) return '';
     const vw = video.videoWidth, vh = video.videoHeight;
-    if (!vw || !vh) { setMessage('Camera is still starting…', true); return; }
+    if (!vw || !vh) { reply('Camera is still starting…', true); return ''; }
     const size = Math.min(vw, vh);
     const sx = (vw - size) / 2, sy = (vh - size) / 2;
     const canvas = document.createElement('canvas');
     canvas.width = size; canvas.height = size;
     canvas.getContext('2d').drawImage(video, sx, sy, size, size, 0, 0, size, size);
     const blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/jpeg', 0.95));
-    const dataUrl = await new Promise((resolve, reject) => {
+    return new Promise((resolve, reject) => {
       const reader = new FileReader();
       reader.onload = () => resolve(String(reader.result));
       reader.onerror = reject;
       reader.readAsDataURL(blob);
     });
+  };
+
+  // Web cameraBtn while streaming: one capture, stop the stream, open the
+  // cropper with that single image (imageQueue = [file]).
+  const captureWebSingle = async () => {
+    if (processingImage) return;
+    const dataUrl = await grabWebFrameDataUrl();
+    if (!dataUrl) return;
+    stopWebCamera();
+    setImageQueue([dataUrl]);
+    setImageIndex(0);
+    setRotation(0);
+    setIsPreviewing(false);
+    setCropMode(true);
+    reply('1 image(s) captured.');
+  };
+
+  // Web tap on the camera feed: append another frame, keep streaming.
+  const captureWebFrame = async () => {
+    if (!streamRef.current) return;
+    if (imageQueue.length >= MAX_FILES) { reply(`Maximum of ${MAX_FILES} images reached.`, true); return; }
+    const dataUrl = await grabWebFrameDataUrl();
+    if (!dataUrl) return;
     setImageQueue((q) => [...q, dataUrl]);
     setImageIndex(0);
     setWebCaptured(true);
-    setMessage(`${imageQueue.length + 1} image(s) captured.`);
+    reply(`${imageQueue.length + 1} image(s) captured.`);
   };
 
   const startWebCamera = async () => {
     if (processingImage) return;
-    if (streamRef.current) { captureWebFrame(); return; } // 'Capture' while streaming
+    if (streamRef.current) { captureWebFrame(); return; }
     resetUploader();
-    setMessage('Starting camera...');
+    reply('Starting camera...');
     let opened = null;
     for (const vc of CAM_CONSTRAINTS) {
       try { opened = await navigator.mediaDevices.getUserMedia({ video: vc }); break; } catch (_) {}
     }
-    if (!opened) { setMessage('Could not access camera. Check permissions.', true); return; }
+    if (!opened) { reply('Could not access camera. Check permissions.', true); return; }
     streamRef.current = opened;
     const track = opened.getVideoTracks()[0];
     if (track && typeof track.applyConstraints === 'function') {
@@ -750,20 +687,187 @@ export default function UploaderScreen({
 
   const doneWebCamera = () => {
     stopWebCamera();
-    if (imageQueue.length > 0) { setImageIndex(0); setCropMode(true); } // web Done -> displayImage(0) cropper
+    if (imageQueue.length > 0) { setImageIndex(0); setCropMode(true); }
   };
 
-  // ── Scan / OCR result handling (web scanBarcodeFromPreview + OCR parity) ──
-  const runNativeOcr = async (source = currentImage) => {
-    if (!source) { setMessage('No image in preview. Capture or upload an image first.', true); return; }
-    let recognizeTextFunc = null;
-    try { recognizeTextFunc = require('expo-ocr-kit').recognizeText; } catch (_) {}
-    if (!recognizeTextFunc) {
-      setMessage('OCR engine is active in web mode and standalone builds.', true);
+  const startNativeCamera = async () => {
+    if (processingImage || nativeCameraActive) return;
+    resetUploader();
+    const permission = await ImagePicker.requestCameraPermissionsAsync();
+    if (!permission.granted) { reply('Camera permission is required.', true); return; }
+    setImageQueue([]); setImageIndex(0);
+    setNativeCameraReady(false); setNativeCameraCaptured(false); setIsPreviewing(false);
+    setNativeCameraActive(true);
+    reply('Starting camera...');
+  };
+
+  const triggerCameraFocus = () => {
+    setCameraFocusMode('on');
+    setTimeout(() => setCameraFocusMode('off'), 350);
+  };
+
+  const cycleCameraFlash = () => {
+    setCameraFlash((mode) => (mode === 'off' ? 'on' : mode === 'on' ? 'auto' : 'off'));
+  };
+
+  const stopNativeCamera = () => {
+    setNativeCameraActive(false); setNativeCameraReady(false); setNativeCameraCaptured(false);
+  };
+
+  const captureNativeFrame = async () => {
+    if (processingImage || !nativeCameraRef.current || !nativeCameraReady) {
+      reply('Camera is still starting…', true);
       return;
     }
+    if (imageQueue.length >= MAX_FILES) { reply(`Maximum of ${MAX_FILES} images reached.`, true); return; }
     setProcessingImage(true);
-    setMessage('Running OCR…');
+    try {
+      const picture = await nativeCameraRef.current.takePictureAsync({ base64: false, quality: 0.9, skipProcessing: false });
+      const capturedUri = picture?.uri || (picture?.base64 ? `data:image/jpeg;base64,${picture.base64}` : '');
+      if (!capturedUri) throw new Error('Camera returned no image.');
+      setImageQueue((queue) => [...queue, capturedUri]);
+      setImageIndex(0);
+      setNativeCameraCaptured(true);
+      reply(`${imageQueue.length + 1} image(s) captured.`);
+    } catch (error) { reply(`Capture failed: ${error.message}`, true); }
+    finally { setProcessingImage(false); }
+  };
+
+  const doneNativeCamera = () => {
+    stopNativeCamera();
+    if (imageQueue.length > 0) {
+      setImageIndex(0); setRotation(0); setIsPreviewing(false);
+      if (imageQueue[0] && !String(imageQueue[0]).startsWith('data:application/pdf')) openNativeCrop(imageQueue[0]);
+      reply(`Captured ${imageQueue.length} photo(s). Crop to continue.`);
+    }
+  };
+
+  const selectImageAt = (index) => {
+    setImageIndex(index);
+    setIsPreviewing(false);
+    if (Platform.OS === 'web') setCropMode(true);
+    else if (imageQueue[index]) openNativeCrop(imageQueue[index]);
+  };
+
+  const makeCropPreviewDataUrl = async (uri) => {
+    if (!uri) return '';
+    try {
+      const src = String(uri).startsWith('data:') ? await dataUrlToCacheUri(uri) : uri;
+      const result = await manipulateAsync(src, [{ resize: { width: 900 } }], {
+        compress: 0.7,
+        format: SaveFormat.JPEG,
+        base64: true,
+      });
+      if (result?.base64) return `data:image/jpeg;base64,${result.base64}`;
+    } catch (_) {}
+    return uri;
+  };
+
+  // ── Native crop modal (WebView 60fps HTML5 touch cropper) ─────────────────
+  const openNativeCrop = async (uri) => {
+    if (!uri) { reply('No image in preview. Capture or upload an image first.', true); return; }
+    cropNormRectRef.current = { nx: 0.025, ny: 0.025, nw: 0.95, nh: 0.95 };
+    cropSourceSizeRef.current = null;
+    setCropBusy(false);
+    // Web uploader-camera.js parity: auto-enhance runs on crop open
+    const nextEnhance = { brightness: 10, contrast: 10, sharpen: true, greyscale: false, bw: false };
+    setEnhancements(nextEnhance);
+    let workingUri = uri;
+    try {
+      const src = String(uri).startsWith('data:') ? await dataUrlToCacheUri(uri) : uri;
+      // Bake EXIF orientation once as a fast file:// URI (no multi-MB base64 bridge copy).
+      const normalized = await manipulateAsync(src, [], { compress: 0.9, format: SaveFormat.JPEG, base64: false });
+      if (normalized?.uri) {
+        workingUri = normalized.uri;
+        cropSourceSizeRef.current = { width: normalized.width, height: normalized.height };
+      }
+    } catch (_) {}
+    const preview = await makeCropPreviewDataUrl(workingUri);
+    setCropImageUri(workingUri);
+    setCropPreviewUri(preview);
+    setNativeCropVisible(true);
+  };
+
+  useEffect(() => {
+    if (!nativeCropVisible || !cropWebRef.current) return;
+    const css = buildFilterString(enhancements);
+    cropWebRef.current.injectJavaScript(`window.__setFilter && window.__setFilter(${JSON.stringify(css)}); true;`);
+  }, [enhancements, nativeCropVisible]);
+
+  const rotateNativeCrop = async () => {
+    if (cropBusy || !cropImageUri) return;
+    setCropBusy(true);
+    try {
+      const src = await dataUrlToCacheUri(cropImageUri);
+      const result = await manipulateAsync(src, [{ rotate: 90 }], { compress: 0.9, format: SaveFormat.JPEG, base64: false });
+      if (result?.uri) {
+        cropNormRectRef.current = { nx: 0.025, ny: 0.025, nw: 0.95, nh: 0.95 };
+        cropSourceSizeRef.current = result.width && result.height ? { width: result.width, height: result.height } : null;
+        setCropImageUri(result.uri);
+        setCropPreviewUri(await makeCropPreviewDataUrl(result.uri));
+      } else reply('Rotate failed.', true);
+    } catch (error) { reply(`Rotate failed: ${error.message}`, true); }
+    finally { setCropBusy(false); }
+  };
+
+  const confirmNativeCrop = async () => {
+    if (cropBusy || !cropImageUri) return;
+    setCropBusy(true);
+    try {
+      const norm = cropNormRectRef.current || { nx: 0.025, ny: 0.025, nw: 0.95, nh: 0.95 };
+      let natW = cropSourceSizeRef.current?.width || 0;
+      let natH = cropSourceSizeRef.current?.height || 0;
+      if (!natW || !natH) {
+        const src = cropImageUri.startsWith('data:') ? await dataUrlToCacheUri(cropImageUri) : cropImageUri;
+        const size = await new Promise((resolve) => {
+          Image.getSize(src, (width, height) => resolve({ width, height }), () => resolve({ width: 800, height: 800 }));
+        });
+        natW = size.width || 800;
+        natH = size.height || 800;
+      }
+      const sx = Math.max(0, Math.min(natW - 10, Math.floor(norm.nx * natW)));
+      const sy = Math.max(0, Math.min(natH - 10, Math.floor(norm.ny * natH)));
+      const sw = Math.max(10, Math.min(natW - sx, Math.floor(norm.nw * natW)));
+      const sh = Math.max(10, Math.min(natH - sy, Math.floor(norm.nh * natH)));
+      console.log('[NativeCrop]', { norm, natW, natH, sx, sy, sw, sh });
+      const cropped = await processNativeImage(
+        cropImageUri, 0, false, modalMode ? 100 : 200, modalMode ? 1024 : 2048,
+        { originX: sx, originY: sy, width: sw, height: sh },
+      );
+      if (cropped) {
+        setImageQueue((queue) => queue.map((item, index) => (index === imageIndex ? cropped : item)));
+        setRotation(0);
+        setNativeCropVisible(false);
+        setIsPreviewing(true);
+        reply('Crop applied ✓');
+        scanBarcodeFromNativeImage(cropped);
+      } else {
+        reply('Crop failed: invalid image data.', true);
+      }
+    } catch (error) { reply(`Crop failed: ${error.message}`, true); }
+    finally { setCropBusy(false); }
+  };
+
+  // ── Enhancement controls (web Auto / Greyscale / B&W / Sharpen / Reset) ───
+  const autoEnhance = () => { setEnhancements({ brightness: 10, contrast: 10, sharpen: true, greyscale: false, bw: false }); reply('Auto enhancement enabled.'); };
+  const toggleSharpen = () => setEnhancements((value) => ({ ...value, sharpen: !value.sharpen }));
+  const toggleGreyscale = () => setEnhancements((value) => ({ ...value, greyscale: !value.greyscale, bw: false }));
+  const toggleBlackWhite = () => setEnhancements((value) => ({ ...value, bw: !value.bw, greyscale: false }));
+  const setEnhancementValue = (key, value) => setEnhancements((current) => {
+    if (value === '' || value === '-') return { ...current, [key]: value };
+    const numeric = Number(value);
+    return Number.isFinite(numeric) ? { ...current, [key]: Math.max(-50, Math.min(50, numeric)) } : current;
+  });
+  const resetEnhancements = () => { setEnhancements({ brightness: 0, contrast: 0, sharpen: false, greyscale: false, bw: false }); reply('Enhancements reset.'); };
+
+  // ── OCR / barcode (scanBarcodeFromPreview + runOcrExtraction parity) ──────
+  const runNativeOcr = async (source = currentImage) => {
+    if (!source) { reply('No image in preview. Capture or upload an image first.', true); return; }
+    let recognizeTextFunc = null;
+    try { recognizeTextFunc = require('expo-ocr-kit').recognizeText; } catch (_) {}
+    if (!recognizeTextFunc) { reply('OCR engine is active in web mode and standalone builds.', true); return; }
+    setProcessingImage(true);
+    reply('Running OCR…');
     try {
       const localUri = await dataUrlToCacheUri(source);
       const result = await recognizeTextFunc(localUri);
@@ -772,46 +876,41 @@ export default function UploaderScreen({
       const mobiles = [...new Set(cleanText.match(/(?:\+91|91)?\s*[6-9]\d{9}/g) || [])];
       const gsts = [...new Set(cleanText.match(/\d{2}[A-Z]{5}\d{4}[A-Z]{1}[A-Z\d]{1}[Z]{1}[A-Z\d]{1}/gi) || [])];
       const pins = [...new Set(cleanText.match(/\b\d{6}\b/g) || [])];
-      if (!text) { setMessage('OCR found no text.', true); return; }
+      if (!text) { reply('OCR found no text.', true); return; }
       const candidate = text.replace(/\s+/g, '').trim();
       const matched = normalized.orders.find((order) => String(order.REFERENCE) === candidate || String(order.AWB_NUMBER) === candidate);
       if (matched) {
         selectOrder(matched);
-        setMessage(`OCR matched: ${candidate}. Loading tasks...`);
+        reply(`OCR matched: ${candidate}. Loading tasks...`);
       } else if (selectedTaskIndex != null && tasks[selectedTaskIndex]?.type && tasks[selectedTaskIndex].type !== 'complete') {
         applyScanResult(candidate);
       } else {
         Alert.alert('OCR extraction complete', `Mobiles: ${mobiles.length ? mobiles.join(', ') : 'None found'}\nGSTs: ${gsts.length ? gsts.join(', ') : 'None found'}\nPINs: ${pins.length ? pins.join(', ') : 'None found'}\n\nText: ${text.slice(0, 500)}`);
-        setMessage('OCR extraction complete.');
+        reply('OCR extraction complete.');
       }
-    } catch (error) {
-      setMessage(`OCR failed: ${error.message}`, true);
-    } finally { setProcessingImage(false); }
+    } catch (error) { reply(`OCR failed: ${error.message}`, true); }
+    finally { setProcessingImage(false); }
   };
 
   const applyScanResult = (value) => {
-    const task = selectedTaskIndex != null ? tasks[selectedTaskIndex] : null;
+    const targetIdx = scanTargetRowRef.current != null ? scanTargetRowRef.current : selectedTaskIndex;
+    scanTargetRowRef.current = null;
+    const task = targetIdx != null ? tasks[targetIdx] : null;
     if (task && task.type && task.type !== 'empty' && task.type !== 'complete') {
-      if (task.type === 'KYC') setField('kycNumber', value);
-      else if (task.type === 'Product') setField('remark', value);
-      else if (task.type === 'MultiBox') setField('childAwb', value);
-      else setField('status', value);
-      setMessage(`Filled selected row with: ${value}`);
+      if (task.type === 'KYC') setTaskField(task, targetIdx, 'kycNumber', value);
+      else if (task.type === 'Product') setTaskField(task, targetIdx, 'remark', value);
+      else if (task.type === 'MultiBox') setTaskField(task, targetIdx, 'childAwb', value);
+      else setTaskField(task, targetIdx, 'status', value);
+      reply(`Filled selected row with: ${value}`);
       return;
     }
     const matched = normalized.orders.find((o) => String(o.REFERENCE) === value || String(o.AWB_NUMBER) === value);
-    if (matched) { selectOrder(matched); setMessage(`Matched: ${value}. Loading tasks...`); return; }
+    if (matched) { selectOrder(matched); reply(`Matched: ${value}. Loading tasks...`); return; }
     setSearch(value);
-    setMessage(`${value} (No exact match. Filtering list...).`);
+    reply(`${value} (No exact match. Filtering list...).`);
   };
-  // Refresh the ref after the definition so DOM handlers always see the latest
-  // applyScanResult (tasks / selectedTaskIndex / orders change every render).
-  applyScanResultRef.current = applyScanResult;
+  useEffect(() => { applyScanResultRef.current = applyScanResult; });
 
-  // Web scanBarcodeFromPreview parity (native): after a crop the cropped image
-  // is scanned statically (expo-camera scanFromURLAsync) and the value fills the
-  // selected row / matches an order from the list / filters it — exactly like
-  // the web auto-scan after crop confirm. No barcode button needed.
   const scanBarcodeFromNativeImage = async (dataUrl) => {
     if (Platform.OS === 'web' || !dataUrl || String(dataUrl).startsWith('data:application/pdf')) return;
     try {
@@ -820,7 +919,7 @@ export default function UploaderScreen({
       if (barcodes && barcodes.length > 0 && barcodes[0].data) {
         applyScanResult(String(barcodes[0].data || '').trim());
       } else {
-        setMessage('No barcode found. Select an area for OCR.');
+        reply('No barcode found. Select an area for OCR.');
       }
     } catch (error) {
       console.warn('[Uploader] Native barcode scan failed:', error?.message);
@@ -830,7 +929,7 @@ export default function UploaderScreen({
   const scanBarcodeFromData = async (dataUrl) => {
     if (Platform.OS !== 'web' || !dataUrl || !globalThis.BarcodeDetector) return;
     try {
-      setMessage('Attempting barcode scan...');
+      reply('Attempting barcode scan...');
       const img = new globalThis.Image();
       img.src = dataUrl;
       await new Promise((resolve, reject) => { img.onload = resolve; img.onerror = reject; });
@@ -839,14 +938,19 @@ export default function UploaderScreen({
       if (barcodes.length > 0) {
         applyScanResult(String(barcodes[0].rawValue || '').trim());
       } else {
-        setMessage('No barcode found. Select an area for OCR.');
+        reply('No barcode found. Select an area for OCR.');
       }
     } catch (err) {
-      setMessage('Barcode scan failed. Select area for OCR.', true);
+      reply('Barcode scan failed. Select area for OCR.', true);
     }
   };
 
-  // ── Native live barcode/QR scanner (expo-camera) ──────────────────────────
+  const scanBarcode = async () => {
+    if (!currentImage) { reply('No image in preview. Capture or upload an image first.', true); return; }
+    if (Platform.OS === 'web') { await scanBarcodeFromData(currentImage); return; }
+    openNativeScanner();
+  };
+
   const openNativeScanner = async () => {
     if (!scanPermission?.granted) {
       const perm = await requestScanPermission();
@@ -866,11 +970,24 @@ export default function UploaderScreen({
     applyScanResult(String(data).trim());
   };
 
-  // Extract Data (OCR) — web runOcrExtraction parity (mobiles / GSTs / PINs)
+  const runOCR = async () => {
+    if (!currentImage) { reply('No image in preview. Capture or upload an image first.', true); return; }
+    if (Platform.OS !== 'web') { await runNativeOcr(currentImage); return; }
+    try {
+      await ensureWebLibraries();
+      if (!globalThis.Tesseract) throw new Error('OCR library did not load.');
+      reply('Running OCR…');
+      const result = await globalThis.Tesseract.recognize(currentImage, 'eng');
+      const value = String(result?.data?.text || '').trim().replace(/\s+/g, ' ');
+      if (!value) { reply('OCR found no text.', true); return; }
+      applyScanResult(value);
+    } catch (error) { reply(`OCR failed: ${error.message}`, true); }
+  };
+
   const runOcrExtraction = async () => {
     if (Platform.OS !== 'web') return;
     setProcessingImage(true);
-    setMessage('Running OCR extraction... Please wait.');
+    reply('Running OCR extraction... Please wait.');
     try {
       await ensureWebLibraries();
       if (!webCropperRef.current) throw new Error('Cropper is not ready.');
@@ -894,169 +1011,12 @@ export default function UploaderScreen({
       const gsts = [...new Set(cleanText.match(/\d{2}[A-Z]{5}\d{4}[A-Z]{1}[A-Z\d]{1}[Z]{1}[A-Z\d]{1}/gi) || [])];
       const pins = [...new Set(cleanText.match(/\b\d{6}\b/g) || [])];
       Alert.alert('Extraction Complete', `Mobiles: ${mobiles.length ? mobiles.join(', ') : 'None found'}\nGSTs: ${gsts.length ? gsts.join(', ') : 'None found'}\nPINs: ${pins.length ? pins.join(', ') : 'None found'}`);
-      setMessage('Extraction complete.');
-    } catch (err) { setMessage('OCR Extraction failed.', true); }
+      reply('Extraction complete.');
+    } catch (err) { reply('OCR Extraction failed.', true); }
     finally { setProcessingImage(false); }
   };
 
-  const selectImageAt = (index) => {
-    setImageIndex(index);
-    setIsPreviewing(false); // every image switch goes back through the cropper
-    if (Platform.OS === 'web') setCropMode(true);
-    else if (imageQueue[index]) openNativeCrop(imageQueue[index]);
-  };
-
-  const onPressCrop = () => {
-    if (Platform.OS === 'web') { setCropMode(true); return; }
-    openNativeCrop(currentImage);
-  };
-
-  // ── Native crop modal (web initCropper parity) ─────────────────────────────
-  // autoCropArea 0.95 like the web, drag to move, corner handles to resize,
-  // Rotate (90°) applied to the source, Crop bakes + compresses the selection
-  // (mini 100 KB/1024 px, full 200 KB/2048 px) and replaces the queue item.
-  const openNativeCrop = (uri) => {
-    if (!uri) { setMessage('No image in preview. Capture or upload an image first.', true); return; }
-    setCropImageUri(uri);
-    setCropRect(null);
-    setCropBusy(false);
-    setNativeCropVisible(true);
-  };
-
-  const measureCrop = async () => {
-    const stageW = cropStageSizeRef.current?.width || 320;
-    const stageH = cropStageSizeRef.current?.height || 320;
-    if (!cropImageUri) return;
-    try {
-      let size = { width: 800, height: 800 };
-      if (cropImageUri.startsWith('data:')) {
-        const src = await dataUrlToCacheUri(cropImageUri);
-        size = await new Promise((resolve) => {
-          Image.getSize(src, (width, height) => resolve({ width, height }), () => resolve({ width: 800, height: 800 }));
-        });
-      } else {
-        size = await new Promise((resolve) => {
-          Image.getSize(cropImageUri, (width, height) => resolve({ width, height }), () => resolve({ width: 800, height: 800 }));
-        });
-      }
-      const natW = size.width || 800;
-      const natH = size.height || 800;
-      const scale = Math.min(stageW / natW, stageH / natH);
-      const renderedW = natW * scale;
-      const renderedH = natH * scale;
-      const offsetX = (stageW - renderedW) / 2;
-      const offsetY = (stageH - renderedH) / 2;
-      const rectW = renderedW * 0.95;
-      const rectH = renderedH * 0.95;
-      cropBoundsRef.current = { stageW, stageH, natW, natH, renderedW, renderedH, offsetX, offsetY };
-      const rect = { x: offsetX + (renderedW - rectW) / 2, y: offsetY + (renderedH - rectH) / 2, w: rectW, h: rectH };
-      cropRectRef.current = rect;
-      setCropRect({ ...rect });
-    } catch (_) {
-      const rect = { x: stageW * 0.05, y: stageH * 0.05, w: stageW * 0.9, h: stageH * 0.9 };
-      cropBoundsRef.current = { stageW, stageH, natW: 800, natH: 800, renderedW: stageW, renderedH: stageH, offsetX: 0, offsetY: 0 };
-      cropRectRef.current = rect;
-      setCropRect({ ...rect });
-    }
-  };
-
-  const onCropLayout = (event) => {
-    cropStageSizeRef.current = { width: event.nativeEvent.layout.width, height: event.nativeEvent.layout.height };
-    measureCrop();
-  };
-
-  // Re-measure after a rotate swaps the image dimensions.
-  useEffect(() => {
-    if (nativeCropVisible && cropImageUri) measureCrop();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [cropImageUri, nativeCropVisible]);
-
-  const rotateNativeCrop = async () => {
-    if (cropBusy || !cropImageUri) return;
-    setCropBusy(true);
-    try {
-      const src = await dataUrlToCacheUri(cropImageUri);
-      const result = await manipulateAsync(src, [{ rotate: 90 }], { compress: 0.92, format: SaveFormat.JPEG, base64: true });
-      if (result?.base64) setCropImageUri(`data:image/jpeg;base64,${result.base64}`);
-      else setMessage('Rotate failed.', true);
-    } catch (error) { setMessage(`Rotate failed: ${error.message}`, true); }
-    finally { setCropBusy(false); }
-  };
-
-  const confirmNativeCrop = async () => {
-    if (cropBusy) return;
-    const bounds = cropBoundsRef.current;
-    const rect = cropRectRef.current;
-    if (!bounds || !rect || !cropImageUri) return;
-    setCropBusy(true);
-    try {
-      // Map the on-screen crop box back to source pixel coordinates.
-      const scaleX = bounds.natW / bounds.renderedW;
-      const scaleY = bounds.natH / bounds.renderedH;
-      let sx = Math.max(0, (rect.x - bounds.offsetX) * scaleX);
-      let sy = Math.max(0, (rect.y - bounds.offsetY) * scaleY);
-      let sw = rect.w * scaleX;
-      let sh = rect.h * scaleY;
-      sx = Math.max(0, Math.min(bounds.natW - 10, Math.floor(sx)));
-      sy = Math.max(0, Math.min(bounds.natH - 10, Math.floor(sy)));
-      sw = Math.max(10, Math.min(bounds.natW - sx, Math.floor(sw)));
-      sh = Math.max(10, Math.min(bounds.natH - sy, Math.floor(sh)));
-      const cropped = await processNativeImage(
-        cropImageUri, 0, false, modalMode ? 100 : 200, modalMode ? 1024 : 2048,
-        { originX: sx, originY: sy, width: sw, height: sh },
-      );
-      if (cropped) {
-        setImageQueue((queue) => queue.map((item, index) => (index === imageIndex ? cropped : item)));
-        setRotation(0);
-        setNativeCropVisible(false);
-        setIsPreviewing(true); // web setInterfaceState('preview') after crop confirm
-        setMessage('Crop applied ✓');
-        scanBarcodeFromNativeImage(cropped); // web parity: auto-read barcode after crop
-      } else {
-        setMessage('Crop failed: invalid image data.', true);
-      }
-    } catch (error) { setMessage(`Crop failed: ${error.message}`, true); }
-    finally { setCropBusy(false); }
-  };
-
-  const autoEnhance = () => { setEnhancements((value) => ({ ...value, brightness: 10, contrast: 10, sharpen: true, greyscale: false, bw: false })); setMessage('Auto enhancement enabled.'); };
-  const toggleSharpen = () => setEnhancements((value) => ({ ...value, sharpen: !value.sharpen }));
-  const toggleGreyscale = () => setEnhancements((value) => ({ ...value, greyscale: !value.greyscale, bw: false }));
-  const toggleBlackWhite = () => setEnhancements((value) => ({ ...value, bw: !value.bw, greyscale: false }));
-  const setEnhancementValue = (key, value) => setEnhancements((current) => {
-    // Keep a transient minus sign so users can enter the web-supported -50…50
-    // range on keyboards that emit the value in multiple keystrokes.
-    if (value === '' || value === '-') return { ...current, [key]: value };
-    const numeric = Number(value);
-    return Number.isFinite(numeric) ? { ...current, [key]: Math.max(-50, Math.min(50, numeric)) } : current;
-  });
-  const resetEnhancements = () => { setEnhancements({ brightness: 0, contrast: 0, sharpen: false, greyscale: false, bw: false }); setMessage('Enhancements reset.'); };
-
-  const scanBarcode = async () => {
-    if (!currentImage) { setMessage('No image in preview. Capture or upload an image first.', true); return; }
-    if (Platform.OS === 'web') { await scanBarcodeFromData(currentImage); return; }
-    // Native: live expo-camera scanner (fills selected row / matches order / filters)
-    openNativeScanner();
-  };
-
-  const runOCR = async () => {
-    if (!currentImage) { setMessage('No image in preview. Capture or upload an image first.', true); return; }
-    if (Platform.OS !== 'web') { await runNativeOcr(currentImage); return; }
-    try {
-      await ensureWebLibraries();
-      if (!globalThis.Tesseract) throw new Error('OCR library did not load.');
-      setMessage('Running OCR…');
-      const result = await globalThis.Tesseract.recognize(currentImage, 'eng');
-      const value = String(result?.data?.text || '').trim().replace(/\s+/g, ' ');
-      if (!value) { setMessage('OCR found no text.', true); return; }
-      applyScanResult(value);
-    } catch (error) { setMessage(`OCR failed: ${error.message}`, true); }
-  };
-
-  // Native Upload parity: the web file input accepts image/* + application/pdf.
-  // expo-document-picker covers both on Android/iOS; native PDFs are rendered
-  // into PNG page images (2x scale, one per page) before entering the same
-  // queue as photographs — matching web handlePdfFile exactly.
+  // ── Upload flow (web #file-input change) ──────────────────────────────────
   const rasterizePdfPages = async (uri) => {
     if (Platform.OS === 'web') return null;
     try {
@@ -1068,6 +1028,13 @@ export default function UploaderScreen({
       console.warn('[Uploader] PDF page rasterization failed, keeping raw PDF:', error?.message);
       return null;
     }
+  };
+
+  const cleanupPdfPages = () => {
+    if (Platform.OS === 'web' || !pdfPageUrisRef.current.size) return;
+    const uris = [...pdfPageUrisRef.current];
+    pdfPageUrisRef.current.clear();
+    PdfPageImageModule.cleanupPages(uris).catch(() => {});
   };
 
   const pickDocuments = async () => {
@@ -1086,73 +1053,40 @@ export default function UploaderScreen({
         if (!asset?.uri) continue;
         const isPdf = asset.mimeType === 'application/pdf' || /\.pdf$/i.test(asset.name || asset.uri);
         if (isPdf) {
-          // Web handlePdfFile parity: one queue item per PDF page. Raw PDF is
-          // only the defensive fallback when the native rasterizer is missing.
           const pages = await rasterizePdfPages(asset.uri);
           if (pages && pages.length) {
             for (const pageUri of pages) {
               if (next.length >= MAX_FILES) break;
-              const base64 = await new FSFile(pageUri).base64();
-              if (base64) next.push(`data:image/png;base64,${base64}`);
+              if (pageUri) next.push(pageUri);
             }
           } else {
             const base64 = await new FSFile(asset.uri).base64();
             if (base64) next.push(`data:application/pdf;base64,${base64}`);
           }
         } else {
-          const dataUrl = await assetData(asset);
-          if (dataUrl) next.push(dataUrl);
+          next.push(asset.uri);
         }
       }
       if (sessionGeneration !== sessionGenerationRef.current) return;
-      if (!next.length) { setMessage('No valid files selected.', true); return; }
+      if (!next.length) { reply('No valid files selected.', true); return; }
       setImageQueue(next);
       setImageIndex(0);
       setRotation(0);
       setNativeCropVisible(false);
       setIsPreviewing(false);
-      setMessage(`${next.length} file(s) loaded.`);
-      // Web upload -> displayImage(0) -> initCropper parity: open the crop UI
-      // on the first loaded image (raw-PDF fallback has no crop surface).
+      reply(`${next.length} file(s) loaded.`);
       if (Platform.OS !== 'web' && next[0] && !String(next[0]).startsWith('data:application/pdf')) openNativeCrop(next[0]);
-    } catch (error) { setMessage(`Could not load file: ${error.message}`, true); }
+    } catch (error) { reply(`Could not load file: ${error.message}`, true); }
   };
 
   const chooseAssets = async (camera = false) => {
     if (busy || processingImage) return;
-    const sessionGeneration = sessionGenerationRef.current;
-    if (camera && Platform.OS === 'web') {
-      // Web parity: live getUserMedia feed with click-to-capture (not a picker)
-      startWebCamera();
+    if (camera) {
+      if (Platform.OS === 'web') startWebCamera(); else startNativeCamera();
       return;
     }
-    if (camera && Platform.OS !== 'web') {
-      startNativeCamera();
-      return;
-    }
-    if (!camera && Platform.OS === 'web') {
-      webInputRef.current?.click();
-      return;
-    }
-    try {
-      const permission = camera
-        ? await ImagePicker.requestCameraPermissionsAsync()
-        : await ImagePicker.requestMediaLibraryPermissionsAsync();
-      if (!permission.granted) { setMessage('Media permission is required.', true); return; }
-      const result = camera
-        ? await ImagePicker.launchCameraAsync({ base64: true, quality: 0.9, mediaTypes: ['images'] })
-        : await ImagePicker.launchImageLibraryAsync({ base64: true, quality: 0.9, allowsMultipleSelection: true, selectionLimit: MAX_FILES, mediaTypes: ['images'] });
-      if (result.canceled || !result.assets?.length || sessionGeneration !== sessionGenerationRef.current) return;
-      const next = (await Promise.all(result.assets.map(assetData))).filter(Boolean).slice(0, MAX_FILES);
-      if (sessionGeneration !== sessionGenerationRef.current) return;
-      setImageQueue(next);
-      setImageIndex(0);
-      setRotation(0);
-      setNativeCropVisible(false);
-      setIsPreviewing(false);
-      setMessage(`${next.length} image(s) loaded.`);
-      if (Platform.OS !== 'web' && next[0] && !String(next[0]).startsWith('data:application/pdf')) openNativeCrop(next[0]);
-    } catch (error) { setMessage(`Could not load image: ${error.message}`, true); }
+    if (Platform.OS === 'web') { webInputRef.current?.click(); return; }
+    await pickDocuments();
   };
 
   const readWebFile = (file) => new Promise((resolve, reject) => {
@@ -1166,20 +1100,14 @@ export default function UploaderScreen({
     const sessionGeneration = sessionGenerationRef.current;
     const files = Array.from(event?.target?.files || []);
     if (!files.length) return;
-    setMessage('Processing uploaded files...');
+    reply('Processing uploaded files...');
     try {
       const valid = files.filter((file) => file.type === 'application/pdf' || file.type.startsWith('image/'));
-      // Web parity: warn and load only the first MAX_FILES (web truncates with
-      // the same error status before processing).
-      if (valid.length > MAX_FILES) setMessage(`Max ${MAX_FILES} files allowed. Loading first ${MAX_FILES}.`, true);
+      if (valid.length > MAX_FILES) reply(`Max ${MAX_FILES} files allowed. Loading first ${MAX_FILES}.`, true);
       const data = [];
       for (const file of valid.slice(0, MAX_FILES)) {
-        // The browser web module rasterizes PDF pages when pdfjsLib is loaded.
-        // Preserve the original PDF as a valid upload when the optional worker
-        // is not present rather than silently discarding the selected file.
         if (file.type === 'application/pdf') {
           await ensureWebLibraries();
-          // web handlePdfFile parity: worker CDN fallback + 2x render + JPEG 0.9
           if (globalThis.pdfjsLib?.GlobalWorkerOptions) {
             globalThis.pdfjsLib.GlobalWorkerOptions.workerSrc = globalThis.pdfjsLib.GlobalWorkerOptions.workerSrc || 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/2.16.105/pdf.worker.min.js';
           }
@@ -1187,7 +1115,7 @@ export default function UploaderScreen({
           const buffer = await file.arrayBuffer();
           const pdf = await globalThis.pdfjsLib.getDocument({ data: new Uint8Array(buffer) }).promise;
           for (let pageNo = 1; pageNo <= pdf.numPages && data.length < MAX_FILES; pageNo += 1) {
-            setMessage(`Processing PDF page ${pageNo} of ${pdf.numPages}...`);
+            reply(`Processing PDF page ${pageNo} of ${pdf.numPages}...`);
             const page = await pdf.getPage(pageNo);
             const viewport = page.getViewport({ scale: 2 });
             const canvas = document.createElement('canvas');
@@ -1199,29 +1127,22 @@ export default function UploaderScreen({
           data.push(await readWebFile(file));
         }
       }
-      if (!data.length || sessionGeneration !== sessionGenerationRef.current) { if (!data.length) setMessage('No valid images or PDFs found.', true); return; }
+      if (!data.length || sessionGeneration !== sessionGenerationRef.current) {
+        if (!data.length) reply('No valid images or PDFs found.', true);
+        return;
+      }
       setImageQueue(data.slice(0, MAX_FILES));
       setImageIndex(0);
       setRotation(0);
       setIsPreviewing(false);
-      setMessage(`${Math.min(data.length, MAX_FILES)} file(s) loaded.`);
-      // uploader.js file-input flow calls displayImage(0), which opens the
-      // inline Cropper immediately for the first selected image/page.
+      reply(`${Math.min(data.length, MAX_FILES)} file(s) loaded.`);
       if (Platform.OS === 'web') setCropMode(true);
-    } catch (error) { setMessage(`Could not process files: ${error.message}`, true); }
+    } catch (error) { reply(`Could not process files: ${error.message}`, true); }
     finally { if (event?.target) event.target.value = ''; }
   };
 
-  const cleanupPdfPages = () => {
-    if (Platform.OS === 'web' || !pdfPageUrisRef.current.size) return;
-    const uris = [...pdfPageUrisRef.current];
-    pdfPageUrisRef.current.clear();
-    PdfPageImageModule.cleanupPages(uris).catch(() => {});
-  };
-
+  // ── Reset (web resetUploader: media only — the staged table survives) ─────
   const resetUploader = () => {
-    // Invalidate any pick/capture promise that is still processing. Its result
-    // must not be allowed to repopulate a session the user just cancelled.
     sessionGenerationRef.current += 1;
     if (Platform.OS === 'web') {
       stopWebCamera();
@@ -1236,43 +1157,42 @@ export default function UploaderScreen({
     setNativeCropVisible(false);
     setSelectedTaskIndex(null);
     setIsPreviewing(false);
-    setImageQueue([]); setImageIndex(0); setStagedRows([]); setRowFields({}); setSubmitStates({}); setLocked(false); setRotation(0); setEnhancements({ brightness: 0, contrast: 0, sharpen: false, greyscale: false, bw: false });
-    setMessage('Select an order or start capture.');
+    setImageQueue([]); setImageIndex(0);
+    setLocked(false); setRotation(0);
+    setEnhancements({ brightness: 0, contrast: 0, sharpen: false, greyscale: false, bw: false });
+    reply('Select an order or start capture');
   };
 
+  const confirmClose = () => {
+    if (!onClose) return;
+    if (stagedRows.length > 0 || imageQueue.length > 0) {
+      Alert.alert(
+        'Discard Unsaved Uploads?',
+        'You have staged or captured documents that have not been submitted yet.',
+        [
+          { text: 'Keep Editing', style: 'cancel' },
+          { text: 'Discard', style: 'destructive', onPress: onClose },
+        ]
+      );
+      return;
+    }
+    onClose();
+  };
+
+  // ── Order selection (web li click: only the order + list highlight change) ─
   const selectOrder = (order) => {
-    sessionGenerationRef.current += 1;
     setSelectedOrder(order);
     setDeletedUploadIds(new Set());
-    setUploadType(null);
     setMobileOrderListCollapsed(true);
-    setNativeCropVisible(false);
     setSelectedTaskIndex(null);
-    setIsPreviewing(false);
-    if (Platform.OS !== 'web') {
-      stopNativeCamera();
-      cleanupPdfPages();
-    }
-    if (Platform.OS === 'web') {
-      stopWebCamera();
-      if (webCropperRef.current) { webCropperRef.current.destroy(); webCropperRef.current = null; }
-      setCropMode(false);
-      setEnhanceVisible(false);
-    }
-    setImageQueue([]);
-    setImageIndex(0);
-    setStagedRows([]);
-    setRowFields({});
-    setLocked(false);
-    setRotation(0);
-    setEnhancements({ brightness: 0, contrast: 0, sharpen: false, greyscale: false, bw: false });
     setExistingViewer(null);
-    setSubmitStates({});
-    setMessage(`Ready. Uploading for: ${order.AWB_NUMBER || order.REFERENCE}`);
+    reply(`Ready. Uploading for: ${order.AWB_NUMBER || order.REFERENCE}`);
+    if (isCompactMobile) {
+      setTimeout(() => workPaneRef.current?.scrollTo?.({ y: 360, animated: true }), 120);
+    }
   };
 
-  // Each web pickup-table row owns its own inputs. Keeping fields keyed by the
-  // task prevents POD/receipt rows and the two KYC rows from sharing values.
+  // ── Pickup-row inputs (web input elements per row) ────────────────────────
   const taskKey = (task, index = 0) => [task?.type || '', task?.ref || '', task?.customerUid || task?.docNumber || task?.awb || '', index].join('|');
   const getTaskFields = (task, index = 0) => rowFields[taskKey(task, index)] || {};
   const setTaskField = (task, index, key, value) => setRowFields((current) => ({
@@ -1284,6 +1204,7 @@ export default function UploaderScreen({
     setTaskField(tasks[selectedTaskIndex], selectedTaskIndex, key, value);
   };
 
+  // ── Image pipeline (web getRotatedImage + compressImage) ──────────────────
   const processNativeImage = async (dataUrl, degrees = 0, centerCrop = false, targetKB = 100, maxDimension = 1024, customCrop = null) => {
     const sourceUri = await dataUrlToCacheUri(dataUrl);
     const size = await new Promise((resolve, reject) => Image.getSize(sourceUri, (width, height) => resolve({ width, height }), reject));
@@ -1311,14 +1232,18 @@ export default function UploaderScreen({
       actions.push({ resize: { width: Math.round(workingWidth * scale), height: Math.round(workingHeight * scale) } });
     }
     if (degrees) actions.push({ rotate: degrees });
-    let quality = 0.9;
-    let result;
-    do {
-      result = await manipulateAsync(sourceUri, actions, { compress: quality, format: SaveFormat.JPEG, base64: true });
-      const sizeBytes = (result.base64 || '').length * 0.75;
-      if (sizeBytes <= targetKB * 1024 || quality <= 0.1) break;
-      quality = Math.max(0.1, quality - 0.1);
-    } while (quality >= 0.1);
+    let result = await manipulateAsync(sourceUri, actions, { compress: 0.82, format: SaveFormat.JPEG, base64: true });
+    let sizeBytes = (result.base64 || '').length * 0.75;
+    const targetBytes = targetKB * 1024;
+    if (sizeBytes > targetBytes && result.uri) {
+      // Compress the already-cropped/resized result.uri in 1-2 fast steps instead of re-cropping from sourceUri.
+      const estQuality = Math.max(0.15, Math.min(0.65, (targetBytes / sizeBytes) * 0.78));
+      result = await manipulateAsync(result.uri, [], { compress: estQuality, format: SaveFormat.JPEG, base64: true });
+      sizeBytes = (result.base64 || '').length * 0.75;
+      if (sizeBytes > targetBytes && estQuality > 0.15 && result.uri) {
+        result = await manipulateAsync(result.uri, [], { compress: 0.15, format: SaveFormat.JPEG, base64: true });
+      }
+    }
     if (result.base64) return `data:image/jpeg;base64,${result.base64}`;
     if (result.uri) {
       const base64 = await new FSFile(result.uri).base64();
@@ -1329,25 +1254,26 @@ export default function UploaderScreen({
   };
 
   const prepareImageForUpload = async (dataUrl) => {
-    // Web parity (jawaS/uploader.js pick): rotate the preview and compress it
-    // to mini 100 KB/1024 px or full 200 KB/2048 px. Native FilterImage is
-    // captured before this compression so enhancement controls affect bytes.
     try {
       if (Platform.OS !== 'web') {
-        // Capture the same native FilterImage used by the preview so native
-        // brightness/contrast/greyscale/B&W adjustments are present in bytes,
-        // then run the normal size/quality compressor.
+        const targetKB = modalMode ? 100 : 200;
+        const maxDim = modalMode ? 1024 : 2048;
+        const hasFilter = !!(enhancements.greyscale || enhancements.bw || Number(enhancements.brightness) || Number(enhancements.contrast));
+        if (!rotation && !hasFilter && String(dataUrl).startsWith('data:image/jpeg;base64,')) {
+          const approxBytes = (String(dataUrl).split(',')[1] || '').length * 0.75;
+          if (approxBytes > 0 && approxBytes <= targetKB * 1024) return dataUrl;
+        }
         let captureRefFunc = null;
         try { captureRefFunc = require('react-native-view-shot').captureRef; } catch (_) {}
-        if (nativeProcessingRef.current && !isPdfItem && captureRefFunc) {
+        if (hasFilter && nativeProcessingRef.current && !isPdfItem && captureRefFunc) {
           await new Promise((resolve) => setTimeout(resolve, 40));
           const filteredBase64 = await captureRefFunc(nativeProcessingRef.current, {
-            format: 'jpg', quality: 0.95, result: 'base64',
+            format: 'jpg', quality: 0.9, result: 'base64',
             width: nativeProcessingSize.width, height: nativeProcessingSize.height,
           });
-          if (filteredBase64) return await processNativeImage(`data:image/jpeg;base64,${filteredBase64}`, rotation, false, modalMode ? 100 : 200, modalMode ? 1024 : 2048);
+          if (filteredBase64) return await processNativeImage(`data:image/jpeg;base64,${filteredBase64}`, rotation, false, targetKB, maxDim);
         }
-        return await processNativeImage(dataUrl, rotation, false, modalMode ? 100 : 200, modalMode ? 1024 : 2048);
+        return await processNativeImage(dataUrl, rotation, false, targetKB, maxDim);
       }
       if (!String(dataUrl).startsWith('data:image/')) return dataUrl;
       const rotated = rotation ? await getRotatedImage(dataUrl, rotation) : dataUrl;
@@ -1357,9 +1283,10 @@ export default function UploaderScreen({
     }
   };
 
+  // ── Pick (web dynamic-input "Pick" button) ───────────────────────────────
   const pickTask = async (task, taskIndex = tasks.indexOf(task)) => {
     if (task.type === 'empty' || task.type === 'complete' || processingImage) return;
-    if (!currentImage) { setMessage('No image in preview. Capture or upload an image first.', true); return; }
+    if (!currentImage) { reply('No image in preview. Capture or upload an image first.', true); return; }
     const sessionGeneration = sessionGenerationRef.current;
     setProcessingImage(true);
     try {
@@ -1368,13 +1295,12 @@ export default function UploaderScreen({
       if (sessionGeneration !== sessionGenerationRef.current) return;
       const row = { ...makeUploadRow(task, fields, preparedImage), rowId: `${Date.now()}-${Math.random().toString(36).slice(2)}` };
       const validation = validateUploadRow(row);
-      if (validation) { setMessage(validation, true); return; }
+      if (validation) { reply(validation, true); return; }
       setStagedRows((current) => mergeStagedRow(current, row));
       setRowFields({});
-      setMessage(`Added ${task.type} for ${task.ref} to the table.`);
+      setSelectedTaskIndex(null);
+      reply(`Added ${task.type} for ${task.ref} to table.`);
       if (!locked) {
-        // Web pick parity: splice the used image and open the next one while
-        // preserving the staged submit table.
         if (imageQueue.length > 0) {
           const remaining = imageQueue.length - 1;
           const nextIndex = imageIndex < remaining ? imageIndex : 0;
@@ -1382,36 +1308,40 @@ export default function UploaderScreen({
           if (remaining > 0) {
             selectImageAt(nextIndex);
           } else {
-            // Keep stagedRows and the selected order alive: the web reset only
-            // clears the media preview after the last image is picked, so the
-            // submit table remains visible and usable.
             setImageIndex(0);
             setRotation(0);
-            setMessage(`Added ${task.type} for ${task.ref}. Review the table and submit.`);
+            reply(`Added ${task.type} for ${task.ref}. Review the table and submit.`);
           }
         } else {
-          setMessage(`Added ${task.type} for ${task.ref}. Review the table and submit.`);
+          reply(`Added ${task.type} for ${task.ref}. Review the table and submit.`);
         }
       }
     } finally { setProcessingImage(false); }
   };
 
-  const chooseType = (type) => setUploadType((current) => current === type ? null : type);
+  // ── Type strip (web multi-select toggle) ──────────────────────────────────
+  const toggleType = (type) => {
+    const next = selectedTypes.includes(type)
+      ? selectedTypes.filter((item) => item !== type)
+      : [...selectedTypes, type];
+    setSelectedTypes(next);
+    const orderLabel = selectedOrder ? (selectedOrder.AWB_NUMBER || selectedOrder.REFERENCE) : '';
+    if (next.length) {
+      reply(selectedOrder ? `Showing ${next.join(', ')} tasks for: ${orderLabel}` : `Filter: ${next.join(', ')}. Select an order from the list.`);
+    } else {
+      reply(selectedOrder ? `Showing all tasks for: ${orderLabel}` : 'Filter cleared. Select an order from the list.');
+    }
+  };
 
+  // ── Cancel (web cancel-btn context logic) ─────────────────────────────────
   const cancelCurrentImage = () => {
     if (processingImage) return;
-    // Web cancel parity: streaming -> stop; locked or empty -> full reset;
-    // otherwise remove the current queue item and show the next in the cropper.
     if (Platform.OS === 'web' && webCameraActive) {
-      // Web cancel parity: 1+ captures -> 'Done' (stop camera, open cropper);
-      // otherwise a full reset that also restores the idle status text.
-      if (webCaptured && imageQueue.length > 0) doneWebCamera();
-      else resetUploader();
+      if (webCaptured && imageQueue.length > 0) doneWebCamera(); else resetUploader();
       return;
     }
     if (Platform.OS !== 'web' && nativeCameraActive) {
-      if (nativeCameraCaptured && imageQueue.length > 0) doneNativeCamera();
-      else resetUploader();
+      if (nativeCameraCaptured && imageQueue.length > 0) doneNativeCamera(); else resetUploader();
       return;
     }
     if (locked || imageQueue.length === 0) { resetUploader(); return; }
@@ -1421,6 +1351,7 @@ export default function UploaderScreen({
     if (remaining > 0) selectImageAt(nextIndex); else resetUploader();
   };
 
+  // ── Staged rows (web #table-actions) ──────────────────────────────────────
   const stagedRowKey = (row, index = 0) => row?.rowId || [row?.uploadType, row?.refNumber, row?.awbNumber, row?.customerUid, row?.docNumber, index].join('|');
 
   const deleteLastStagedRow = () => {
@@ -1428,17 +1359,10 @@ export default function UploaderScreen({
     const index = stagedRows.length - 1;
     const key = stagedRowKey(stagedRows[index], index);
     setStagedRows((rows) => rows.slice(0, -1));
-    setSubmitStates((states) => {
-      const next = { ...states };
-      delete next[key];
-      return next;
-    });
-    // Web delete-last parity: clear the media cache too (web resetUploader).
+    setSubmitStates((states) => { const next = { ...states }; delete next[key]; return next; });
     resetUploader();
   };
 
-  // Web clear-all parity: clears the table AND the media queue (web clears
-  // #data-table-body then calls resetUploader).
   const clearStagedRows = () => {
     setStagedRows([]);
     setSubmitStates({});
@@ -1452,7 +1376,6 @@ export default function UploaderScreen({
       { text: 'Delete', style: 'destructive', onPress: async () => {
         setDeletingUpload(true);
         try {
-          // Upload delete is OTP-gated (web deleteUploadRecord parity)
           const writeToken = await otpGate.open('upload_delete', upload.UPLOAD_UID, 'Delete upload');
           if (!writeToken) { setDeletingUpload(false); return; }
           const response = await fetch(`${apiBase}/api/upload/${encodeURIComponent(upload.UPLOAD_UID)}`, {
@@ -1461,19 +1384,16 @@ export default function UploaderScreen({
           });
           const json = await response.json().catch(() => ({}));
           if (!response.ok || json.status === 'error') throw new Error(json.message || json.detail || `Delete failed (${response.status})`);
-          setDeletedUploadIds((current) => {
-            const next = new Set(current);
-            next.add(String(upload.UPLOAD_UID));
-            return next;
-          });
-          setMessage('Upload deleted successfully.');
+          setDeletedUploadIds((current) => { const next = new Set(current); next.add(String(upload.UPLOAD_UID)); return next; });
+          reply('Upload deleted successfully.');
           onRefresh?.();
-        } catch (error) { setMessage(`Delete failed: ${error.message}`, true); }
+        } catch (error) { reply(`Delete failed: ${error.message}`, true); }
         finally { setDeletingUpload(false); }
       } },
     ]);
   };
 
+  // ── Submit (web submit-btn) ───────────────────────────────────────────────
   const getJsPdfConstructor = () => Platform.OS === 'web' && typeof globalThis !== 'undefined' ? globalThis.jspdf?.jsPDF : null;
 
   const nativeImagesAsDataUrls = async (images) => Promise.all(images.map(async (image) => {
@@ -1484,41 +1404,44 @@ export default function UploaderScreen({
 
   const submitRows = async () => {
     if (busy) return;
-    if (!stagedRows.length) { setMessage('No data in the table to submit.', true); return; }
-    if (!token) { setMessage('Authentication error: Please re-login.', true); return; }
+    if (processingImage) { reply('Please wait for image processing to finish.', true); return; }
+    if (!stagedRows.length) { reply('No data in the table to submit.', true); return; }
+    if (!token) { reply('Authentication error: Please re-login.', true); return; }
     setBusy(true);
     const submitGeneration = sessionGenerationRef.current;
     let completed = 0;
     let aborted = false;
     const failures = [];
     const nextStates = { ...submitStates };
+    const notifyPayload = {
+      consignor: !!notify.consignor,
+      consignee: !!notify.consignee,
+      client: !!notify.client,
+      groups: !!notify.groups,
+    };
     try {
-      for (let index = 0; index < stagedRows.length; index += 1) {
-        if (submitGeneration !== sessionGenerationRef.current) {
-          aborted = true;
-          break;
-        }
-        const row = stagedRows[index];
-        const key = stagedRowKey(row, index);
-        // Web submit keeps successful rows green and skips them on retry.
-        if (nextStates[key] === 'success') continue;
-        setMessage(`Submitting row ${index + 1} of ${stagedRows.length}...`);
-        nextStates[key] = 'pending';
-        setSubmitStates({ ...nextStates });
+      if (Platform.OS === 'web') await ensureWebLibraries();
+      const Pdf = getJsPdfConstructor();
+      const pendingEntries = stagedRows
+        .map((row, index) => ({ row, index, key: stagedRowKey(row, index) }))
+        .filter(({ key }) => nextStates[key] !== 'success');
+      pendingEntries.forEach(({ key }) => { nextStates[key] = 'pending'; });
+      setSubmitStates({ ...nextStates });
+      reply(`Submitting ${pendingEntries.length} row(s)...`);
+
+      await Promise.all(pendingEntries.map(async ({ row, index, key }) => {
+        if (submitGeneration !== sessionGenerationRef.current) { aborted = true; return; }
         const images = row.images?.length ? row.images : [row.imageData];
         try {
           const firstImage = images[0] || '';
-          let fileData = firstImage.split(',')[1] || '';
+          let fileData = firstImage.startsWith('data:') ? (firstImage.split(',')[1] || '') : '';
           let contentType = firstImage.startsWith('data:application/pdf') ? 'application/pdf' : 'image/jpeg';
           const hasPdf = images.some((image) => String(image).startsWith('data:application/pdf'));
           if (images.length > 1 && hasPdf) throw new Error('PDF files cannot be bundled with other images. Submit the PDF separately.');
-          if (Platform.OS === 'web') await ensureWebLibraries();
-          const Pdf = getJsPdfConstructor();
           if (images.length > 1 && Platform.OS === 'web' && !Pdf) {
             throw new Error('PDF bundling is unavailable in this web build. Please select one image or enable jsPDF.');
           }
           if (images.length > 1 && Platform.OS === 'web' && Pdf) {
-            // Web parity: createPdfFromImages — A4, 10mm margins, aspect-ratio fit
             const dataUri = await createPdfFromImages(images);
             fileData = dataUri.split(',')[1]; contentType = 'application/pdf';
           } else if (images.length > 1 && Platform.OS !== 'web') {
@@ -1527,9 +1450,16 @@ export default function UploaderScreen({
             const pdf = await Print.printToFileAsync({ html, width: 794, height: 1123, margins: { left: 38, right: 38, top: 38, bottom: 38 } });
             fileData = await new FSFile(pdf.uri).base64();
             contentType = 'application/pdf';
+          } else if (!fileData && firstImage && Platform.OS !== 'web') {
+            fileData = await new FSFile(firstImage).base64();
           }
           if (!fileData) throw new Error('The selected file could not be converted to base64.');
-          await submitUpload(buildUploadPayload(row, fileData, contentType), { apiBase, token });
+          if (submitGeneration !== sessionGenerationRef.current) { aborted = true; return; }
+          const payload = {
+            ...buildUploadPayload(row, fileData, contentType),
+            notify: notifyPayload,
+          };
+          await submitUpload(payload, { apiBase, token });
           nextStates[key] = 'success';
           completed += 1;
         } catch (error) {
@@ -1537,112 +1467,192 @@ export default function UploaderScreen({
           failures.push(`${index + 1}: ${error.message}`);
         }
         setSubmitStates({ ...nextStates });
-      }
-      if (aborted) {
-        setMessage('Submission stopped because the selected order changed.', true);
-        return;
-      }
+      }));
+      if (aborted) { reply('Submission stopped because the selected order changed.', true); return; }
       if (failures.length) {
-        setMessage(`Failed rows: ${failures.join('; ')}. Fix and retry.`, true);
+        reply(`Failed rows: ${failures.join('; ')}. Fix and retry.`, true);
       } else {
-        setMessage(`All ${stagedRows.length} row(s) submitted successfully.`);
-        // Web leaves the green rows visible briefly, then clears the table.
+        reply(`All ${stagedRows.length} row(s) submitted successfully.`);
         setTimeout(() => {
           if (submitGeneration !== sessionGenerationRef.current) return;
+          // Web: clearAllBtn.click() → empty the table + resetUploader().
           setStagedRows([]); setSubmitStates({});
-          cleanupPdfPages();
-          setMessage('Table cleared.');
-        }, 2000);
+          resetUploader();
+          reply('Table cleared.');
+          if (modalMode && onClose) onClose();
+        }, 1200);
         onRefresh?.();
       }
     } finally { setBusy(false); }
   };
 
+  const renderOrderRow = (order, idx) => {
+    const party = getOrderParties(order, normalized.contacts);
+    return (
+      <ListItem
+        key={String(order?.REFERENCE || idx)}
+        compact
+        title={`${order.AWB_NUMBER || order.REFERENCE} · ${order.DEST_CITY || 'N/A'} · ${displayDate(order.ORDER_DATE)}`}
+        subtitle={`${party.consignorName} → ${party.consigneeName}`}
+        onPress={() => selectOrder(order)}
+        style={selectedOrder?.REFERENCE === order.REFERENCE ? styles.orderSelected : undefined}
+      />
+    );
+  };
+
+  const clearSelectedOrder = () => {
+    setSelectedOrder(null);
+    setSelectedTaskIndex(null);
+    setDeletedUploadIds(new Set());
+    setExistingViewer(null);
+    setSearch('');
+    reply('Order selection cleared.');
+  };
+
+  // ── Render: right panel (web .right-panel) ────────────────────────────────
   const renderOrderPane = (mobile = false) => (
-    <View style={[styles.orderPane, mobile && styles.orderPaneMobile, mobile && { height: Math.max(56, Math.round(windowHeight * 0.5)), maxHeight: Math.max(56, Math.round(windowHeight * 0.5)) }, mobile && mobileOrderListCollapsed && styles.orderPaneCollapsed]}>
+    <View style={[styles.orderPane, mobile && styles.orderPaneMobile, mobile && mobileOrderListCollapsed && styles.orderPaneCollapsed]}>
       {mobile ? (
-        <TouchableOpacity
-          accessibilityRole="button"
-          accessibilityLabel={mobileOrderListCollapsed ? 'Expand order list' : 'Collapse order list'}
-          style={styles.mobileOrderHeader}
-          onPress={() => setMobileOrderListCollapsed((value) => !value)}
-        >
-          <View>
-            <Text style={styles.mobileOrderTitle}>Select shipment</Text>
-            <Text style={styles.mobileOrderSummary}>{selectedOrder ? (selectedOrder.AWB_NUMBER || selectedOrder.REFERENCE) : `${visibleOrders.length} available orders`}</Text>
-          </View>
-          <Text style={styles.mobileOrderChevron}>{mobileOrderListCollapsed ? '⌄' : '⌃'}</Text>
-        </TouchableOpacity>
+        <View style={styles.mobileOrderHeader}>
+          <TouchableOpacity
+            accessibilityRole="button"
+            accessibilityLabel={mobileOrderListCollapsed ? 'Expand order list' : 'Collapse order list'}
+            style={{ flex: 1, minWidth: 0, flexDirection: 'row', alignItems: 'center' }}
+            onPress={() => setMobileOrderListCollapsed((value) => !value)}
+          >
+            <View style={{ flex: 1, minWidth: 0 }}>
+              <Text style={styles.mobileOrderTitle}>
+                {selectedOrder ? `Selected: ${selectedOrder.AWB_NUMBER || selectedOrder.REFERENCE}` : `Select Shipment (${visibleOrders.length})`}
+              </Text>
+              <Text style={styles.mobileOrderSummary} numberOfLines={1}>
+                {selectedOrder
+                  ? `${getOrderParties(selectedOrder, normalized.contacts).consignorName} → ${getOrderParties(selectedOrder, normalized.contacts).consigneeName}`
+                  : 'Tap to expand and pick an order'}
+              </Text>
+            </View>
+            <GradientGlyph name={mobileOrderListCollapsed ? 'chevron-down' : 'chevron-up'} size={20} colors={UPLOAD_GRAD} />
+          </TouchableOpacity>
+          {(selectedOrder || search) ? (
+            <Button variant="danger" size="sm" iconOnly icon="close" accessibilityLabel="Reset selected order" onPress={clearSelectedOrder} style={{ marginLeft: 8 }} />
+          ) : null}
+        </View>
+      ) : (selectedOrder || search) ? (
+        <View style={{ flexDirection: 'row', justifyContent: 'flex-end', marginBottom: 6 }}>
+          <Button variant="danger" size="sm" iconOnly icon="close" accessibilityLabel="Reset selected order" onPress={clearSelectedOrder} />
+        </View>
       ) : null}
       {(!mobile || !mobileOrderListCollapsed) ? (
         <>
-          <TextInput style={styles.search} placeholder="Search AWB, Ref, Client, City..." value={search} onChangeText={setSearch} />
+          <View ref={orderSearchWrapRef} collapsable={false}>
+          <SearchBar
+            placeholder="Filter orders..."
+            value={search}
+            onChangeText={setSearch}
+            onFocus={() => focusAndScrollField(orderSearchWrapRef.current)}
+            style={{ marginBottom: 8 }}
+          />
+        </View>
           <Text style={styles.listSummary}>{visibleOrders.length} orders · last {displayDays} days</Text>
-          <ScrollView nestedScrollEnabled={mobile} style={[styles.orderList, mobile && { maxHeight: Math.max(110, Math.round(windowHeight * 0.5) - 112) }]}>
-            {visibleOrders.map((order) => {
-              const party = getOrderParties(order, normalized.contacts);
-              return <TouchableOpacity key={order.REFERENCE} style={[styles.orderItem, selectedOrder?.REFERENCE === order.REFERENCE && styles.orderSelected]} onPress={() => selectOrder(order)}><Text style={styles.orderAwb}>{order.AWB_NUMBER || order.REFERENCE}</Text><Text style={styles.orderParties}>{party.consignorName} → {party.consigneeName}</Text><Text style={styles.orderMeta}>{order.DEST_CITY || 'N/A'} · {displayDate(order.ORDER_DATE)}</Text></TouchableOpacity>;
-            })}
-            {!visibleOrders.length ? <Text style={styles.emptyText}>No matching orders found.</Text> : null}
-            {visibleOrders.length > 0 && visibleOrders.length < totalOrders && <TouchableOpacity style={styles.loadMore} onPress={() => setDisplayDays((value) => value + 90)}><Text style={styles.loadMoreText}>{Platform.OS === 'web' ? `Load More (${visibleOrders.length} / ${totalOrders})` : 'Load More (+90 days)'}</Text></TouchableOpacity>}
-          </ScrollView>
+          {mobile ? (
+            <ScrollView nestedScrollEnabled keyboardShouldPersistTaps="handled" style={[styles.orderListMobile, { height: Math.max(240, Math.round(windowHeight * 0.42)) }]} contentContainerStyle={{ paddingBottom: 8 }}>
+              {visibleOrders.length ? visibleOrders.map(renderOrderRow) : <Text style={styles.emptyText}>No matching orders found.</Text>}
+              {visibleOrders.length > 0 && visibleOrders.length < totalOrders ? (
+                <Button variant="secondary" size="sm" label={`Load More (${visibleOrders.length} / ${totalOrders})`} onPress={() => setDisplayDays((value) => value + 90)} style={{ marginTop: 6 }} />
+              ) : null}
+            </ScrollView>
+          ) : (
+            <FlatList
+              data={visibleOrders}
+              keyExtractor={(order, idx) => String(order?.REFERENCE || idx)}
+              style={styles.orderList}
+              initialNumToRender={12}
+              maxToRenderPerBatch={10}
+              windowSize={5}
+              renderItem={({ item: order, index }) => renderOrderRow(order, index)}
+              ListEmptyComponent={<Text style={styles.emptyText}>No matching orders found.</Text>}
+              ListFooterComponent={
+                visibleOrders.length > 0 && visibleOrders.length < totalOrders ? (
+                  <Button variant="secondary" size="sm" label={`Load More (${visibleOrders.length} / ${totalOrders})`} onPress={() => setDisplayDays((value) => value + 90)} style={{ marginTop: 6 }} />
+                ) : null
+              }
+            />
+          )}
         </>
       ) : null}
     </View>
   );
 
-  // ── Unified web-mobile tables (render on EVERY platform — web + native) ────
-  // These mirror the web mini-uploader tables (TYPE/REFERENCE/DETAILS/INPUT/
-  // ACTION pickup table, staged data table, existing-uploads table). Rows are
-  // laid out with fixed column widths inside a horizontal ScrollView, exactly
-  // like the web tables overflow on a phone.
-  const tableHeaderCell = (label, width, hidden = false) => (
-    <Text key={label} style={[styles.tblTh, { width }, hidden && styles.tblHidden]}>{label}</Text>
+  // ── Render: pickup table (web #dynamic-input-area) ────────────────────────
+  const tableHeaderCell = (label, width) => (
+    <Text key={label} style={[styles.tblTh, { width }]}>{label}</Text>
   );
+
+  const taskInput = (task, index, fields, _compact = false) => {
+    const inputKey = task.type === 'Product' ? 'remark' : task.type === 'MultiBox' ? 'childAwb' : 'status';
+    const placeholder = task.type === 'POD' ? 'Delivered (default)' : task.type === 'Reciept' ? 'Booked (default)' : task.type === 'Product' ? 'PAPERS UPLOADED (default)' : `Enter Child AWB (default: ${task.awb || ''})`;
+    if (task.type === 'KYC') {
+      return (
+        <View style={styles.kycCell}>
+          <SearchBar
+            value={fields.kycNumber || ''}
+            onChangeText={(value) => setTaskField(task, index, 'kycNumber', value)}
+            onFocus={() => focusAndScrollField(taskInputWrapRefs.current[index], () => setSelectedTaskIndex(index))}
+            placeholder="KYC Number"
+            style={{ width: '100%' }}
+          />
+          <Dropdown
+            value={fields.kycType || KYC_OPTIONS[0]}
+            options={KYC_OPTION_GROUPS.flatMap(group => group.options.map(option => ({ value: option, label: option, sublabel: group.label })))}
+            onChange={(value) => setTaskField(task, index, 'kycType', value)}
+            searchable
+            placeholder="Select KYC Type"
+            style={styles.kycDropdown}
+          />
+        </View>
+      );
+    }
+    return (
+      <SearchBar
+        value={fields[inputKey] || ''}
+        onChangeText={(value) => setTaskField(task, index, inputKey, value)}
+        onFocus={() => focusAndScrollField(taskInputWrapRefs.current[index], () => setSelectedTaskIndex(index))}
+        placeholder={placeholder}
+        style={{ width: '100%' }}
+      />
+    );
+  };
+
+  const taskDetails = (task) => {
+    if (task.type === 'KYC') return task.customerName || '';
+    if (task.type === 'Product') return `Doc: ${task.docNumber || 'N/A'} (${task.docType || 'N/A'})`;
+    if (task.type === 'MultiBox') return 'Child AWB';
+    return 'Status';
+  };
+
+  // Web pickup rows: POD / Reciept / MultiBox print "ref / awb"; KYC and
+  // Product print the reference only.
+  const taskReference = (task) => (task.type === 'POD' || task.type === 'Reciept' || task.type === 'MultiBox')
+    ? `${task.ref} / ${task.awb || ''}`
+    : task.ref;
 
   const renderPickupTable = () => {
     if (!tasks.length) return null;
-    const headers = ['TYPE', 'REFERENCE', 'DETAILS', 'INPUT', 'ACTION'];
-    const widths = [72, 128, 148, 208, 78];
+    const widths = [168, 128, 208, 78];
     return (
       <View style={[styles.tblWrap, styles.pickupTblWrap]}>
         <ScrollView horizontal showsHorizontalScrollIndicator>
           <View>
-            <View style={styles.tblHeaderRow}>{headers.map((h, i) => tableHeaderCell(h, widths[i]))}</View>
+            <View style={styles.tblHeaderRow}>{(['TYPE / DETAILS', 'REFERENCE', 'INPUT', 'ACTION']).map((h, i) => tableHeaderCell(h, widths[i]))}</View>
             {tasks.map((task, index) => {
               if (task.type === 'empty' || task.type === 'complete') {
                 return <Text key={`${task.type}-${index}`} style={[styles.tblMessage, task.type === 'complete' && styles.tblMessageOk]}>{task.message}</Text>;
               }
-              let details = 'Status';
-              if (task.type === 'KYC') details = task.customerName || '';
-              else if (task.type === 'Product') details = `Doc: ${task.docNumber || 'N/A'} (${task.docType || 'N/A'})`;
-              else if (task.type === 'MultiBox') details = 'Child AWB';
-              const inputKey = task.type === 'Product' ? 'remark' : task.type === 'MultiBox' ? 'childAwb' : 'status';
-              const placeholder = task.type === 'POD' ? 'Delivered (default)' : task.type === 'Reciept' ? 'Booked (default)' : task.type === 'Product' ? 'PAPERS UPLOADED (default)' : `Enter Child AWB (default: ${task.awb || ''})`;
-              const selected = selectedTaskIndex === index;
               const fields = getTaskFields(task, index);
               return (
-                <TouchableOpacity key={`${task.type}-${index}`} style={[styles.tblRow, selected && styles.tblRowSelected]} activeOpacity={0.75} onPress={() => setSelectedTaskIndex(index)}>
-                  <Text style={[styles.tblCell, { width: 72 }]}>{task.type}</Text>
-                  <Text style={[styles.tblCell, { width: 128 }]}>{task.type === 'MultiBox' ? `${task.ref} / ${task.awb || ''}` : task.ref}</Text>
-                  <Text style={[styles.tblCell, { width: 148 }]}>{details}</Text>
-                  <View style={[styles.tblCell, { width: 208 }]}>
-                    {task.type === 'KYC' ? (
-                      <View style={styles.kycCell}>
-                        <TextInput style={styles.tblInput} placeholder="KYC Number" placeholderTextColor="#94a3b8" value={fields.kycNumber || ''} onFocus={() => setSelectedTaskIndex(index)} onChangeText={(value) => setTaskField(task, index, 'kycNumber', value)} />
-                        <Dropdown
-                          value={fields.kycType || KYC_OPTIONS[0]}
-                          options={KYC_OPTION_GROUPS.flatMap(group => group.options.map(option => ({ value: option, label: option, sublabel: group.label })))}
-                          onChange={(value) => setTaskField(task, index, 'kycType', value)}
-                          searchable
-                          placeholder="Select KYC Type"
-                          style={styles.kycDropdown}
-                        />
-                      </View>
-                    ) : (
-                      <TextInput style={styles.tblInput} placeholder={placeholder} placeholderTextColor="#94a3b8" value={fields[inputKey] || ''} onFocus={() => setSelectedTaskIndex(index)} onChangeText={(value) => setTaskField(task, index, inputKey, value)} />
-                    )}
-                  </View>
+                <TouchableOpacity key={`${task.type}-${index}`} style={[styles.tblRow, selectedTaskIndex === index && styles.tblRowSelected]} activeOpacity={0.75} onPress={() => setSelectedTaskIndex(index)}>
+                  <Text style={[styles.tblCell, { width: 168 }]}>{`${task.type} / ${taskDetails(task)}`}</Text>
+                  <Text style={[styles.tblCell, { width: 128 }]}>{taskReference(task)}</Text>
+                  <View style={[styles.tblCell, { width: 208 }]}>{taskInput(task, index, fields)}</View>
                   <TouchableOpacity style={[styles.pickCellBtn, processingImage && styles.disabled]} disabled={processingImage} onPress={() => pickTask(task, index)}>
                     <Text style={styles.pickCellText}>{processingImage ? 'Picking...' : 'Pick'}</Text>
                   </TouchableOpacity>
@@ -1655,52 +1665,155 @@ export default function UploaderScreen({
     );
   };
 
+  const renderPickupCards = () => {
+    if (!tasks.length) return null;
+    return (
+      <Tray title="Upload Tasks" compact style={{ marginTop: 12 }}>
+        {tasks.map((task, index) => {
+          if (task.type === 'empty' || task.type === 'complete') {
+            return <Text key={`${task.type}-${index}`} style={[styles.cardMessage, task.type === 'complete' && styles.cardMessageOk]}>{task.message}</Text>;
+          }
+          const fields = getTaskFields(task, index);
+          return (
+            <TouchableOpacity key={`${task.type}-${index}`} style={[styles.card, styles.pickupCard, selectedTaskIndex === index && styles.cardSelected]} activeOpacity={0.8} onPress={() => setSelectedTaskIndex(index)}>
+              {cardRow('TYPE / DETAILS', `${task.type} / ${taskDetails(task)}`, true)}
+              {cardRow('REFERENCE', taskReference(task), true)}
+              <View style={styles.pickInputRow}>
+                <View
+                  ref={(el) => { taskInputWrapRefs.current[index] = el; }}
+                  collapsable={false}
+                  style={{ flex: 2, minWidth: 0 }}
+                >
+                  {taskInput(task, index, fields, true)}
+                </View>
+                <Button
+                  variant="primary"
+                  size="md"
+                  label={processingImage ? 'Picking...' : 'Pick'}
+                  loading={processingImage}
+                  disabled={processingImage}
+                  onPress={() => pickTask(task, index)}
+                  style={{ flex: 1 }}
+                />
+              </View>
+            </TouchableOpacity>
+          );
+        })}
+      </Tray>
+    );
+  };
+
+  const renderStagedActionButtons = () => (
+    <>
+      <Button variant="otp" size="sm" label="Delete Last" onPress={deleteLastStagedRow} />
+      <Button variant="danger" size="sm" label="Clear All" onPress={clearStagedRows} />
+      <Button variant="mint" size="sm" icon="check" label={busy ? 'Submitting...' : 'Submit'} loading={busy} disabled={busy} onPress={submitRows} />
+    </>
+  );
+
+  // ── Render: staged table (web #data-table-body) ───────────────────────────
   const renderDataTable = () => {
     if (!stagedRows.length) return null;
-    const headers = ['STATUS', 'REFERENCE / AWB', 'CUSTOMER / KYC INFO', 'DOCUMENT INFO', 'ACTION'];
     const widths = [150, 190, 210, 190, 92];
     return (
       <>
-      <View style={styles.tblWrap}>
-        <ScrollView horizontal showsHorizontalScrollIndicator>
-          <View>
-            <View style={styles.tblHeaderRow}>{headers.map((h, i) => tableHeaderCell(h, widths[i]))}</View>
-            {stagedRows.map((row, index) => {
-              const detail = describeStagedRow(row);
-              const state = submitStates[stagedRowKey(row, index)];
-              const grouped = !!bundleKey(row);
-              const statusText = grouped
-                ? `${detail.type} (${detail.imageCount} image${detail.imageCount > 1 ? 's' : ''})`
-                : `${detail.type}${detail.status ? ` - ${detail.status}` : ''}`;
-              const images = row.images?.length ? row.images : [row.imageData];
-              const refLines = detail.refAwb.split('·');
-              const kycLines = detail.customerKyc ? detail.customerKyc.split('·') : ['N/A'];
-              const docLines = detail.docInfo ? detail.docInfo.split('·') : ['N/A'];
-              return (
-                <View key={stagedRowKey(row, index)} style={[styles.tblRow, state === 'success' && styles.tblRowSuccess, state === 'error' && styles.tblRowError]}>
-                  <Text style={[styles.tblCell, { width: 150 }]}>{statusText}</Text>
-                  <View style={[styles.tblCell, { width: 190 }]}>{refLines.map((line, i) => <Text key={i} style={styles.tblCellLine}>{line}</Text>)}</View>
-                  <View style={[styles.tblCell, { width: 210 }]}>{kycLines.map((line, i) => <Text key={i} style={styles.tblCellLine}>{line}</Text>)}</View>
-                  <View style={[styles.tblCell, { width: 190 }]}>{docLines.map((line, i) => <Text key={i} style={styles.tblCellLine}>{line}</Text>)}</View>
-                  <TouchableOpacity style={styles.previewCellBtn} onPress={() => setExistingViewer({ uri: images[0], title: `${detail.type} — staged`, isPdf: false })}><Text style={styles.previewCellText}>Preview</Text></TouchableOpacity>
-                </View>
-              );
-            })}
-          </View>
-        </ScrollView>
-      </View>
-      <View style={styles.tblActions}>
-        <TouchableOpacity style={styles.tblDangerBtn} onPress={deleteLastStagedRow}><Text style={styles.tblDangerText}>Delete Last</Text></TouchableOpacity>
-        <TouchableOpacity style={styles.tblDangerBtn} onPress={clearStagedRows}><Text style={styles.tblDangerText}>Clear All</Text></TouchableOpacity>
-        <TouchableOpacity style={styles.tblPrimaryBtn} disabled={busy} onPress={submitRows}><Text style={styles.tblPrimaryText}>{busy ? 'Submitting...' : 'Submit'}</Text></TouchableOpacity>
-      </View>
+        <View style={styles.tblWrap}>
+          <ScrollView horizontal showsHorizontalScrollIndicator>
+            <View>
+              <View style={styles.tblHeaderRow}>{(['STATUS', 'REFERENCE / AWB', 'CUSTOMER / KYC INFO', 'DOCUMENT INFO', 'ACTION']).map((h, i) => tableHeaderCell(h, widths[i]))}</View>
+              {stagedRows.map((row, index) => {
+                const detail = describeStagedRow(row);
+                const state = submitStates[stagedRowKey(row, index)];
+                const grouped = !!bundleKey(row);
+                const statusText = grouped
+                  ? `${detail.type} (${detail.imageCount} image${detail.imageCount > 1 ? 's' : ''})`
+                  : `${detail.type}${detail.status ? ` - ${detail.status}` : ''}`;
+                const images = row.images?.length ? row.images : [row.imageData];
+                // Web bundling keeps the latest image in the row preview.
+                const previewImage = images[images.length - 1] || images[0];
+                const refLines = detail.refAwb.split('·');
+                const kycLines = detail.customerKyc ? detail.customerKyc.split('·') : ['N/A'];
+                const docLines = detail.docInfo ? detail.docInfo.split('·') : ['N/A'];
+                return (
+                  <View key={stagedRowKey(row, index)} style={[styles.tblRow, state === 'success' && styles.tblRowSuccess, state === 'error' && styles.tblRowError]}>
+                    <Text style={[styles.tblCell, { width: 150 }]}>{statusText}</Text>
+                    <View style={[styles.tblCell, { width: 190 }]}>{refLines.map((line, i) => <Text key={i} style={styles.tblCellLine}>{line}</Text>)}</View>
+                    <View style={[styles.tblCell, { width: 210 }]}>{kycLines.map((line, i) => <Text key={i} style={styles.tblCellLine}>{line}</Text>)}</View>
+                    <View style={[styles.tblCell, { width: 190 }]}>{docLines.map((line, i) => <Text key={i} style={styles.tblCellLine}>{line}</Text>)}</View>
+                    <TouchableOpacity style={styles.previewCellBtn} onPress={() => setExistingViewer({ uri: previewImage, title: `${detail.type} — staged`, isPdf: String(previewImage).startsWith('data:application/pdf') })}><Text style={styles.previewCellText}>Preview</Text></TouchableOpacity>
+                  </View>
+                );
+              })}
+            </View>
+          </ScrollView>
+        </View>
+        <View style={styles.tblActions}>
+          {renderStagedActionButtons()}
+        </View>
       </>
     );
   };
 
+  const cardRow = (label, value, compact = false) => (
+    <View style={[styles.cardRow, compact && styles.pickupCardRow]}>
+      <Text style={[styles.cardLabel, compact && styles.pickupCardLabel]}>{label}</Text>
+      <Text style={[styles.cardValue, compact && styles.pickupCardValue]} numberOfLines={1}>{value}</Text>
+    </View>
+  );
+
+  const renderDataCards = () => {
+    if (!stagedRows.length) return null;
+    return (
+      <Tray title="Staged Uploads" compact style={{ marginTop: 12 }}>
+        {stagedRows.map((row, index) => {
+          const detail = describeStagedRow(row);
+          const state = submitStates[stagedRowKey(row, index)];
+          const grouped = !!bundleKey(row);
+          const statusText = grouped
+            ? `${detail.type} (${detail.imageCount} image${detail.imageCount > 1 ? 's' : ''})`
+            : `${detail.type}${detail.status ? ` - ${detail.status}` : ''}`;
+          const images = row.images?.length ? row.images : [row.imageData];
+          const previewImage = images[images.length - 1] || images[0];
+          return (
+            <View key={stagedRowKey(row, index)} style={[styles.card, state === 'success' && styles.cardSuccess, state === 'error' && styles.cardError]}>
+              {cardRow('STATUS', statusText)}
+              {cardRow('REFERENCE / AWB', detail.refAwb.replace(/·/g, '/'))}
+              {detail.customerKyc ? cardRow('CUSTOMER / KYC INFO', detail.customerKyc.replace(/·/g, '/')) : null}
+              {detail.docInfo ? cardRow('DOCUMENT INFO', detail.docInfo.replace(/·/g, '/')) : null}
+              <View style={[styles.cardRow, styles.cardRowLast]}>
+                <Text style={styles.cardLabel}>ACTION</Text>
+                <Button variant="secondary" size="sm" icon="eye" label="Preview" onPress={() => setExistingViewer({ uri: previewImage, title: `${detail.type} — staged`, isPdf: String(previewImage).startsWith('data:application/pdf') })} />
+              </View>
+            </View>
+          );
+        })}
+        <View style={[styles.tableActions, isCompactMobile && styles.tableActionsCenter]}>
+          {renderStagedActionButtons()}
+        </View>
+      </Tray>
+    );
+  };
+
+  // ── Render: existing uploads (web #existing-uploads-container) ────────────
+  const existingRowData = (upload) => {
+    const uri = resolveUploadUri(upload.FILE_URL || upload.url, apiBase, token);
+    const refAwb = upload.UPLOAD_TYPE === 'MultiBox'
+      ? `Ref: ${upload.REFERENCE || upload.AWB_NUMBER} / Child: ${upload.CHILD_AWB}`
+      : `Ref: ${upload.REFERENCE || ''} / AWB: ${upload.AWB_NUMBER || ''}`;
+    const customerKyc = upload.UPLOAD_TYPE === 'KYC'
+      ? `Cust: ${parties?.consignorName || 'N/A'} / UID: ${upload.CUSTOMER_UID || ''} / KYC: ${upload.KYC_NUMBER} (${upload.KYC_TYPE})`
+      : '';
+    const docInfo = upload.UPLOAD_TYPE === 'Product'
+      ? `Doc: ${upload.DOC_NUMBER || ''} / Type: ${upload.DOC_TYPE || ''} / Remark: ${upload.STATUS_REMARK || ''}`
+      : '';
+    let statusText = `${upload.UPLOAD_TYPE || 'N/A'} - ${upload.STATUS_REMARK || ''}`;
+    if (upload.UPLOAD_TYPE === 'Reciept' && !upload.STATUS_REMARK) statusText = 'Reciept - Booked';
+    if (upload.UPLOAD_TYPE === 'POD' && !upload.STATUS_REMARK) statusText = 'POD - Delivered';
+    return { uri, refAwb, customerKyc, docInfo, statusText };
+  };
+
   const renderExistingTable = () => {
     if (!existingUploads.length) return null;
-    const headers = ['STATUS', 'REFERENCE / AWB', 'CUSTOMER / KYC INFO', 'DOCUMENT INFO', 'ACTION'];
     const widths = [150, 190, 210, 190, 110];
     const canDelete = (ROLE_LEVELS[role] || 0) >= ROLE_LEVELS.MANAGER;
     return (
@@ -1709,30 +1822,15 @@ export default function UploaderScreen({
         <View style={styles.tblWrap}>
           <ScrollView horizontal showsHorizontalScrollIndicator>
             <View>
-              <View style={styles.tblHeaderRow}>{headers.map((h, i) => tableHeaderCell(h, widths[i]))}</View>
+              <View style={styles.tblHeaderRow}>{(['STATUS', 'REFERENCE / AWB', 'CUSTOMER / KYC INFO', 'DOCUMENT INFO', 'ACTION']).map((h, i) => tableHeaderCell(h, widths[i]))}</View>
               {existingUploads.map((upload, index) => {
-                const uri = resolveUploadUri(upload.FILE_URL || upload.url, apiBase, token);
-                const refAwb = upload.UPLOAD_TYPE === 'MultiBox'
-                  ? `Ref: ${upload.REFERENCE || upload.AWB_NUMBER} · Child: ${upload.CHILD_AWB}`
-                  : `Ref: ${upload.REFERENCE || ''} · AWB: ${upload.AWB_NUMBER || ''}`;
-                const customerKyc = upload.UPLOAD_TYPE === 'KYC'
-                  ? `Cust: ${parties?.consignorName || 'N/A'} · UID: ${upload.CUSTOMER_UID || ''} · KYC: ${upload.KYC_NUMBER} (${upload.KYC_TYPE})`
-                  : '';
-                const docInfo = upload.UPLOAD_TYPE === 'Product'
-                  ? `Doc: ${upload.DOC_NUMBER || ''} · Type: ${upload.DOC_TYPE || ''} · Remark: ${upload.STATUS_REMARK || ''}`
-                  : '';
-                let statusText = `${upload.UPLOAD_TYPE || 'N/A'} - ${upload.STATUS_REMARK || ''}`;
-                if (upload.UPLOAD_TYPE === 'Reciept' && !upload.STATUS_REMARK) statusText = 'Reciept - Booked';
-                if (upload.UPLOAD_TYPE === 'POD' && !upload.STATUS_REMARK) statusText = 'POD - Delivered';
-                const refLines = refAwb.split('·');
-                const kycLines = customerKyc ? customerKyc.split('·') : ['N/A'];
-                const docLines = docInfo ? docInfo.split('·') : ['N/A'];
+                const { uri, refAwb, customerKyc, docInfo, statusText } = existingRowData(upload);
                 return (
                   <View key={upload.UPLOAD_UID || index} style={styles.tblRow}>
                     <Text style={[styles.tblCell, { width: 150 }]}>{statusText}</Text>
-                    <View style={[styles.tblCell, { width: 190 }]}>{refLines.map((line, i) => <Text key={i} style={styles.tblCellLine}>{line}</Text>)}</View>
-                    <View style={[styles.tblCell, { width: 210 }]}>{kycLines.map((line, i) => <Text key={i} style={styles.tblCellLine}>{line}</Text>)}</View>
-                    <View style={[styles.tblCell, { width: 190 }]}>{docLines.map((line, i) => <Text key={i} style={styles.tblCellLine}>{line}</Text>)}</View>
+                    <Text style={[styles.tblCell, { width: 190 }]}>{refAwb}</Text>
+                    <Text style={[styles.tblCell, { width: 210 }]}>{customerKyc || 'N/A'}</Text>
+                    <Text style={[styles.tblCell, { width: 190 }]}>{docInfo || 'N/A'}</Text>
                     <View style={[styles.tblCell, { width: 110, flexDirection: 'row', gap: 4 }]}>
                       {uri ? <TouchableOpacity style={styles.previewCellBtn} onPress={() => setExistingViewer({ uri, title: `${upload.UPLOAD_TYPE || 'Upload'} — ${selectedOrder?.AWB_NUMBER || selectedOrder?.REFERENCE}`, isPdf: isPdfUpload(upload) })}><Text style={styles.previewCellText}>Preview</Text></TouchableOpacity> : null}
                       {canDelete ? <TouchableOpacity style={[styles.previewCellBtn, styles.previewCellBtnDanger]} onPress={() => deleteExistingUpload(upload)}><Text style={[styles.previewCellText, { color: '#b91c1c' }]}>Delete</Text></TouchableOpacity> : null}
@@ -1747,154 +1845,40 @@ export default function UploaderScreen({
     );
   };
 
-  // ── Web-mobile card mode (uploader.html ≤1023px: thead hidden, each row
-  //     becomes a white card; td::before shows the label, td the value; N/A
-  //     cells are hidden; the ACTION cell is a full-width button) ────────────
-  const cardRow = (label, value, valueFlex = true) => (
-    <View style={styles.cardRow}><Text style={styles.cardLabel}>{label}</Text><Text style={[styles.cardValue, !valueFlex && styles.cardValueStatic]}>{value}</Text></View>
-  );
-
-  const renderPickupCards = () => {
-    if (!tasks.length) return null;
-    // Web parity: the pickup cards live inside #dynamic-input-area (border
-    // #e2e8f0, bg #fafafa) — the table becomes cards but the box stays.
-    return (
-      <View style={styles.dynamicInputBox}>
-        {tasks.map((task, index) => {
-          if (task.type === 'empty' || task.type === 'complete') {
-            return <Text key={`${task.type}-${index}`} style={[styles.cardMessage, task.type === 'complete' && styles.cardMessageOk]}>{task.message}</Text>;
-          }
-          let details = 'Status';
-          if (task.type === 'KYC') details = task.customerName || '';
-          else if (task.type === 'Product') details = `Doc: ${task.docNumber || 'N/A'} (${task.docType || 'N/A'})`;
-          else if (task.type === 'MultiBox') details = 'Child AWB';
-          const inputKey = task.type === 'Product' ? 'remark' : task.type === 'MultiBox' ? 'childAwb' : 'status';
-          const placeholder = task.type === 'POD' ? 'Delivered (default)' : task.type === 'Reciept' ? 'Booked (default)' : task.type === 'Product' ? 'PAPERS UPLOADED (default)' : `Enter Child AWB (default: ${task.awb || ''})`;
-          const selected = selectedTaskIndex === index;
-          const fields = getTaskFields(task, index);
-          return (
-            <TouchableOpacity key={`${task.type}-${index}`} style={[styles.card, selected && styles.cardSelected]} activeOpacity={0.8} onPress={() => setSelectedTaskIndex(index)}>
-              {cardRow('TYPE', task.type)}
-              {cardRow('REFERENCE', task.type === 'MultiBox' ? `${task.ref} / ${task.awb || ''}` : task.ref)}
-              {cardRow('DETAILS', details)}
-              <View style={styles.cardRow}>
-                <Text style={styles.cardLabel}>INPUT</Text>
-                {task.type === 'KYC' ? (
-                  <View style={[styles.kycCell, styles.cardValueFlex]}>
-                    <TextInput style={[styles.tblInput, styles.cardInput]} placeholder="KYC Number" placeholderTextColor="#94a3b8" value={fields.kycNumber || ''} onFocus={() => setSelectedTaskIndex(index)} onChangeText={(value) => setTaskField(task, index, 'kycNumber', value)} />
-                    <Dropdown
-                      value={fields.kycType || KYC_OPTIONS[0]}
-                      options={KYC_OPTION_GROUPS.flatMap(group => group.options.map(option => ({ value: option, label: option, sublabel: group.label })))}
-                      onChange={(value) => setTaskField(task, index, 'kycType', value)}
-                      searchable
-                      placeholder="Select KYC Type"
-                      style={styles.kycDropdown}
-                    />
-                  </View>
-                ) : (
-                  <TextInput style={[styles.tblInput, styles.cardInput, styles.cardValueFlex]} placeholder={placeholder} placeholderTextColor="#94a3b8" value={fields[inputKey] || ''} onFocus={() => setSelectedTaskIndex(index)} onChangeText={(value) => setTaskField(task, index, inputKey, value)} />
-                )}
-              </View>
-              <TouchableOpacity style={[styles.pickBtnFull, processingImage && styles.disabled]} disabled={processingImage} onPress={() => pickTask(task, index)}>
-                <Text style={styles.pickBtnFullText}>{processingImage ? 'Picking...' : 'Pick'}</Text>
-              </TouchableOpacity>
-            </TouchableOpacity>
-          );
-        })}
-      </View>
-    );
-  };
-
-  const renderDataCards = () => {
-    if (!stagedRows.length) return null;
-    // Web parity: staged cards live inside .data-table-container (border #ccc)
-    // and #table-actions sits OUTSIDE it as a sibling (web HTML order).
-    return (
-      <View style={styles.cardSection}>
-        <View style={styles.dataTableBox}>
-        {stagedRows.map((row, index) => {
-          const detail = describeStagedRow(row);
-          const state = submitStates[stagedRowKey(row, index)];
-          const grouped = !!bundleKey(row);
-          const statusText = grouped
-            ? `${detail.type} (${detail.imageCount} image${detail.imageCount > 1 ? 's' : ''})`
-            : `${detail.type}${detail.status ? ` - ${detail.status}` : ''}`;
-          const images = row.images?.length ? row.images : [row.imageData];
-          const refLines = detail.refAwb.split('·');
-          const kycLines = detail.customerKyc ? detail.customerKyc.split('·') : [];
-          const docLines = detail.docInfo ? detail.docInfo.split('·') : [];
-          return (
-            <View key={stagedRowKey(row, index)} style={[styles.card, state === 'success' && styles.cardSuccess, state === 'error' && styles.cardError]}>
-              {cardRow('STATUS', statusText)}
-              {cardRow('REFERENCE / AWB', refLines.join(' · '))}
-              {kycLines.length ? cardRow('CUSTOMER / KYC INFO', kycLines.join(' · ')) : null}
-              {docLines.length ? cardRow('DOCUMENT INFO', docLines.join(' · ')) : null}
-              <View style={[styles.cardRow, styles.cardRowLast]}>
-                <Text style={styles.cardLabel}>ACTION</Text>
-                <TouchableOpacity style={styles.v1Btn} onPress={() => setExistingViewer({ uri: images[0], title: `${detail.type} — staged`, isPdf: false })}><Text style={styles.v1BtnText}>Preview</Text></TouchableOpacity>
-              </View>
-            </View>
-          );
-        })}
-        </View>
-        <View style={[styles.tableActions, isCompactMobile && styles.tableActionsCenter]}>
-          <TouchableOpacity style={styles.dangerBtn} onPress={deleteLastStagedRow}><Text style={styles.dangerBtnText}>Delete Last</Text></TouchableOpacity>
-          <TouchableOpacity style={styles.dangerBtn} onPress={clearStagedRows}><Text style={styles.dangerBtnText}>Clear All</Text></TouchableOpacity>
-          <TouchableOpacity style={styles.primaryBtn} disabled={busy} onPress={submitRows}><Text style={styles.primaryBtnText}>{busy ? 'Submitting...' : 'Submit'}</Text></TouchableOpacity>
-        </View>
-      </View>
-    );
-  };
-
   const renderExistingCards = () => {
     if (!existingUploads.length) return null;
     const canDelete = (ROLE_LEVELS[role] || 0) >= ROLE_LEVELS.MANAGER;
     return (
-      <View style={styles.existingSection}>
-        <Text style={styles.existingHeading}>Existing Uploads for this Order</Text>
-        <View style={styles.dataTableBox}>
+      <Tray title="Existing Uploads" compact style={{ marginTop: 12 }}>
         {existingUploads.map((upload, index) => {
-          const uri = resolveUploadUri(upload.FILE_URL || upload.url, apiBase, token);
-          const refAwb = upload.UPLOAD_TYPE === 'MultiBox'
-            ? `Ref: ${upload.REFERENCE || upload.AWB_NUMBER} · Child: ${upload.CHILD_AWB}`
-            : `Ref: ${upload.REFERENCE || ''} · AWB: ${upload.AWB_NUMBER || ''}`;
-          const customerKyc = upload.UPLOAD_TYPE === 'KYC'
-            ? `Cust: ${parties?.consignorName || 'N/A'} · UID: ${upload.CUSTOMER_UID || ''} · KYC: ${upload.KYC_NUMBER} (${upload.KYC_TYPE})`
-            : '';
-          const docInfo = upload.UPLOAD_TYPE === 'Product'
-            ? `Doc: ${upload.DOC_NUMBER || ''} · Type: ${upload.DOC_TYPE || ''} · Remark: ${upload.STATUS_REMARK || ''}`
-            : '';
-          let statusText = `${upload.UPLOAD_TYPE || 'N/A'} - ${upload.STATUS_REMARK || ''}`;
-          if (upload.UPLOAD_TYPE === 'Reciept' && !upload.STATUS_REMARK) statusText = 'Reciept - Booked';
-          if (upload.UPLOAD_TYPE === 'POD' && !upload.STATUS_REMARK) statusText = 'POD - Delivered';
-          const refLines = refAwb.split('·');
-          const kycLines = customerKyc ? customerKyc.split('·') : [];
-          const docLines = docInfo ? docInfo.split('·') : [];
+          const { uri, refAwb, customerKyc, docInfo, statusText } = existingRowData(upload);
           return (
             <View key={upload.UPLOAD_UID || index} style={styles.card}>
               {cardRow('STATUS', statusText)}
-              {cardRow('REFERENCE / AWB', refLines.join(' · '))}
-              {kycLines.length ? cardRow('CUSTOMER / KYC INFO', kycLines.join(' · ')) : null}
-              {docLines.length ? cardRow('DOCUMENT INFO', docLines.join(' · ')) : null}
+              {cardRow('REFERENCE / AWB', refAwb)}
+              {customerKyc ? cardRow('CUSTOMER / KYC INFO', customerKyc) : null}
+              {docInfo ? cardRow('DOCUMENT INFO', docInfo) : null}
               <View style={[styles.cardRow, styles.cardRowLast]}>
                 <Text style={styles.cardLabel}>ACTION</Text>
                 <View style={styles.cardActions}>
-                  {uri ? <TouchableOpacity style={styles.v1Btn} onPress={() => setExistingViewer({ uri, title: `${upload.UPLOAD_TYPE || 'Upload'} — ${selectedOrder?.AWB_NUMBER || selectedOrder?.REFERENCE}`, isPdf: isPdfUpload(upload) })}><Text style={styles.v1BtnText}>Preview</Text></TouchableOpacity> : null}
-                  {canDelete ? <TouchableOpacity style={[styles.v1Btn, styles.v1BtnDanger]} onPress={() => deleteExistingUpload(upload)}><Text style={[styles.v1BtnText, { color: '#dc3545' }]}>Delete</Text></TouchableOpacity> : null}
+                  {uri ? <Button variant="secondary" size="sm" icon="eye" label="Preview" onPress={() => setExistingViewer({ uri, title: `${upload.UPLOAD_TYPE || 'Upload'} — ${selectedOrder?.AWB_NUMBER || selectedOrder?.REFERENCE}`, isPdf: isPdfUpload(upload) })} /> : null}
+                  {canDelete ? <Button variant="danger" size="sm" icon="trash" label="Delete" onPress={() => deleteExistingUpload(upload)} /> : null}
                 </View>
               </View>
             </View>
           );
         })}
-        </View>
-      </View>
+      </Tray>
     );
   };
 
+  // ── Render: croppers ──────────────────────────────────────────────────────
   const closeWebCropper = () => {
     if (webCropperRef.current) { webCropperRef.current.destroy(); webCropperRef.current = null; }
     setCropMode(false);
     setEnhanceVisible(false);
+    if (imageQueue.length > 0) { setIsPreviewing(true); reply('Crop cancelled.'); }
+    else resetUploader();
   };
 
   const renderWebCropper = () => (
@@ -1904,18 +1888,18 @@ export default function UploaderScreen({
           {React.createElement('img', { ref: webCropperImgRef, alt: 'Crop', style: { display: 'block', maxWidth: '100%' } })}
         </View>
         <View style={styles.webCropButtons}>
-          <TouchableOpacity style={[styles.actionButton, { backgroundColor: '#1e3a5f' }]} onPress={() => webCropperRef.current?.rotate(90)}><Text style={styles.actionText}>Rotate</Text></TouchableOpacity>
-          <TouchableOpacity style={[styles.actionButton, { backgroundColor: '#1e3a5f' }]} onPress={() => setEnhanceVisible((value) => !value)}><Text style={styles.actionText}>Enhance</Text></TouchableOpacity>
-          <TouchableOpacity style={[styles.actionButton, { backgroundColor: '#007bff' }]} onPress={runOcrExtraction}><Text style={styles.actionText}>Extract Data (OCR)</Text></TouchableOpacity>
+          <TouchableOpacity style={styles.actionButton} onPress={() => webCropperRef.current?.rotate(90)}><Text style={styles.actionText}>Rotate</Text></TouchableOpacity>
+          <TouchableOpacity style={styles.actionButton} onPress={() => setEnhanceVisible((value) => !value)}><Text style={styles.actionText}>Enhance</Text></TouchableOpacity>
+          <TouchableOpacity style={styles.actionButton} onPress={runOcrExtraction}><Text style={styles.actionText}>Extract Data (OCR)</Text></TouchableOpacity>
           <TouchableOpacity style={[styles.actionButton, { backgroundColor: '#15803d' }]} onPress={confirmWebCrop}><Text style={styles.actionText}>Crop</Text></TouchableOpacity>
           <TouchableOpacity style={styles.cancelButton} onPress={closeWebCropper}><Text style={styles.cancelText}>Cancel</Text></TouchableOpacity>
         </View>
         {enhanceVisible ? (
           <View style={styles.webEnhanceBox}>
             <View style={styles.webEnhanceRow}>
-              <TouchableOpacity style={[styles.actionButton, { backgroundColor: '#1e3a5f' }]} onPress={autoEnhance}><Text style={styles.actionText}>Auto</Text></TouchableOpacity>
+              <TouchableOpacity style={styles.actionButton} onPress={autoEnhance}><Text style={styles.actionText}>Auto</Text></TouchableOpacity>
               <TouchableOpacity style={[styles.actionButton, enhancements.greyscale && styles.locked]} onPress={toggleGreyscale}><Text style={styles.actionText}>Greyscale</Text></TouchableOpacity>
-              <TouchableOpacity style={[styles.actionButton, enhancements.bw && styles.locked]} onPress={toggleBlackWhite}><Text style={styles.actionText}>B&W Doc</Text></TouchableOpacity>
+              <TouchableOpacity style={[styles.actionButton, enhancements.bw && styles.locked]} onPress={toggleBlackWhite}><Text style={styles.actionText}>B&amp;W Doc</Text></TouchableOpacity>
               <TouchableOpacity style={[styles.actionButton, enhancements.sharpen && styles.locked]} onPress={toggleSharpen}><Text style={styles.actionText}>Sharpen</Text></TouchableOpacity>
               <TouchableOpacity style={styles.actionButton} onPress={resetEnhancements}><Text style={styles.actionText}>Reset</Text></TouchableOpacity>
             </View>
@@ -1926,235 +1910,398 @@ export default function UploaderScreen({
       </View>
     </View>
   );
-  const renderNativeInlineCropper = () => (
-    <View style={styles.inlineCropperWrap}>
-      <View style={styles.cropStage} onLayout={onCropLayout}>
-        {cropImageUri ? (Platform.OS !== 'web' ? <FilterImage source={{ uri: cropImageUri }} style={styles.cropImage} resizeMode="contain" filters={nativeFilters} /> : <Image source={{ uri: cropImageUri }} style={styles.cropImage} resizeMode="contain" />) : null}
-        {cropRect ? (
-          <>
-            <View style={[styles.cropMask, { top: 0, left: 0, right: 0, height: cropRect.y }]} />
-            <View style={[styles.cropMask, { top: cropRect.y + cropRect.h, left: 0, right: 0, bottom: 0 }]} />
-            <View style={[styles.cropMask, { top: cropRect.y, left: 0, width: cropRect.x, height: cropRect.h }]} />
-            <View style={[styles.cropMask, { top: cropRect.y, left: cropRect.x + cropRect.w, right: 0, height: cropRect.h }]} />
-            <View {...(cropPanResponderRef.current?.panHandlers || {})} style={[styles.cropBox, { left: cropRect.x, top: cropRect.y, width: cropRect.w, height: cropRect.h }]}>
-              <View pointerEvents="none" style={[styles.cropHandle, styles.cropHandleTL]} />
-              <View pointerEvents="none" style={[styles.cropHandle, styles.cropHandleTR]} />
-              <View pointerEvents="none" style={[styles.cropHandle, styles.cropHandleBL]} />
-              <View pointerEvents="none" style={[styles.cropHandle, styles.cropHandleBR]} />
-            </View>
-          </>
-        ) : null}
-      </View>
-      <View style={styles.cropButtonsInline}>
-        <TouchableOpacity style={styles.dangerBtn} disabled={cropBusy} onPress={rotateNativeCrop}><Text style={styles.dangerBtnText}>Rotate</Text></TouchableOpacity>
-        <TouchableOpacity style={styles.dangerBtn} disabled={cropBusy} onPress={() => runNativeOcr(cropImageUri)}><Text style={styles.dangerBtnText}>OCR</Text></TouchableOpacity>
-        <TouchableOpacity style={styles.dangerBtn} onPress={() => setNativeCropVisible(false)}><Text style={styles.dangerBtnText}>Cancel</Text></TouchableOpacity>
-        <TouchableOpacity style={styles.primaryBtn} disabled={cropBusy} onPress={confirmNativeCrop}><Text style={styles.primaryBtnText}>{cropBusy ? 'Cropping…' : 'Crop'}</Text></TouchableOpacity>
-      </View>
-    </View>
+
+  const nativeCropHtml = useMemo(
+    () => (nativeCropVisible && cropPreviewUri ? buildNativeCropperHtml(cropPreviewUri, buildFilterString(enhancements)) : ''),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [nativeCropVisible, cropPreviewUri],
   );
 
-  const cameraActive = webCameraActive || nativeCameraActive;
-  // Web setInterfaceState('preview') parity: the preview row (Rotate / Lock /
-  // Cancel / Cancel All) appears only AFTER the current image was cropped.
+  const renderNativeCropModal = () => (
+    <Modal visible={nativeCropVisible && Platform.OS !== 'web'} animationType="fade" onRequestClose={() => setNativeCropVisible(false)}>
+      <View style={styles.cropModalWrap}>
+        <View style={styles.cropModalStage}>
+          {NativeWebView && nativeCropHtml ? (
+            <NativeWebView
+              ref={cropWebRef}
+              source={{ html: nativeCropHtml }}
+              originWhitelist={['*']}
+              javaScriptEnabled
+              domStorageEnabled
+              scrollEnabled={false}
+              bounces={false}
+              overScrollMode="never"
+              showsHorizontalScrollIndicator={false}
+              showsVerticalScrollIndicator={false}
+              style={{ flex: 1, backgroundColor: '#0f172a' }}
+              onLoadEnd={() => {
+                const css = buildFilterString(enhancements);
+                cropWebRef.current?.injectJavaScript(`window.__setFilter && window.__setFilter(${JSON.stringify(css)}); true;`);
+              }}
+              onMessage={(event) => {
+                try {
+                  const payload = JSON.parse(event?.nativeEvent?.data || '{}');
+                  if (payload?.type === 'cropRect') {
+                    cropNormRectRef.current = {
+                      nx: Number(payload.nx) || 0,
+                      ny: Number(payload.ny) || 0,
+                      nw: Number(payload.nw) || 0.95,
+                      nh: Number(payload.nh) || 0.95,
+                    };
+                  }
+                } catch (_) {}
+              }}
+            />
+          ) : cropImageUri ? (
+            <Image source={{ uri: cropImageUri }} style={{ flex: 1 }} resizeMode="contain" />
+          ) : null}
+        </View>
+        <View style={styles.cropButtonsInline}>
+          <Button variant="glass" size="sm" icon="rotate-right" label="Rotate" disabled={cropBusy} onPress={rotateNativeCrop} />
+          <Button variant={enhancePanelVisible ? 'otp' : 'glass'} size="sm" label="Enhance" onPress={() => setEnhancePanelVisible((v) => !v)} />
+          <Button variant="glass" size="sm" label="OCR" disabled={cropBusy} onPress={() => runNativeOcr(cropImageUri)} />
+          <Button variant="danger" size="sm" icon="close" label="Cancel" onPress={() => setNativeCropVisible(false)} />
+          <Button variant="primary" size="sm" icon="check" label={cropBusy ? 'Cropping…' : 'Crop'} loading={cropBusy} disabled={cropBusy} onPress={confirmNativeCrop} />
+        </View>
+        {enhancePanelVisible ? (
+          <View style={[styles.enhanceSliderPanel, { width: '100%', marginTop: 8 }]}>
+            <View style={styles.nativeEnhanceButtons}>
+              <TouchableOpacity style={styles.nativeEnhanceBtn} onPress={autoEnhance}><Text style={styles.nativeEnhanceText}>Auto</Text></TouchableOpacity>
+              <TouchableOpacity style={[styles.nativeEnhanceBtn, enhancements.greyscale && styles.nativeEnhanceBtnActive]} onPress={toggleGreyscale}><Text style={styles.nativeEnhanceText}>Grey</Text></TouchableOpacity>
+              <TouchableOpacity style={[styles.nativeEnhanceBtn, enhancements.bw && styles.nativeEnhanceBtnActive]} onPress={toggleBlackWhite}><Text style={styles.nativeEnhanceText}>B&amp;W Doc</Text></TouchableOpacity>
+              <TouchableOpacity style={[styles.nativeEnhanceBtn, enhancements.sharpen && styles.nativeEnhanceBtnActive]} onPress={toggleSharpen}><Text style={styles.nativeEnhanceText}>Sharpen</Text></TouchableOpacity>
+              <TouchableOpacity style={styles.nativeEnhanceBtn} onPress={resetEnhancements}><Text style={styles.nativeEnhanceText}>Reset</Text></TouchableOpacity>
+            </View>
+            <View style={styles.enhanceSliderRow}>
+              <Text style={styles.enhanceSliderLabel}>Brightness ({Number(enhancements.brightness) || 0})</Text>
+              <TouchableOpacity style={styles.stepBtn} onPress={() => setEnhancementValue('brightness', Math.max(-50, (Number(enhancements.brightness) || 0) - 10))}><Text style={styles.stepBtnText}>-10</Text></TouchableOpacity>
+              <TouchableOpacity style={styles.stepBtn} onPress={() => setEnhancementValue('brightness', Math.min(50, (Number(enhancements.brightness) || 0) + 10))}><Text style={styles.stepBtnText}>+10</Text></TouchableOpacity>
+            </View>
+            <View style={styles.enhanceSliderRow}>
+              <Text style={styles.enhanceSliderLabel}>Contrast ({Number(enhancements.contrast) || 0})</Text>
+              <TouchableOpacity style={styles.stepBtn} onPress={() => setEnhancementValue('contrast', Math.max(-50, (Number(enhancements.contrast) || 0) - 10))}><Text style={styles.stepBtnText}>-10</Text></TouchableOpacity>
+              <TouchableOpacity style={styles.stepBtn} onPress={() => setEnhancementValue('contrast', Math.min(50, (Number(enhancements.contrast) || 0) + 10))}><Text style={styles.stepBtnText}>+10</Text></TouchableOpacity>
+            </View>
+          </View>
+        ) : null}
+      </View>
+    </Modal>
+  );
+
+  const renderNativeCameraModal = () => (
+    <Modal visible={nativeCameraActive && Platform.OS !== 'web'} animationType="fade" onRequestClose={stopNativeCamera}>
+      <View style={styles.fullCameraWrap}>
+        <CameraView
+          ref={nativeCameraRef}
+          style={StyleSheet.absoluteFill}
+          facing="back"
+          mode="picture"
+          autofocus={cameraFocusMode}
+          flash={cameraFlash}
+          onCameraReady={() => setNativeCameraReady(true)}
+        />
+        <TouchableOpacity activeOpacity={1} style={StyleSheet.absoluteFill} onPress={triggerCameraFocus} />
+        <View style={styles.fullCameraTop}>
+          <TouchableOpacity style={styles.fullCameraPill} onPress={stopNativeCamera}>
+            <Text style={styles.fullCameraPillText}>✕ Close</Text>
+          </TouchableOpacity>
+          <View style={styles.fullCameraCenterPill}>
+            <Text style={styles.fullCameraPillText}>Auto Focus · {imageQueue.length}/{MAX_FILES}</Text>
+          </View>
+          <TouchableOpacity style={styles.fullCameraPill} onPress={cycleCameraFlash}>
+            <Text style={styles.fullCameraPillText}>Flash: {cameraFlash.toUpperCase()}</Text>
+          </TouchableOpacity>
+        </View>
+        <View style={styles.fullCameraBottom}>
+          {imageQueue.length > 0 ? (
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.fullCameraThumbs}>
+              {imageQueue.map((uri, idx) => (
+                <Image key={`${idx}-${String(uri).slice(-10)}`} source={{ uri }} style={styles.fullCameraThumb} />
+              ))}
+            </ScrollView>
+          ) : (
+            <Text style={styles.fullCameraHint}>Tap anywhere to focus · Tap shutter to capture</Text>
+          )}
+          <View style={styles.fullCameraActions}>
+            <View style={{ width: 84 }} />
+            <TouchableOpacity
+              accessibilityRole="button"
+              accessibilityLabel="Capture photo"
+              disabled={!nativeCameraReady || processingImage}
+              style={[styles.shutterOuter, (!nativeCameraReady || processingImage) && styles.disabled]}
+              onPress={captureNativeFrame}
+            >
+              <View style={styles.shutterInner} />
+            </TouchableOpacity>
+            {imageQueue.length > 0 ? (
+              <TouchableOpacity style={styles.fullCameraDoneBtn} onPress={doneNativeCamera}>
+                <Text style={styles.fullCameraDoneText}>Done ({imageQueue.length})</Text>
+              </TouchableOpacity>
+            ) : <View style={{ width: 84 }} />}
+          </View>
+        </View>
+      </View>
+    </Modal>
+  );
+
+  // ── Render: screen ────────────────────────────────────────────────────────
+  const cameraActive = Platform.OS === 'web' && webCameraActive;
   const showPreviewControls = !!currentImage && !cameraActive && !cropMode && !nativeCropVisible && isPreviewing;
   const showMainControls = !cropMode && !nativeCropVisible;
+  const visibleTypeButtons = UPLOAD_TYPES.filter((type) => !effectiveHiddenTypes.has(type));
+  const notifyItems = [
+    ['consignor', 'Consignor'], ['consignee', 'Consignee'], ['client', 'Client'], ['groups', 'Groups'],
+  ];
 
   return (
-    <View style={styles.container}>
+    <KeyboardAvoidingView
+      style={styles.container}
+      behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+      keyboardVerticalOffset={Platform.OS === 'ios' ? 72 : 0}
+    >
       {Platform.OS === 'web' ? <>{React.createElement('input', { ref: webInputRef, type: 'file', accept: 'image/*,application/pdf', multiple: true, onChange: handleWebFiles, style: { display: 'none' } })}</> : null}
       <View style={[styles.body, isCompactMobile && styles.bodyMobile, modalMode && styles.bodyModal]}>
-        <ScrollView nestedScrollEnabled={isCompactMobile} style={styles.workPane} contentContainerStyle={styles.workContent}>
+        <ScrollView
+          ref={workPaneRef}
+          scrollEnabled={!nativeCropVisible}
+          nestedScrollEnabled={isCompactMobile}
+          keyboardShouldPersistTaps="handled"
+          automaticallyAdjustKeyboardInsets={true}
+          style={styles.workPane}
+          contentContainerStyle={[styles.workContent, keyboardHeight > 0 && { paddingBottom: 32 + keyboardHeight }]}
+        >
+          <View ref={workContentRef} collapsable={false}>
           <View style={styles.pageHeader}>
-            <PageHeader
-              title="Document Uploader"
-              subtitle="POD, receipt, product and multibox uploads"
-            />
-            {modalMode && onClose ? (
-              <TouchableOpacity style={styles.headerClose} onPress={onClose} accessibilityRole="button" accessibilityLabel="Close uploader">
-                <Text style={styles.headerCloseText}>✕</Text>
-              </TouchableOpacity>
-            ) : null}
+            <PageHeader title="Document Uploader" colors={UPLOAD_GRAD} />
           </View>
-          {/* Web main-controls-strip: idle = type/Camera/Upload; streaming = Capture/Cancel; preview = Rotate/Lock/Cancel/Cancel All. */}
+
+          <Tray compact>
+          {/* Web #notify-options-strip */}
+          <View style={styles.notifyStrip}>
+            {notifyItems.map(([key, label]) => (
+              <TouchableOpacity key={key} style={styles.notifyItem} onPress={() => setNotify((value) => ({ ...value, [key]: !value[key] }))}>
+                <View style={[styles.notifyBox, notify[key] && styles.notifyBoxOn]}>{notify[key] ? <Text style={styles.notifyBoxTextOn}>✓</Text> : null}</View>
+                <Text style={styles.notifyLabel} numberOfLines={1}>{label}</Text>
+              </TouchableOpacity>
+            ))}
+          </View>
+
+          {/* Web #main-controls-strip */}
           {showMainControls ? (
-            <View style={[styles.controlsStrip, isCompactMobile && styles.controlsStripMobile, Platform.OS === 'web' && isCompactMobile && styles.controlsStripWebMobile]}>
+            <View style={styles.controlsStrip}>
               {!cameraActive && !showPreviewControls ? (
                 <>
-                  <View style={styles.typeStrip}>
-                    {UPLOAD_TYPES.filter((type) => !effectiveHiddenTypes.has(type)).map((type) => (
-                      <TouchableOpacity key={type} style={[styles.typeBtn, uploadType === type && styles.typeBtnActive]} onPress={() => chooseType(type)}>
-                        <Text style={[styles.typeBtnText, uploadType === type && styles.typeBtnTextActive]}>{type}</Text>
-                      </TouchableOpacity>
-                    ))}
-                  </View>
+                  <SegmentedToggle
+                    options={visibleTypeButtons.map((t) => ({ key: t, label: t === 'Reciept' ? 'Receipt' : t }))}
+                    value={selectedTypes}
+                    onChange={toggleType}
+                    colors={['#9C2007', '#f59e0b']}
+                    size="md"
+                    flex
+                    style={{ width: '100%' }}
+                  />
                   {!isCompactMobile ? <View style={styles.stripSeparator} /> : null}
                 </>
               ) : null}
               <View style={styles.buttonGroup}>
-                {/* 1. Camera / Capture Button */}
                 {!showPreviewControls ? (
-                  <TouchableOpacity
-                    style={[styles.actionBtn, cameraActive && styles.captureActiveBtn]}
+                  <Button
+                    variant="primary"
+                    size="sm"
+                    icon="camera"
+                    label={cameraActive ? 'Capture' : 'Camera'}
                     onPress={() => {
-                      if (Platform.OS === 'web') { if (webCameraActive) captureWebFrame(); else startWebCamera(); }
-                      else if (nativeCameraActive) captureNativeFrame();
-                      else startNativeCamera();
+                      if (!cameraActive) { chooseAssets(true); return; }
+                      if (Platform.OS === 'web') captureWebSingle();
+                      else captureNativeFrame();
                     }}
-                  >
-                    <Text style={styles.actionBtnText}>
-                      {cameraActive ? `Capture ${imageQueue.length > 0 ? `(${imageQueue.length})` : ''}` : 'Camera'}
-                    </Text>
-                  </TouchableOpacity>
+                  />
                 ) : null}
-
-                {/* 2. Upload Button (hidden when camera is active or preview is open) */}
                 {!cameraActive && !showPreviewControls ? (
-                  <TouchableOpacity style={styles.actionBtn} onPress={() => (Platform.OS === 'web' ? chooseAssets(false) : pickDocuments())}>
-                    <Text style={styles.actionBtnText}>Upload</Text>
-                  </TouchableOpacity>
+                  <Button variant="secondary" size="sm" icon="upload" label="Upload" onPress={() => chooseAssets(false)} />
                 ) : null}
-
-                {/* 3. Camera Active Done Button (shows as primary action when 1+ photos captured) */}
+                {!cameraActive && !showPreviewControls && modalMode && onClose ? (
+                  <Button variant="danger" size="sm" icon="close" label="Cancel" onPress={confirmClose} accessibilityLabel="Close uploader" />
+                ) : null}
                 {cameraActive && imageQueue.length > 0 ? (
-                  <TouchableOpacity
-                    style={[styles.actionBtn, { backgroundColor: '#16a34a' }]}
+                  <Button
+                    variant="primary"
+                    size="sm"
+                    icon="check"
+                    label={`Done (${imageQueue.length})`}
                     onPress={() => (Platform.OS === 'web' ? doneWebCamera() : doneNativeCamera())}
-                  >
-                    <Text style={[styles.actionBtnText, { color: '#ffffff', fontWeight: 'bold' }]}>
-                      Done ({imageQueue.length}) ✓
-                    </Text>
-                  </TouchableOpacity>
+                  />
                 ) : null}
-
-                {/* 4. Preview controls (web preview state): Rotate / Lock only.
-                    Crop / Enhance / Barcode / OCR never live in the top strip —
-                    the web keeps them inside the cropper; native gets them in a
-                    utility row under the preview (see below). */}
                 {showPreviewControls ? (
                   <>
-                    <TouchableOpacity style={styles.actionBtn} onPress={() => { setRotation((value) => (value + 90) % 360); if (Platform.OS === 'web') scanBarcodeFromData(currentImage); }}><Text style={styles.actionBtnText}>Rotate</Text></TouchableOpacity>
-                    <TouchableOpacity style={[styles.dangerBtn, locked && styles.dangerBtnActive]} onPress={() => setLocked((value) => !value)}><Text style={[styles.dangerBtnText, locked && styles.dangerBtnTextActive]}>{locked ? 'Unlock' : 'Lock'}</Text></TouchableOpacity>
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      icon="rotate-right"
+                      label="Rotate"
+                      onPress={() => { setRotation((value) => (value + 90) % 360); if (Platform.OS === 'web') scanBarcodeFromData(currentImage); }}
+                    />
+                    <Button
+                      variant={locked ? 'primary' : 'secondary'}
+                      size="sm"
+                      icon="lock"
+                      label={locked ? 'Unlock' : 'Lock'}
+                      onPress={() => {
+                        const next = !locked;
+                        setLocked(next);
+                        reply(next ? 'Image locked. It will not be cleared after picking.' : 'Image unlocked.');
+                      }}
+                    />
                   </>
                 ) : null}
                 {(cameraActive || showPreviewControls) ? (
-                  <TouchableOpacity style={styles.dangerBtn} onPress={cancelCurrentImage}>
-                    <Text style={styles.dangerBtnText}>Cancel</Text>
-                  </TouchableOpacity>
+                  <Button variant="danger" size="sm" icon="close" label="Cancel" onPress={cancelCurrentImage} />
                 ) : null}
-                {showPreviewControls ? <TouchableOpacity style={styles.dangerBtn} onPress={resetUploader}><Text style={styles.dangerBtnText}>Cancel All</Text></TouchableOpacity> : null}
+                {showPreviewControls ? <Button variant="danger" size="sm" label="Cancel All" onPress={resetUploader} /> : null}
               </View>
             </View>
           ) : null}
-          {!selectedOrder && !webCameraActive && !nativeCameraActive && !imageQueue.length && !currentImage ? (
-            <>
-              <View style={styles.viewArea}><Text style={styles.viewAreaPlaceholder}>Select Camera or Upload to begin</Text></View>
-              <View style={[styles.statusBar, statusError && styles.statusBarError]}><Text style={[styles.statusBarText, statusError && styles.statusBarErrorText]}>{status}</Text></View>
-              {isCompactMobile && !modalMode ? renderOrderPane(true) : null}
-              <Text style={styles.placeholder}>Select an order from the list to begin.</Text>
-            </>
-          ) : (
-            <>
-              {imageQueue.length > 1 ? (
-                <View style={styles.scrollerWrap}>
-                  <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.scrollerContent}>
-                    {imageQueue.map((image, index) => (
-                      <TouchableOpacity key={`${index}-${image.slice(-12)}`} onPress={() => selectImageAt(index)}>
-                        <Image source={{ uri: image }} style={[styles.scrollerImg, index === imageIndex && styles.scrollerImgActive]} />
-                      </TouchableOpacity>
-                    ))}
-                  </ScrollView>
-                </View>
-              ) : null}
-              {Platform.OS === 'web' && cropMode ? renderWebCropper() : nativeCropVisible ? (
-                renderNativeInlineCropper()
-              ) : webCameraActive || nativeCameraActive ? (
-                <View style={[styles.viewArea, styles.cameraViewArea, { position: 'relative' }]}>
-                  {Platform.OS === 'web' ? React.createElement('video', { ref: webVideoRef, autoPlay: true, playsInline: true, onClick: captureWebFrame, style: { width: '100%', height: '100%', objectFit: 'cover' } }) : (
-                    <CameraView ref={nativeCameraRef} style={styles.nativeCamera} facing="back" mode="picture" onCameraReady={() => setNativeCameraReady(true)} />
-                  )}
-                  <View style={styles.cameraOverlayControls}>
-                    <Text style={styles.cameraOverlayText}>Tap the feed or Capture · {imageQueue.length} captured</Text>
-                    {Platform.OS !== 'web' ? <TouchableOpacity style={styles.inlineCaptureBtn} onPress={captureNativeFrame}><Text style={styles.inlineCaptureText}>Capture photo</Text></TouchableOpacity> : null}
-                  </View>
-                </View>
-              ) : currentImage ? (
-                <View ref={webPreviewRef} style={[styles.viewArea, { position: 'relative' }]}>
-                  <TouchableOpacity style={styles.viewAreaFill} onPress={() => setPreviewVisible(true)}>
-                    {currentImage.startsWith('data:application/pdf') ? (
-                      <View style={styles.pdfPreview}><Text style={styles.pdfBadge}>PDF</Text><Text style={styles.pdfPreviewText}>PDF document ready for upload</Text></View>
-                    ) : Platform.OS !== 'web' ? (
-                      <FilterImage source={{ uri: currentImage }} style={[styles.viewImage, { transform: [{ rotate: `${rotation}deg` }] }]} resizeMode="contain" filters={nativeFilters} />
-                    ) : (
-                      <Image source={{ uri: currentImage }} style={[styles.viewImage, { transform: [{ rotate: `${rotation}deg` }] }]} resizeMode="contain" />
-                    )}
-                  </TouchableOpacity>
-                  {Platform.OS === 'web' ? React.createElement('canvas', { ref: webSelectionCanvasRef, style: { position: 'absolute', top: 0, left: 0, zIndex: 10, display: 'none' } }) : null}
-                  <Text style={styles.viewAreaHint}>{imageQueue.length} file(s) · Tap to preview{Platform.OS === 'web' ? ' · Drag to OCR' : ''}</Text>
-                </View>
-              ) : (
-                <View style={styles.viewArea}><Text style={styles.viewAreaPlaceholder}>Select Camera or Upload to begin</Text></View>
-              )}
-              {/* Native utility row: the web has no Crop/Enhance/Barcode/OCR
-                  buttons in preview (auto-scan + drag-OCR + in-cropper controls),
-                  so native keeps those actions here, below the preview. */}
-              {Platform.OS !== 'web' && !!currentImage && !cameraActive && !cropMode && !nativeCropVisible && !isPdfItem ? (
-                <View style={styles.utilityRow}>
-                  <TouchableOpacity style={styles.utilBtn} onPress={onPressCrop}><Text style={styles.utilBtnText}>Crop</Text></TouchableOpacity>
-                  <TouchableOpacity style={[styles.utilBtn, enhancePanelVisible && styles.utilBtnActive]} onPress={() => setEnhancePanelVisible((v) => !v)}><Text style={styles.utilBtnText}>Enhance</Text></TouchableOpacity>
-                  <TouchableOpacity style={styles.utilBtn} onPress={runOCR}><Text style={styles.utilBtnText}>OCR</Text></TouchableOpacity>
-                </View>
-              ) : null}
-              {/* Native enhance controls — web parity: the web renders the
-                  enhancement controls BELOW the image area (inside the cropper
-                  wrapper), not under the top strip. */}
-              {Platform.OS !== 'web' && !!currentImage && !cameraActive && !cropMode && !nativeCropVisible && !isPdfItem && enhancePanelVisible ? (
-                <View style={styles.enhanceSliderPanel}>
-                  <View style={styles.nativeEnhanceButtons}>
-                    <TouchableOpacity style={styles.nativeEnhanceBtn} onPress={autoEnhance}><Text style={styles.nativeEnhanceText}>Auto</Text></TouchableOpacity>
-                    <TouchableOpacity style={[styles.nativeEnhanceBtn, enhancements.greyscale && styles.nativeEnhanceBtnActive]} onPress={toggleGreyscale}><Text style={styles.nativeEnhanceText}>Greyscale</Text></TouchableOpacity>
-                    <TouchableOpacity style={[styles.nativeEnhanceBtn, enhancements.bw && styles.nativeEnhanceBtnActive]} onPress={toggleBlackWhite}><Text style={styles.nativeEnhanceText}>B&amp;W Doc</Text></TouchableOpacity>
-                    <TouchableOpacity style={[styles.nativeEnhanceBtn, enhancements.sharpen && styles.nativeEnhanceBtnActive]} onPress={toggleSharpen}><Text style={styles.nativeEnhanceText}>Sharpen</Text></TouchableOpacity>
-                    <TouchableOpacity style={styles.nativeEnhanceBtn} onPress={resetEnhancements}><Text style={styles.nativeEnhanceText}>Reset</Text></TouchableOpacity>
-                  </View>
-                  <View style={styles.enhanceSliderRow}>
-                    <Text style={styles.enhanceSliderLabel}>Brightness ({Number(enhancements.brightness) > 0 ? `+${enhancements.brightness}` : Number(enhancements.brightness) || 0})</Text>
-                    <TouchableOpacity style={styles.stepBtn} onPress={() => setEnhancementValue('brightness', Math.max(-50, (Number(enhancements.brightness) || 0) - 10))}><Text style={styles.stepBtnText}>-10</Text></TouchableOpacity>
-                    <TouchableOpacity style={styles.stepBtn} onPress={() => setEnhancementValue('brightness', Math.min(50, (Number(enhancements.brightness) || 0) + 10))}><Text style={styles.stepBtnText}>+10</Text></TouchableOpacity>
-                  </View>
-                  <View style={styles.enhanceSliderRow}>
-                    <Text style={styles.enhanceSliderLabel}>Contrast ({Number(enhancements.contrast) > 0 ? `+${enhancements.contrast}` : Number(enhancements.contrast) || 0})</Text>
-                    <TouchableOpacity style={styles.stepBtn} onPress={() => setEnhancementValue('contrast', Math.max(-50, (Number(enhancements.contrast) || 0) - 10))}><Text style={styles.stepBtnText}>-10</Text></TouchableOpacity>
-                    <TouchableOpacity style={styles.stepBtn} onPress={() => setEnhancementValue('contrast', Math.min(50, (Number(enhancements.contrast) || 0) + 10))}><Text style={styles.stepBtnText}>+10</Text></TouchableOpacity>
-                  </View>
-                </View>
-              ) : null}
-              {Platform.OS === 'web' ? React.createElement('img', { ref: webImageRef, src: currentImage || '', style: { display: 'none' } }) : null}
-              {Platform.OS !== 'web' && currentImage && !isPdfItem ? (
-                <View ref={nativeProcessingRef} pointerEvents="none" style={[styles.nativeProcessingStage, { width: nativeProcessingSize.width, height: nativeProcessingSize.height }]}>
-                  {/* Same filtered render as the visible preview so the captured
-                      upload bytes match what the user sees (view-shot bake). */}
-                  <FilterImage source={{ uri: currentImage }} style={styles.nativeProcessingImage} resizeMode="contain" filters={nativeFilters} />
-                </View>
-              ) : null}
 
-              {/* Web #status-bar parity: grey rounded bar below the view area */}
-              <View style={[styles.statusBar, statusError && styles.statusBarError]}><Text style={[styles.statusBarText, statusError && styles.statusBarErrorText]}>{status}</Text></View>
-              {isCompactMobile && !modalMode ? renderOrderPane(true) : null}
-              {/* Web #dynamic-input-area parity: placeholder until an order is selected */}
-              {!selectedOrder ? <View style={styles.dynamicInputBox}><Text style={styles.placeholder}>Select an order from the list to begin.</Text></View> : null}
-              {isCompactMobile ? renderPickupCards() : renderPickupTable()}
-              {isCompactMobile ? renderDataCards() : renderDataTable()}
-              {isCompactMobile ? renderExistingCards() : renderExistingTable()}
-            </>
-          )}
+          <View style={styles.content}>
+            {imageQueue.length > 0 ? (
+              <View style={styles.scrollerWrap}>
+                <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.scrollerContent}>
+                  {imageQueue.map((image, index) => {
+                    const isItemPdf = String(image || '').startsWith('data:application/pdf') || String(image || '').toLowerCase().endsWith('.pdf');
+                    return (
+                      <TouchableOpacity key={`${index}-${String(image).slice(-12)}`} onPress={() => selectImageAt(index)}>
+                        {isItemPdf ? (
+                          <View style={[styles.scrollerImg, index === imageIndex && styles.scrollerImgActive, { alignItems: 'center', justifyContent: 'center', backgroundColor: '#fee2e2' }]}>
+                            <Text style={{ fontSize: 10, fontWeight: '900', color: '#b91c1c' }}>PDF</Text>
+                          </View>
+                        ) : (
+                          <Image source={{ uri: image }} style={[styles.scrollerImg, index === imageIndex && styles.scrollerImgActive]} />
+                        )}
+                      </TouchableOpacity>
+                    );
+                  })}
+                </ScrollView>
+              </View>
+            ) : null}
+
+            {Platform.OS === 'web' && cropMode ? renderWebCropper() : cameraActive ? (
+              <View style={[styles.viewArea, styles.cameraViewArea]}>
+                {Platform.OS === 'web'
+                  ? React.createElement('video', { ref: webVideoRef, autoPlay: true, playsInline: true, onClick: captureWebFrame, style: { width: '100%', height: '100%', objectFit: 'cover' } })
+                  : <CameraView ref={nativeCameraRef} style={styles.nativeCamera} facing="back" mode="picture" onCameraReady={() => setNativeCameraReady(true)} />}
+                <View style={styles.cameraOverlayControls}>
+                  <Text style={styles.cameraOverlayText}>Tap the feed or Capture · {imageQueue.length} captured</Text>
+                  {Platform.OS !== 'web' ? <TouchableOpacity style={styles.inlineCaptureBtn} onPress={captureNativeFrame}><Text style={styles.inlineCaptureText}>Capture photo</Text></TouchableOpacity> : null}
+                </View>
+              </View>
+            ) : currentImage ? (
+              <View ref={webPreviewRef} style={[styles.viewArea, { position: 'relative' }]}>
+                <TouchableOpacity style={styles.viewAreaFill} onPress={() => setPreviewVisible(true)}>
+                  {isPdfItem ? (
+                    <View style={styles.pdfPreview}><Text style={styles.pdfBadge}>PDF</Text><Text style={styles.pdfPreviewText}>PDF document ready for upload</Text></View>
+                  ) : Platform.OS !== 'web' ? (
+                    <FilterImage source={{ uri: currentImage }} style={[styles.viewImage, { transform: [{ rotate: `${rotation}deg` }] }]} resizeMode="contain" filters={nativeFilters} />
+                  ) : (
+                    <Image source={{ uri: currentImage }} style={[styles.viewImage, { transform: [{ rotate: `${rotation}deg` }] }]} resizeMode="contain" />
+                  )}
+                </TouchableOpacity>
+                {Platform.OS === 'web' ? React.createElement('canvas', { ref: webSelectionCanvasRef, style: { position: 'absolute', top: 0, left: 0, zIndex: 10, display: 'none' } }) : null}
+                <Text style={styles.viewAreaHint}>{imageQueue.length} file(s) · Tap to preview{Platform.OS === 'web' ? ' · Drag to OCR' : ''}</Text>
+              </View>
+            ) : (
+              <View style={styles.viewArea}><Text style={styles.viewAreaPlaceholder}>Select Camera or Upload to begin</Text></View>
+            )}
+
+            {Platform.OS !== 'web' && !!currentImage && !cameraActive && !cropMode && !nativeCropVisible && !isPdfItem ? (
+              <View style={styles.utilityRow}>
+                <Button variant="secondary" size="sm" label="Crop" onPress={() => openNativeCrop(currentImage)} />
+                <Button variant={enhancePanelVisible ? 'primary' : 'secondary'} size="sm" label="Enhance" onPress={() => setEnhancePanelVisible((v) => !v)} />
+                <Button variant="secondary" size="sm" icon="scan" glyph label="Scan" onPress={() => scanBarcode()} />
+                <Button variant="secondary" size="sm" label="OCR" onPress={runOCR} />
+              </View>
+            ) : null}
+
+            {Platform.OS !== 'web' && !!currentImage && !cameraActive && !cropMode && !nativeCropVisible && !isPdfItem && enhancePanelVisible ? (
+              <View style={styles.enhanceSliderPanel}>
+                <View style={styles.nativeEnhanceButtons}>
+                  <TouchableOpacity style={styles.nativeEnhanceBtn} onPress={autoEnhance}><Text style={styles.nativeEnhanceText}>Auto</Text></TouchableOpacity>
+                  <TouchableOpacity style={[styles.nativeEnhanceBtn, enhancements.greyscale && styles.nativeEnhanceBtnActive]} onPress={toggleGreyscale}><Text style={styles.nativeEnhanceText}>Greyscale</Text></TouchableOpacity>
+                  <TouchableOpacity style={[styles.nativeEnhanceBtn, enhancements.bw && styles.nativeEnhanceBtnActive]} onPress={toggleBlackWhite}><Text style={styles.nativeEnhanceText}>B&amp;W Doc</Text></TouchableOpacity>
+                  <TouchableOpacity style={[styles.nativeEnhanceBtn, enhancements.sharpen && styles.nativeEnhanceBtnActive]} onPress={toggleSharpen}><Text style={styles.nativeEnhanceText}>Sharpen</Text></TouchableOpacity>
+                  <TouchableOpacity style={styles.nativeEnhanceBtn} onPress={resetEnhancements}><Text style={styles.nativeEnhanceText}>Reset</Text></TouchableOpacity>
+                </View>
+                <View style={styles.enhanceSliderRow}>
+                  <Text style={styles.enhanceSliderLabel}>Brightness ({Number(enhancements.brightness) || 0})</Text>
+                  <TouchableOpacity style={styles.stepBtn} onPress={() => setEnhancementValue('brightness', Math.max(-50, (Number(enhancements.brightness) || 0) - 10))}><Text style={styles.stepBtnText}>-10</Text></TouchableOpacity>
+                  <TouchableOpacity style={styles.stepBtn} onPress={() => setEnhancementValue('brightness', Math.min(50, (Number(enhancements.brightness) || 0) + 10))}><Text style={styles.stepBtnText}>+10</Text></TouchableOpacity>
+                </View>
+                <View style={styles.enhanceSliderRow}>
+                  <Text style={styles.enhanceSliderLabel}>Contrast ({Number(enhancements.contrast) || 0})</Text>
+                  <TouchableOpacity style={styles.stepBtn} onPress={() => setEnhancementValue('contrast', Math.max(-50, (Number(enhancements.contrast) || 0) - 10))}><Text style={styles.stepBtnText}>-10</Text></TouchableOpacity>
+                  <TouchableOpacity style={styles.stepBtn} onPress={() => setEnhancementValue('contrast', Math.min(50, (Number(enhancements.contrast) || 0) + 10))}><Text style={styles.stepBtnText}>+10</Text></TouchableOpacity>
+                </View>
+              </View>
+            ) : null}
+
+            {Platform.OS === 'web' ? React.createElement('img', { ref: webImageRef, src: currentImage || '', style: { display: 'none' } }) : null}
+            {Platform.OS !== 'web' && currentImage && !isPdfItem ? (
+              <View ref={nativeProcessingRef} pointerEvents="none" style={[styles.nativeProcessingStage, { width: nativeProcessingSize.width, height: nativeProcessingSize.height }]}>
+                <FilterImage source={{ uri: currentImage }} style={styles.nativeProcessingImage} resizeMode="contain" filters={nativeFilters} />
+              </View>
+            ) : null}
+
+            <View style={[styles.statusBar, statusError && styles.statusBarError]}>
+              <Text style={[styles.statusBarText, statusError && styles.statusBarErrorText]}>{status}</Text>
+            </View>
+          </View>
+          </Tray>
+
+            {isCompactMobile && !modalMode ? renderOrderPane(true) : null}
+
+            {!selectedOrder ? (
+              <View style={styles.dynamicInputBox}><Text style={styles.placeholder}>Select an order from the list...</Text></View>
+            ) : null}
+            {isCompactMobile ? renderPickupCards() : renderPickupTable()}
+            {isCompactMobile ? renderDataCards() : renderDataTable()}
+            {selectedOrder && existingUploads.length > 0 ? (
+              <View style={{ marginTop: 18 }}>
+                <PackagingsPane
+                  title="Existing Uploads"
+                  products={[]}
+                  boxes={[]}
+                  uploads={existingUploads}
+                  onDownloadUpload={(up) => downloadUploadNative(resolveUploadUri(up.FILE_URL || up.url, apiBase, token), `${up.UPLOAD_TYPE || 'Upload'}_${selectedOrder?.AWB_NUMBER || selectedOrder?.REFERENCE}`)}
+                  onShareUpload={(up) => shareUploadNative(resolveUploadUri(up.FILE_URL || up.url, apiBase, token), `${up.UPLOAD_TYPE || 'Upload'} - ${selectedOrder?.AWB_NUMBER || selectedOrder?.REFERENCE}`)}
+                  onDeleteUpload={(ROLE_LEVELS[role] || 0) >= ROLE_LEVELS.MANAGER ? deleteExistingUpload : undefined}
+                  resolveUrl={(url) => resolveUploadUri(url, apiBase, token)}
+                />
+              </View>
+            ) : null}
+          </View>
         </ScrollView>
         {!modalMode && !isCompactMobile ? renderOrderPane(false) : null}
       </View>
-      <Modal visible={previewVisible} transparent animationType="fade" onRequestClose={() => setPreviewVisible(false)}><View style={styles.modal}><TouchableOpacity onPress={() => setPreviewVisible(false)}><Text style={styles.close}>✕ Close</Text></TouchableOpacity>{currentImage?.startsWith('data:application/pdf') ? <View style={styles.pdfLargePreview}><Text style={styles.pdfBadge}>PDF</Text><Text style={styles.pdfPreviewText}>The original PDF will be sent with this upload.</Text></View> : currentImage ? (Platform.OS !== 'web' ? <FilterImage source={{ uri: currentImage }} style={styles.largePreview} resizeMode="contain" filters={nativeFilters} /> : <Image source={{ uri: currentImage }} style={styles.largePreview} resizeMode="contain" />) : null}</View></Modal>
-      <UploadViewer visible={!!existingViewer} uri={existingViewer?.uri} title={existingViewer?.title} isPdf={existingViewer?.isPdf} onClose={() => setExistingViewer(null)} />
 
-      {/* ── Native live barcode/QR scanner (expo-camera) ── */}
+      {previewVisible ? (
+      <Modal visible={previewVisible} transparent animationType="fade" onRequestClose={() => setPreviewVisible(false)}>
+        <View style={styles.modal}>
+          <TouchableOpacity onPress={() => setPreviewVisible(false)}><Text style={styles.close}>✕ Close</Text></TouchableOpacity>
+          {isPdfItem ? (
+            <View style={styles.pdfLargePreview}><Text style={styles.pdfBadge}>PDF</Text><Text style={styles.pdfPreviewText}>The original PDF will be sent with this upload.</Text></View>
+          ) : currentImage ? (
+            Platform.OS !== 'web'
+              ? <FilterImage source={{ uri: currentImage }} style={styles.largePreview} resizeMode="contain" filters={nativeFilters} />
+              : <Image source={{ uri: currentImage }} style={styles.largePreview} resizeMode="contain" />
+          ) : null}
+        </View>
+      </Modal>
+      ) : null}
+
+      <UploadViewer visible={!!existingViewer} uri={existingViewer?.uri} title={existingViewer?.title} isPdf={existingViewer?.isPdf} onClose={() => setExistingViewer(null)} />
+      {nativeCameraActive && Platform.OS !== 'web' ? renderNativeCameraModal() : null}
+      {nativeCropVisible && Platform.OS !== 'web' ? renderNativeCropModal() : null}
+
+      {nativeScanVisible ? (
       <Modal visible={nativeScanVisible} animationType="slide" onRequestClose={() => setNativeScanVisible(false)}>
         <View style={styles.scanModal}>
           <View style={styles.scanHeader}>
@@ -2167,88 +2314,109 @@ export default function UploaderScreen({
             barcodeScannerSettings={{ barcodeTypes: NATIVE_BARCODE_TYPES }}
             onBarcodeScanned={scanPaused ? undefined : onNativeBarcode}
           />
-          <Text style={styles.scanHint}>Point the camera at a barcode or QR code. It auto-detects and fills the selected task row, matches an order, or filters the list.</Text>
+          <Text style={styles.scanHint}>Point the camera at a barcode or QR code. It fills the selected task row, matches an order, or filters the list.</Text>
         </View>
       </Modal>
+      ) : null}
       {otpGate.gate}
-
-    </View>
+    </KeyboardAvoidingView>
   );
 }
 
 const styles = StyleSheet.create({
+  container: { flex: 1, backgroundColor: '#f8fafc' },
+  body: { flex: 1, flexDirection: 'row' },
+  bodyMobile: { flexDirection: 'column' },
+  bodyModal: { flexDirection: 'column' },
+  workPane: { flex: 1 },
+  workContent: { paddingBottom: 32 },
+  content: { padding: 12 },
   pageHeader: { padding: 14, backgroundColor: '#fff', borderBottomWidth: 1, borderBottomColor: '#e2e8f0', position: 'relative' },
-  pageTitleBlock: { alignItems: 'center', marginBottom: 6 },
-  pageTitle: { fontSize: 24, fontWeight: '900', letterSpacing: 0.5, textAlign: 'center' },
-  pageTitleBar: { width: 46, height: 3, borderRadius: 2, marginTop: 8 },
-  pageSubtitle: { fontSize: 12, color: '#64748b', marginBottom: 6, textAlign: 'center' },
   headerClose: { position: 'absolute', top: 14, right: 14, width: 34, height: 34, borderRadius: 17, backgroundColor: '#fee2e2', alignItems: 'center', justifyContent: 'center' },
-  controlsStrip: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'center', alignItems: 'center', gap: 10, padding: 8, backgroundColor: '#e9ecef', borderBottomWidth: 1, borderBottomColor: '#cbd5e1' },
+  headerCloseText: { color: '#b91c1c', fontSize: 16, fontWeight: '800' },
+
+  // Web #notify-options-strip
+  notifyStrip: { flexDirection: 'row', flexWrap: 'nowrap', alignItems: 'center', justifyContent: 'space-between', gap: 4, borderWidth: 1, borderColor: '#e2e8f0', borderRadius: 8, paddingVertical: 7, paddingHorizontal: 6, backgroundColor: '#f8fafc', marginBottom: 8 },
+  notifyItem: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 4, flexShrink: 1 },
+  notifyBox: { width: 14, height: 14, borderWidth: 1, borderColor: '#94a3b8', borderRadius: 3, backgroundColor: '#fff', alignItems: 'center', justifyContent: 'center' },
+  notifyBoxOn: { backgroundColor: '#2563eb', borderColor: '#2563eb' },
+  notifyBoxTextOn: { color: '#fff', fontSize: 10, fontWeight: '900', lineHeight: 13 },
+  notifyLabel: { color: '#334155', fontSize: 11, fontWeight: '700' },
+
+  // Web #main-controls-strip
+  controlsStrip: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'center', alignItems: 'center', gap: 10, paddingVertical: 8, paddingHorizontal: 2, backgroundColor: 'transparent' },
   typeStrip: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, alignItems: 'center', justifyContent: 'center' },
   buttonGroup: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, alignItems: 'center', justifyContent: 'center' },
   stripSeparator: { width: 1, height: 28, backgroundColor: '#ced4da' },
-  typeBtn: { borderWidth: 2, borderColor: '#1e3a5f', backgroundColor: '#fff', borderRadius: 6, paddingHorizontal: 14, paddingVertical: 8 },
-  typeBtnActive: { backgroundColor: '#1e3a5f' },
-  typeBtnText: { color: '#1e3a5f', fontSize: 14, fontWeight: '600' },
+  typeBtn: { borderWidth: 1, borderColor: '#ccc', backgroundColor: '#fff', borderRadius: 4, paddingHorizontal: 14, paddingVertical: 8 },
+  typeBtnActive: { backgroundColor: '#1e3a5f', borderColor: '#1e3a5f' },
+  typeBtnText: { color: '#333', fontSize: 13, fontWeight: '600' },
   typeBtnTextActive: { color: '#fff' },
-  actionBtn: { borderWidth: 2, borderColor: '#9C2007', backgroundColor: '#fff', borderRadius: 6, paddingHorizontal: 14, paddingVertical: 8 },
-  actionBtnText: { color: '#9C2007', fontSize: 14, fontWeight: '600' },
-  dangerBtn: { borderWidth: 2, borderColor: '#1e3a5f', backgroundColor: 'transparent', borderRadius: 6, paddingHorizontal: 14, paddingVertical: 8 },
-  dangerBtnActive: { backgroundColor: '#1e3a5f' },
-  dangerBtnText: { color: '#1e3a5f', fontSize: 14, fontWeight: '600' },
+  actionBtn: { borderWidth: 1, borderColor: '#cbd5e1', backgroundColor: '#fff', borderRadius: 4, paddingHorizontal: 14, paddingVertical: 8 },
+  actionBtnText: { color: '#0f172a', fontSize: 13, fontWeight: '600' },
+  doneBtn: { backgroundColor: '#16a34a', borderColor: '#16a34a' },
+  doneBtnText: { color: '#fff', fontWeight: '800' },
+  dangerBtn: { borderWidth: 1, borderColor: '#dc3545', backgroundColor: '#fff', borderRadius: 4, paddingHorizontal: 14, paddingVertical: 8 },
+  dangerBtnActive: { backgroundColor: '#1e3a5f', borderColor: '#1e3a5f' },
+  dangerBtnText: { color: '#dc3545', fontSize: 13, fontWeight: '600' },
   dangerBtnTextActive: { color: '#fff' },
-  primaryBtn: { borderWidth: 2, borderColor: '#9C2007', backgroundColor: '#fff', borderRadius: 6, paddingHorizontal: 18, paddingVertical: 8 },
-  primaryBtnText: { color: '#9C2007', fontSize: 14, fontWeight: '700' },
-  controlsStripMobile: { gap: 4, padding: 6 }, controlsStripWebMobile: { position: 'sticky', top: 0, zIndex: 20 },
-  typeButton: { borderWidth: 1, borderColor: '#94a3b8', borderRadius: 7, paddingHorizontal: 9, paddingVertical: 7, backgroundColor: '#fff' }, compactButton: { paddingHorizontal: 7, paddingVertical: 5, borderRadius: 5 }, typeButtonActive: { backgroundColor: COLORS.primary, borderColor: COLORS.primary }, typeText: { fontSize: 11, fontWeight: '800', color: '#334155' }, typeTextActive: { color: '#fff' },
-  actionButton: { borderRadius: 7, paddingHorizontal: 10, paddingVertical: 7, backgroundColor: '#1e3a5f' }, actionText: { color: '#fff', fontSize: 11, fontWeight: '800' }, locked: { backgroundColor: '#15803d' }, cancelButton: { borderRadius: 7, paddingHorizontal: 10, paddingVertical: 7, backgroundColor: '#fee2e2' }, cancelText: { color: '#b91c1c', fontSize: 11, fontWeight: '800' },
-  enhancementInputGroup: { flexDirection: 'row', alignItems: 'center', gap: 3, backgroundColor: '#fff', borderRadius: 7, paddingHorizontal: 5 }, compactEnhancementInputGroup: { paddingHorizontal: 3, borderRadius: 5 }, enhancementLabel: { color: '#334155', fontSize: 10, fontWeight: '900' }, enhancementInput: { width: 34, height: 28, paddingHorizontal: 3, paddingVertical: 2, color: '#0f172a', fontSize: 10, textAlign: 'center' },
-  status: { paddingHorizontal: 12, paddingVertical: 7, color: '#475569', fontSize: 11, fontWeight: '700', backgroundColor: '#fff' }, statusError: { color: '#b91c1c', backgroundColor: '#fef2f2' },  body: { flex: 1, flexDirection: 'row' }, bodyMobile: { flexDirection: 'column' }, bodyModal: { flexDirection: 'column' },  orderPane: { width: '20%', minWidth: 0, borderLeftWidth: 1, borderLeftColor: '#e2e8f0', backgroundColor: '#f7fafc', padding: 10 },  orderPaneMobile: { width: '100%', minWidth: 0, maxHeight: 360, borderLeftWidth: 0, borderBottomWidth: 1, borderBottomColor: '#e2e8f0', padding: 8, marginTop: 10, borderRadius: 8, overflow: 'hidden' },
-  orderPaneCollapsed: { maxHeight: 56, height: 56, paddingBottom: 6 },
-  mobileOrderHeader: { minHeight: 42, flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingHorizontal: 8, paddingVertical: 5 },
-  mobileOrderTitle: { color: '#0f172a', fontSize: 12, fontWeight: '900' },
-  mobileOrderSummary: { color: '#64748b', fontSize: 10, marginTop: 2 },
-  mobileOrderChevron: { color: COLORS.primary, fontSize: 22, fontWeight: '900', paddingHorizontal: 8 }, workPane: { flex: 1 }, workContent: { padding: 12, paddingBottom: 32 }, search: { borderWidth: 1, borderColor: '#cbd5e1', borderRadius: 8, paddingHorizontal: 10, paddingVertical: 8, fontSize: 12, backgroundColor: '#f8fafc' }, listSummary: { color: '#64748b', fontSize: 10, fontWeight: '700', marginVertical: 8 },  orderList: { flex: 1 }, orderItem: { padding: 10, borderWidth: 1, borderColor: '#e2e8f0', borderRadius: 8, marginBottom: 7, backgroundColor: '#fff' }, orderSelected: { borderColor: COLORS.primary, backgroundColor: '#eff6ff' }, orderAwb: { color: '#0f172a', fontWeight: '900', fontSize: 12 }, orderParties: { color: '#334155', fontSize: 11, fontWeight: '700', marginTop: 3 }, orderMeta: { color: '#64748b', fontSize: 10, marginTop: 3 }, loadMore: { padding: 10, alignItems: 'center' }, loadMoreText: { color: COLORS.primary, fontSize: 11, fontWeight: '800' }, emptyText: { color: '#94a3b8', fontSize: 12, padding: 12, textAlign: 'center' },
-  selectedCard: { backgroundColor: '#fff', borderRadius: 10, padding: 12, borderWidth: 1, borderColor: '#bfdbfe', marginBottom: 10 }, pdfPreview: { alignItems: 'center', justifyContent: 'center', minHeight: 190 }, pdfPreviewMobile: { minHeight: 0, flex: 1, width: '100%' }, pdfLargePreview: { alignItems: 'center', justifyContent: 'center', flex: 1 }, pdfBadge: { backgroundColor: '#dc2626', color: '#fff', fontSize: 22, fontWeight: '900', paddingHorizontal: 16, paddingVertical: 8, borderRadius: 8 }, pdfPreviewText: { color: '#cbd5e1', fontSize: 12, fontWeight: '700', marginTop: 10, textAlign: 'center' },
-  stagedHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }, stagedHeaderActions: { flexDirection: 'row', gap: 10 },
- selectedTitle: { color: '#1e3a8a', fontSize: 14, fontWeight: '900' }, selectedMeta: { color: '#64748b', fontSize: 11, marginTop: 4 }, previewCard: { backgroundColor: '#0f172a', minHeight: 200, borderRadius: 10, alignItems: 'center', justifyContent: 'center', padding: 8 },  previewCardMobile: { minHeight: 0, aspectRatio: 1, width: '100%', borderRadius: 4, padding: 5, position: 'relative' }, preview: { width: '100%', height: 250 },  previewMobile: { flex: 1, width: '100%', height: '100%', aspectRatio: undefined }, previewHint: { color: '#cbd5e1', fontSize: 10, marginTop: 4 }, previewHintMobile: { position: 'absolute', bottom: 5, left: 0, right: 0, textAlign: 'center', marginTop: 0 }, previewEmpty: { minHeight: 180, borderRadius: 10, borderWidth: 1, borderStyle: 'dashed', borderColor: '#94a3b8', alignItems: 'center', justifyContent: 'center', backgroundColor: '#fff' }, previewEmptyMobile: { minHeight: 0, aspectRatio: 1, width: '100%', borderRadius: 4, marginBottom: 8 }, previewEmptyText: { color: '#64748b', fontSize: 12 }, thumbs: { marginVertical: 8 }, thumb: { width: 56, height: 56, marginRight: 6, borderRadius: 5, borderWidth: 2, borderColor: 'transparent' }, thumbActive: { borderColor: COLORS.primary },
-  dynamicInputMobile: { width: '100%', marginTop: 5, borderWidth: 1, borderColor: '#e2e8f0', borderRadius: 4, backgroundColor: '#fafafa', padding: 6 }, taskHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginTop: 8, marginBottom: 6 }, sectionTitle: { color: '#0f172a', fontSize: 14, fontWeight: '900' }, link: { color: COLORS.primary, fontSize: 11, fontWeight: '800' }, taskCard: { backgroundColor: '#fff', borderRadius: 9, borderWidth: 1, borderColor: '#e2e8f0', padding: 10, marginBottom: 8 }, taskHeading: { flexDirection: 'row', justifyContent: 'space-between' }, taskType: { color: '#0369a1', fontSize: 12, fontWeight: '900' }, taskRef: { color: '#64748b', fontSize: 10 }, taskHint: { color: '#64748b', fontSize: 10, marginVertical: 5 }, field: { borderWidth: 1, borderColor: '#cbd5e1', borderRadius: 7, paddingHorizontal: 9, paddingVertical: 7, marginTop: 6, fontSize: 12, backgroundColor: '#f8fafc' }, kycOptions: { gap: 6, paddingVertical: 7 }, optionChip: { borderWidth: 1, borderColor: '#cbd5e1', borderRadius: 6, paddingHorizontal: 7, paddingVertical: 5 }, optionChipActive: { backgroundColor: COLORS.primary, borderColor: COLORS.primary }, optionText: { fontSize: 9, color: '#475569', fontWeight: '700' }, optionTextActive: { color: '#fff' }, pickButton: { marginTop: 8, backgroundColor: '#16a34a', borderRadius: 7, paddingVertical: 8, alignItems: 'center' }, pickButtonText: { color: '#fff', fontSize: 11, fontWeight: '900' }, disabled: { opacity: 0.45 }, emptyTask: { color: '#94a3b8', padding: 10 }, existingBox: { backgroundColor: '#fff', borderWidth: 1, borderColor: '#cbd5e1', borderRadius: 8, marginBottom: 8, padding: 8 }, existingRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingVertical: 7, borderBottomWidth: 1, borderBottomColor: '#f1f5f9' }, existingInfo: { flex: 1, paddingRight: 8 }, existingType: { color: '#334155', fontSize: 10, fontWeight: '900' }, existingDetail: { color: '#64748b', fontSize: 9, marginTop: 2 }, existingActions: { flexDirection: 'row', gap: 5 }, existingAction: { borderWidth: 1, borderColor: '#93c5fd', borderRadius: 5, paddingHorizontal: 7, paddingVertical: 4 }, existingDelete: { borderColor: '#fca5a5' }, existingActionText: { color: '#0369a1', fontSize: 9, fontWeight: '900' },  stagedBox: { backgroundColor: '#ecfdf5', borderWidth: 1, borderColor: '#86efac', borderRadius: 9, padding: 10, marginTop: 8 }, stagedRow: { paddingVertical: 6, borderBottomWidth: 1, borderBottomColor: '#bbf7d0' }, stagedSuccess: { backgroundColor: '#d4edda' }, stagedFailure: { backgroundColor: '#f8d7da' }, stagedMain: { color: '#166534', fontSize: 11, fontWeight: '900' }, stagedSub: { color: '#4d7c0f', fontSize: 10, marginTop: 2 }, completeTask: { color: '#15803d', fontWeight: '900', padding: 14, textAlign: 'center' }, submitButton: { backgroundColor: COLORS.primary, borderRadius: 7, paddingVertical: 10, alignItems: 'center', marginTop: 9 }, submitText: { color: '#fff', fontWeight: '900', fontSize: 12 }, placeholder: { color: '#94a3b8', textAlign: 'center', padding: 30 },  modal: { flex: 1, backgroundColor: 'rgba(2,6,23,.9)', padding: 18, justifyContent: 'center' }, close: { color: '#fff', fontSize: 14, fontWeight: '800', alignSelf: 'flex-end', marginBottom: 10 }, largePreview: { width: '100%', height: '80%' },
+  primaryBtn: { borderWidth: 1, borderColor: '#1e3a5f', backgroundColor: '#1e3a5f', borderRadius: 4, paddingHorizontal: 16, paddingVertical: 8 },
+  primaryBtnText: { color: '#fff', fontSize: 13, fontWeight: '700' },
 
-  modalCloseButton: { alignSelf: 'flex-end', paddingHorizontal: 10, paddingVertical: 6, marginRight: 8, marginTop: 4, borderRadius: 7, backgroundColor: '#fee2e2' }, modalCloseText: { color: '#b91c1c', fontSize: 11, fontWeight: '900' },
-  previewCardFill: { flex: 1, width: '100%', alignItems: 'center', justifyContent: 'center' },
+  // Right panel (.right-panel)
+  orderPane: { width: '20%', minWidth: 0, borderLeftWidth: 1, borderLeftColor: '#e2e8f0', backgroundColor: '#f7fafc', padding: 10 },
+  orderPaneMobile: { width: '100%', minWidth: 0, borderLeftWidth: 0, borderWidth: 1.5, borderColor: '#8b5cf6', backgroundColor: '#ffffff', padding: 12, marginTop: 12, marginBottom: 4, borderRadius: 14, elevation: 2 },
+  orderPaneCollapsed: { paddingVertical: 8 },
+  mobileOrderHeader: { minHeight: 42, flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingHorizontal: 4, paddingVertical: 4 },
+  mobileOrderTitle: { color: '#0f172a', fontSize: 13, fontWeight: '900' },
+  mobileOrderSummary: { color: '#64748b', fontSize: 11, fontWeight: '600', marginTop: 2 },
+  mobileOrderChevron: { color: '#1e3a8a', fontSize: 22, fontWeight: '900', paddingHorizontal: 8 },
+  search: { borderWidth: 1, borderColor: '#cbd5e1', borderRadius: 8, paddingHorizontal: 10, paddingVertical: 8, fontSize: 12, backgroundColor: '#fff', color: '#0f172a' },
+  listSummary: { color: '#64748b', fontSize: 10, fontWeight: '700', marginBottom: 8 },
+  orderList: { flex: 1 },
+  orderListMobile: { flexGrow: 0 },
+  orderItem: { paddingVertical: 7, paddingHorizontal: 4, borderBottomWidth: 1, borderBottomColor: '#eee', borderRadius: 4, marginBottom: 2 },
+  orderSelected: { backgroundColor: '#c7d2fe' },
+  orderAwb: { color: '#4338ca', fontWeight: '900', fontSize: 12 },
+  orderParties: { color: '#6b7280', fontSize: 11, marginTop: 2 },
+  orderMeta: { color: '#374151', fontSize: 10, marginTop: 2 },
+  loadMore: { padding: 8, alignItems: 'center', borderWidth: 1, borderColor: '#c7d2fe', backgroundColor: '#eef2ff', borderRadius: 6, marginVertical: 8 },
+  loadMoreText: { color: '#4f46e5', fontSize: 11, fontWeight: '800' },
+  emptyText: { color: '#94a3b8', fontSize: 12, padding: 12, textAlign: 'center' },
 
-  // Web cropper modal
-  inlineWebCropper: { width: '100%', paddingVertical: 10, backgroundColor: '#fff' },
-  webCropOverlay: { flex: 1, backgroundColor: 'rgba(2, 6, 23, 0.82)', padding: 10, justifyContent: 'center' },
-  webCropCard: { width: '100%', maxWidth: 860, alignSelf: 'center', backgroundColor: '#f0f0f0', borderRadius: 10, padding: 10, borderWidth: 2, borderStyle: 'dashed', borderColor: '#1E3A8A' },
-  webCropArea: { width: '100%', height: '60vh', backgroundColor: '#0f172a', overflow: 'hidden' },
-  webCropButtons: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, justifyContent: 'center', marginTop: 10 },
-  webEnhanceBox: { marginTop: 10, paddingTop: 10, borderTopWidth: 1, borderTopColor: '#ccc' },
-  webEnhanceRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, justifyContent: 'center' },
-  webSliderRow: { flexDirection: 'row', alignItems: 'center', gap: 10, width: '100%', maxWidth: 280, justifyContent: 'center', marginTop: 10, alignSelf: 'center' },
-  webSliderLabel: { color: '#334155', fontSize: 11, fontWeight: '700', width: 64 },
+  // Image scroller (#image-scroller-container)
+  scrollerWrap: { width: '100%', height: 80, backgroundColor: '#eee', borderWidth: 1, borderColor: '#ddd', borderRadius: 4, padding: 5, marginBottom: 15 },
+  scrollerContent: { alignItems: 'center', gap: 5 },
+  scrollerImg: { width: 70, height: 66, borderRadius: 2, borderWidth: 2, borderColor: 'transparent' },
+  scrollerImgActive: { borderColor: '#1E3A8A' },
 
-  // Native live scanner
-  scanModal: { flex: 1, backgroundColor: '#020617' },
-  scanHeader: { minHeight: 52, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 14, backgroundColor: '#0f172a', borderBottomWidth: 1, borderBottomColor: '#334155' },
-  scanTitle: { color: '#f8fafc', fontSize: 15, fontWeight: '800' },
-  scanClose: { color: '#e2e8f0', fontSize: 13, fontWeight: '700', padding: 4 },
-  scanner: { flex: 1 },
-  scanHint: { color: '#94a3b8', fontSize: 11, textAlign: 'center', padding: 12, lineHeight: 16 },
-  cameraViewArea: { backgroundColor: '#020617' },
-  nativeCamera: { width: '100%', height: '100%' },
-  cameraOverlayControls: { position: 'absolute', left: 0, right: 0, bottom: 0, alignItems: 'center', padding: 10, backgroundColor: 'rgba(2,6,23,0.45)' },
-  cameraOverlayText: { color: '#fff', fontSize: 11, fontWeight: '700', textAlign: 'center', marginBottom: 6 },
-  inlineCaptureBtn: { borderRadius: 20, paddingHorizontal: 18, paddingVertical: 9, backgroundColor: '#9C2007' },
-  inlineCaptureText: { color: '#fff', fontSize: 12, fontWeight: '800' },
+  // #image-view-area (1:1 dashed box)
+  viewArea: { borderWidth: 2, borderStyle: 'dashed', borderColor: '#ccc', backgroundColor: '#f0f0f0', width: '100%', aspectRatio: 1, borderRadius: 4, alignItems: 'center', justifyContent: 'center', overflow: 'hidden' },
+  viewAreaFill: { flex: 1, width: '100%', alignItems: 'center', justifyContent: 'center' },
+  viewImage: { width: '100%', height: '100%' },
+  viewAreaPlaceholder: { color: '#888', fontSize: 14, padding: 20, textAlign: 'center' },
+  viewAreaHint: { position: 'absolute', bottom: 5, left: 0, right: 0, textAlign: 'center', color: '#cbd5e1', fontSize: 10 },
+  pdfPreview: { alignItems: 'center', justifyContent: 'center', minHeight: 190 },
+  pdfLargePreview: { alignItems: 'center', justifyContent: 'center', flex: 1 },
+  pdfBadge: { backgroundColor: '#dc2626', color: '#fff', fontSize: 22, fontWeight: '900', paddingHorizontal: 16, paddingVertical: 8, borderRadius: 8 },
+  pdfPreviewText: { color: '#475569', fontSize: 12, fontWeight: '700', marginTop: 10, textAlign: 'center' },
 
-  // Unified web-mobile tables (all platforms)
+  // #status-bar
+  statusBar: { minHeight: 40, justifyContent: 'center', alignItems: 'center', backgroundColor: '#e9ecef', borderRadius: 4, marginTop: 15, paddingHorizontal: 10, paddingVertical: 6 },
+  statusBarText: { color: '#495057', fontSize: 13, textAlign: 'center' },
+  statusBarError: { backgroundColor: '#fef2f2' },
+  statusBarErrorText: { color: '#dc3545', fontWeight: '700' },
+
+  // #dynamic-input-area
+  dynamicInputBox: { width: '100%', marginTop: 15, borderWidth: 1, borderColor: '#e2e8f0', borderRadius: 4, backgroundColor: '#fafafa', padding: 10 },
+  placeholder: { color: '#888', fontSize: 13, fontStyle: 'italic', textAlign: 'center', padding: 10 },
+
+  // Tables
   tblWrap: { width: '100%', marginTop: 12, borderWidth: 1, borderColor: '#ccc', borderRadius: 4, backgroundColor: '#fff', overflow: 'hidden', maxHeight: 400 },
   pickupTblWrap: { maxHeight: 280 },
   tblHeaderRow: { flexDirection: 'row', backgroundColor: '#f0f0f0', borderBottomWidth: 1, borderBottomColor: '#ccc' },
-  tblTh: { paddingHorizontal: 8, paddingVertical: 8, fontSize: 12, fontWeight: '700', color: '#334155', textAlign: 'left' },
-  tblHidden: { display: 'none' },
-  tblRow: { flexDirection: 'row', alignItems: 'center', borderBottomWidth: 1, borderBottomColor: '#f1f5f9', paddingVertical: 6, minHeight: 40 },
+  tblTh: { paddingHorizontal: 6, paddingVertical: 5, fontSize: 11, fontWeight: '700', color: '#334155', textAlign: 'left' },
+  tblRow: { flexDirection: 'row', alignItems: 'center', borderBottomWidth: 1, borderBottomColor: '#f1f5f9', paddingVertical: 4, minHeight: 34, backgroundColor: '#fff' },
   tblRowSelected: { backgroundColor: '#e0e7ff' },
   tblRowSuccess: { backgroundColor: '#d4edda' },
   tblRowError: { backgroundColor: '#f8d7da' },
@@ -2256,24 +2424,120 @@ const styles = StyleSheet.create({
   tblCellLine: { fontSize: 11, color: '#475569', lineHeight: 15 },
   tblMessage: { padding: 14, textAlign: 'center', color: '#888' },
   tblMessageOk: { color: '#15803d', fontWeight: '700' },
-  tblInput: { borderWidth: 1, borderColor: '#ccc', borderRadius: 4, paddingHorizontal: 8, paddingVertical: 6, fontSize: 12, backgroundColor: '#fff', minWidth: 120 },
+  tblInput: { borderWidth: 1, borderColor: '#ccc', borderRadius: 4, paddingHorizontal: 8, paddingVertical: 6, fontSize: 12, backgroundColor: '#fff', color: '#0f172a', minWidth: 120 },
+  tblInputWrap: { flexDirection: 'row', alignItems: 'center', borderWidth: 1, borderColor: '#ccc', borderRadius: 4, backgroundColor: '#fff', minWidth: 120 },
+  cardInputWrap: { minWidth: 0, height: 40 },
+  tblInputInner: { flex: 1, minWidth: 0, paddingHorizontal: 8, paddingVertical: 6, fontSize: 12, color: '#0f172a' },
+  rowScanBtn: { paddingHorizontal: 8, height: '100%', alignItems: 'center', justifyContent: 'center' },
   kycCell: { gap: 5 },
   kycDropdown: { flex: 1 },
-  pickCellBtn: { backgroundColor: '#fee2e2', borderWidth: 1, borderColor: '#fca5a5', borderRadius: 5, paddingHorizontal: 12, paddingVertical: 7, alignItems: 'center', justifyContent: 'center' },
-  pickCellText: { color: '#b91c1c', fontSize: 11, fontWeight: '800' },
+  pickCellBtn: { backgroundColor: '#fff', borderWidth: 1, borderColor: '#1e3a5f', borderRadius: 5, paddingHorizontal: 12, paddingVertical: 7, alignItems: 'center', justifyContent: 'center' },
+  pickCellText: { color: '#1e3a5f', fontSize: 11, fontWeight: '800' },
   previewCellBtn: { backgroundColor: '#fff', borderWidth: 1, borderColor: '#cbd5e1', borderRadius: 5, paddingHorizontal: 10, paddingVertical: 6, alignItems: 'center' },
   previewCellBtnDanger: { backgroundColor: '#f8d7da', borderColor: '#f5c6cb' },
   previewCellText: { color: '#0369a1', fontSize: 10, fontWeight: '800' },
-  tblActions: { flexDirection: 'row', justifyContent: 'flex-end', gap: 8, padding: 10, borderTopWidth: 1, borderTopColor: '#eee' },
+  tblActions: { flexDirection: 'row', justifyContent: 'flex-end', gap: 8, padding: 10, borderTopWidth: 1, borderTopColor: '#eee', flexWrap: 'wrap' },
   tblDangerBtn: { backgroundColor: '#f8d7da', borderWidth: 1, borderColor: '#f5c6cb', borderRadius: 5, paddingHorizontal: 12, paddingVertical: 8 },
   tblDangerText: { color: '#b91c1c', fontSize: 12, fontWeight: '700' },
   tblPrimaryBtn: { backgroundColor: '#1e3a5f', borderRadius: 5, paddingHorizontal: 16, paddingVertical: 8 },
   tblPrimaryText: { color: '#fff', fontSize: 12, fontWeight: '700' },
+
+  // Existing uploads
   existingSection: { marginTop: 20, borderTopWidth: 2, borderTopColor: '#1E3A8A', paddingTop: 10 },
   existingHeading: { fontSize: 17, fontWeight: '700', color: '#1E3A8A', marginBottom: 8 },
 
-  // Native enhance sliders panel (web brightness/contrast sliders parity)
-  enhanceSliderPanel: { backgroundColor: '#eef2f7', borderBottomWidth: 1, borderBottomColor: '#cbd5e1', paddingHorizontal: 12, paddingVertical: 8 },
+  // Mobile cards (web ≤1023px table-to-card)
+  cardSection: { marginTop: 15 },
+  dataTableBox: { marginTop: 15, borderWidth: 1, borderColor: '#ccc', borderRadius: 4, backgroundColor: '#fff', padding: 10 },
+  card: { backgroundColor: '#f8fafc', borderWidth: 1, borderColor: '#cbd5e1', borderRadius: 12, padding: 12, marginBottom: 10 },
+  pickupCard: { padding: 8, marginBottom: 6, borderRadius: 10 },
+  pickupCardRow: { paddingVertical: 3 },
+  pickupCardLabel: { fontSize: 9.5, marginRight: 8 },
+  pickupCardValue: { fontSize: 12 },
+  cardSelected: { backgroundColor: '#f5f7ff', borderColor: '#818cf8' },
+  cardSuccess: { backgroundColor: '#d4edda' },
+  cardError: { backgroundColor: '#f8d7da' },
+  cardRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingVertical: 6, borderBottomWidth: 1, borderBottomColor: '#f1f5f9' },
+  cardRowLast: { borderBottomWidth: 0 },
+  cardLabel: { color: '#64748b', fontSize: 10, fontWeight: '700', textTransform: 'uppercase', marginRight: 12 },
+  cardValue: { color: '#333', fontSize: 13, flex: 1, textAlign: 'right' },
+  cardValueFlex: { flex: 1 },
+  cardInput: { minWidth: 0, height: 40, paddingVertical: 8 },
+  cardMessage: { color: '#888', fontSize: 13, textAlign: 'center', padding: 16 },
+  cardMessageOk: { color: '#15803d', fontWeight: '700' },
+  cardActions: { flexDirection: 'row', gap: 6 },
+  pickInputRow: { flexDirection: 'row', alignItems: 'flex-start', gap: 6, marginTop: 5 },
+  pickBtnInline: { flex: 1, height: 47, borderWidth: 1.5, borderColor: '#1e3a5f', backgroundColor: '#f8fafc', borderRadius: 14, paddingHorizontal: 8, alignItems: 'center', justifyContent: 'center' },
+  pickBtnFull: { borderWidth: 1, borderColor: '#1e3a5f', backgroundColor: '#f8fafc', borderRadius: 4, paddingVertical: 9, alignItems: 'center', marginTop: 10 },
+  pickBtnFullText: { color: '#1e3a5f', fontSize: 13, fontWeight: '700' },
+  v1Btn: { borderWidth: 1, borderColor: '#ccc', backgroundColor: '#fff', borderRadius: 4, paddingHorizontal: 10, paddingVertical: 5 },
+  v1BtnDanger: { backgroundColor: '#f8d7da', borderColor: '#f5c6cb' },
+  v1BtnText: { color: '#0369a1', fontSize: 12, fontWeight: '500' },
+  tableActions: { width: '100%', marginTop: 15, flexDirection: 'row', flexWrap: 'wrap', gap: 8, justifyContent: 'flex-end' },
+  tableActionsCenter: { justifyContent: 'center' },
+  disabled: { opacity: 0.45 },
+
+  // Web cropper (#inline-cropper-wrapper)
+  inlineWebCropper: { width: '100%', padding: 10, backgroundColor: '#f0f0f0', borderWidth: 2, borderStyle: 'dashed', borderColor: '#1E3A8A' },
+  webCropCard: { width: '100%', backgroundColor: '#f0f0f0' },
+  webCropArea: { width: '100%', height: 420, backgroundColor: '#0f172a', overflow: 'hidden' },
+  webCropButtons: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, justifyContent: 'center', marginTop: 10 },
+  webEnhanceBox: { marginTop: 10, paddingTop: 10, borderTopWidth: 1, borderTopColor: '#ccc' },
+  webEnhanceRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, justifyContent: 'center' },
+  webSliderRow: { flexDirection: 'row', alignItems: 'center', gap: 10, width: '100%', maxWidth: 280, justifyContent: 'center', marginTop: 10, alignSelf: 'center' },
+  webSliderLabel: { color: '#334155', fontSize: 11, fontWeight: '700', width: 64 },
+  actionButton: { borderRadius: 4, paddingHorizontal: 12, paddingVertical: 7, backgroundColor: '#1e3a5f' },
+  actionText: { color: '#fff', fontSize: 12, fontWeight: '700' },
+  locked: { backgroundColor: '#15803d' },
+  cancelButton: { borderRadius: 4, paddingHorizontal: 12, paddingVertical: 7, backgroundColor: '#fff', borderWidth: 1, borderColor: '#dc3545' },
+  cancelText: { color: '#dc3545', fontSize: 12, fontWeight: '700' },
+
+  // Native cropper
+  cropModalWrap: { flex: 1, backgroundColor: '#0f172a', paddingTop: 40, paddingHorizontal: 12, paddingBottom: 16 },
+  cropModalStage: { flex: 1, backgroundColor: '#0f172a', borderRadius: 6, overflow: 'hidden' },
+  inlineCropperWrap: { width: '100%', backgroundColor: '#f0f0f0', borderRadius: 6, padding: 8, borderWidth: 2, borderStyle: 'dashed', borderColor: '#1E3A8A', marginBottom: 10 },
+  cropStage: { width: '100%', aspectRatio: 1, backgroundColor: '#0f172a', borderRadius: 4, overflow: 'hidden', position: 'relative' },
+  cropImage: { width: '100%', height: '100%' },
+  cropMask: { position: 'absolute', backgroundColor: 'rgba(2,6,23,0.55)' },
+  cropBox: { position: 'absolute', borderWidth: 1.5, borderColor: '#fff', backgroundColor: 'transparent' },
+  cropHandle: { position: 'absolute', width: 22, height: 22, borderWidth: 2, borderColor: '#fff', backgroundColor: '#1e3a5f' },
+  cropHandleTL: { top: -2, left: -2 },
+  cropHandleTR: { top: -2, right: -2 },
+  cropHandleBL: { bottom: -2, left: -2 },
+  cropHandleBR: { bottom: -2, right: -2 },
+  cropTouchOverlay: { backgroundColor: 'rgba(0,0,0,0.001)', zIndex: 20 },
+  cropButtonsInline: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, justifyContent: 'center', marginTop: 10 },
+
+  // Camera
+  fullCameraWrap: { flex: 1, backgroundColor: '#000' },
+  fullCameraTop: { position: 'absolute', top: 0, left: 0, right: 0, paddingTop: 42, paddingHorizontal: 14, flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', zIndex: 10 },
+  fullCameraPill: { backgroundColor: 'rgba(15,23,42,0.72)', paddingHorizontal: 12, paddingVertical: 8, borderRadius: 20, borderWidth: 1, borderColor: 'rgba(255,255,255,0.2)' },
+  fullCameraCenterPill: { backgroundColor: 'rgba(15,23,42,0.58)', paddingHorizontal: 12, paddingVertical: 6, borderRadius: 16 },
+  fullCameraPillText: { color: '#fff', fontSize: 12, fontWeight: '700' },
+  fullCameraBottom: { position: 'absolute', left: 0, right: 0, bottom: 0, paddingTop: 12, paddingBottom: 28, paddingHorizontal: 16, backgroundColor: 'rgba(2,6,23,0.62)', alignItems: 'center', zIndex: 10 },
+  fullCameraThumbs: { gap: 8, paddingBottom: 12 },
+  fullCameraThumb: { width: 46, height: 46, borderRadius: 6, borderWidth: 1.5, borderColor: '#fff' },
+  fullCameraHint: { color: '#cbd5e1', fontSize: 12, fontWeight: '600', marginBottom: 12 },
+  fullCameraActions: { width: '100%', flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+  shutterOuter: { width: 72, height: 72, borderRadius: 36, borderWidth: 4, borderColor: '#fff', alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(255,255,255,0.18)' },
+  shutterInner: { width: 56, height: 56, borderRadius: 28, backgroundColor: '#fff' },
+  fullCameraDoneBtn: { minWidth: 84, paddingHorizontal: 14, paddingVertical: 10, borderRadius: 22, backgroundColor: '#16a34a', alignItems: 'center' },
+  fullCameraDoneText: { color: '#fff', fontSize: 13, fontWeight: '800' },
+  cameraViewArea: { backgroundColor: '#020617' },
+  nativeCamera: { width: '100%', height: '100%' },
+  cameraOverlayControls: { position: 'absolute', left: 0, right: 0, bottom: 0, alignItems: 'center', padding: 10, backgroundColor: 'rgba(2,6,23,0.45)' },
+  cameraOverlayText: { color: '#fff', fontSize: 11, fontWeight: '700', textAlign: 'center', marginBottom: 6 },
+  inlineCaptureBtn: { borderRadius: 20, paddingHorizontal: 18, paddingVertical: 9, backgroundColor: '#9C2007' },
+  inlineCaptureText: { color: '#fff', fontSize: 12, fontWeight: '800' },
+  nativeProcessingStage: { position: 'absolute', left: -10000, top: 0, backgroundColor: '#fff', overflow: 'hidden' },
+  nativeProcessingImage: { width: '100%', height: '100%' },
+
+  // Native utilities / enhancement panel
+  utilityRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, justifyContent: 'center', marginTop: 10 },
+  utilBtn: { borderWidth: 1, borderColor: '#ccc', backgroundColor: '#fff', borderRadius: 4, paddingHorizontal: 12, paddingVertical: 6 },
+  utilBtnActive: { backgroundColor: '#e0e7ff', borderColor: '#c7d2fe' },
+  utilBtnText: { color: '#333', fontSize: 12, fontWeight: '500' },
+  enhanceSliderPanel: { backgroundColor: '#eef2f7', borderWidth: 1, borderColor: '#cbd5e1', borderRadius: 6, paddingHorizontal: 12, paddingVertical: 8, marginTop: 10 },
   nativeEnhanceButtons: { flexDirection: 'row', flexWrap: 'wrap', gap: 6, justifyContent: 'center', marginBottom: 6 },
   nativeEnhanceBtn: { borderWidth: 1, borderColor: '#1e3a5f', borderRadius: 5, backgroundColor: '#fff', paddingHorizontal: 9, paddingVertical: 6 },
   nativeEnhanceBtnActive: { backgroundColor: '#d4edda' },
@@ -2283,86 +2547,16 @@ const styles = StyleSheet.create({
   stepBtn: { backgroundColor: '#1e3a5f', borderRadius: 4, paddingHorizontal: 12, paddingVertical: 6, marginHorizontal: 4 },
   stepBtnText: { color: '#ffffff', fontSize: 11, fontWeight: '700' },
 
-  // KYC type picker modal
-  kycPickerOverlay: { flex: 1, backgroundColor: 'rgba(2,6,23,0.55)', justifyContent: 'center', padding: 24 },
-  kycPickerCard: { backgroundColor: '#fff', borderRadius: 12, padding: 16, maxHeight: '78%' },
-  kycPickerTitle: { fontSize: 16, fontWeight: '900', color: '#0f172a', marginBottom: 10 },
-  kycPickerGroup: { fontSize: 12, fontWeight: '800', color: '#1e3a8a', textTransform: 'uppercase', marginTop: 8, marginBottom: 4 },
-  kycPickerOption: { paddingVertical: 10, paddingHorizontal: 8, borderRadius: 6, borderBottomWidth: 1, borderBottomColor: '#f1f5f9' },
-  kycPickerOptionActive: { backgroundColor: '#e0e7ff' },
-  kycPickerOptionText: { fontSize: 13, color: '#334155' },
-  kycPickerOptionTextActive: { color: '#1e3a8a', fontWeight: '800' },
-  kycPickerCancel: { marginTop: 12, paddingVertical: 10, alignItems: 'center', borderWidth: 1, borderColor: '#e2e8f0', borderRadius: 8 },
-  kycPickerCancelText: { color: '#475569', fontSize: 13, fontWeight: '800' },
-
-  // Web view area (uploader.html #image-view-area: square dashed box)
-  viewArea: { borderWidth: 2, borderStyle: 'dashed', borderColor: '#ccc', backgroundColor: '#f0f0f0', width: '100%', aspectRatio: 1, borderRadius: 4, alignItems: 'center', justifyContent: 'center', overflow: 'hidden' },
-  nativeProcessingStage: { position: 'absolute', left: -10000, top: 0, backgroundColor: '#fff', overflow: 'hidden' },
-  nativeProcessingImage: { width: '100%', height: '100%' },
-  viewAreaFill: { flex: 1, width: '100%', alignItems: 'center', justifyContent: 'center' },
-  viewImage: { width: '100%', height: '100%' },
-  viewAreaPlaceholder: { color: '#888', fontSize: 14, padding: 20, textAlign: 'center' },
-  viewAreaHint: { position: 'absolute', bottom: 5, left: 0, right: 0, textAlign: 'center', color: '#cbd5e1', fontSize: 10 },
-  // Web image scroller (80px strip of 70px thumbs)
-  scrollerWrap: { width: '100%', height: 80, backgroundColor: '#eee', borderWidth: 1, borderColor: '#ddd', borderRadius: 4, padding: 5, marginBottom: 15 },
-  scrollerContent: { alignItems: 'center', gap: 5 },
-  scrollerImg: { width: 70, height: 66, borderRadius: 2, borderWidth: 2, borderColor: 'transparent' },
-  scrollerImgActive: { borderColor: '#1E3A8A' },
-  // Web #status-bar (grey rounded bar)
-  statusBar: { minHeight: 40, justifyContent: 'center', alignItems: 'center', backgroundColor: '#e9ecef', borderRadius: 4, marginTop: 15, paddingHorizontal: 10, paddingVertical: 6 },
-  statusBarText: { color: '#495057', fontSize: 13, textAlign: 'center' },
-  statusBarError: { backgroundColor: '#fef2f2' },
-  statusBarErrorText: { color: '#dc3545', fontWeight: '700' },
-  // Utility row (Crop / Enhance / Barcode / OCR) — kept out of the strip to
-  // match the web strip exactly (web does these inside the cropper/preview)
-  utilityRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, justifyContent: 'center', marginTop: 10 },
-  utilBtn: { borderWidth: 1, borderColor: '#ccc', backgroundColor: '#fff', borderRadius: 4, paddingHorizontal: 12, paddingVertical: 6 },
-  utilBtnSmall: { paddingHorizontal: 9, paddingVertical: 5 },
-  utilBtnText: { color: '#333', fontSize: 12, fontWeight: '500' },
-  utilBtnActive: { backgroundColor: '#e0e7ff', borderColor: '#c7d2fe' },
-  // Web-mobile table-to-card (uploader.html ≤1023px). The cards keep living
-  // inside the web's bordered boxes (#dynamic-input-area / .data-table-container).
-  cardSection: { marginTop: 15 },
-  dynamicInputBox: { marginTop: 15, borderWidth: 1, borderColor: '#e2e8f0', borderRadius: 4, backgroundColor: '#fafafa', padding: 10 },
-  dataTableBox: { marginTop: 15, borderWidth: 1, borderColor: '#ccc', borderRadius: 4, backgroundColor: '#fff', padding: 10 },
-  cardRowLast: { borderBottomWidth: 0 },
-  cardInput: { fontSize: 14 },
-  card: { backgroundColor: '#fff', borderWidth: 1, borderColor: '#e2e8f0', borderRadius: 8, padding: 12, marginBottom: 16, shadowColor: '#000', shadowOpacity: 0.05, shadowRadius: 4, shadowOffset: { width: 0, height: 2 }, elevation: 2 },
-  cardSelected: { backgroundColor: '#e0e7ff' },
-  cardSuccess: { backgroundColor: '#d4edda' },
-  cardError: { backgroundColor: '#f8d7da' },
-  cardRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingVertical: 8, borderBottomWidth: 1, borderBottomColor: '#eee', borderStyle: 'dashed' },
-  cardLabel: { color: '#333', fontSize: 11, fontWeight: '600', textTransform: 'uppercase', marginRight: 12 },
-  cardValue: { color: '#333', fontSize: 13, flex: 1, textAlign: 'right' },
-  cardValueStatic: { flex: 0 },
-  cardValueFlex: { flex: 1 },
-  cardMessage: { color: '#888', fontSize: 13, textAlign: 'center', padding: 16 },
-  cardMessageOk: { color: '#15803d', fontWeight: '700' },
-  cardActions: { flexDirection: 'row', gap: 6 },
-  pickBtnFull: { borderWidth: 2, borderColor: '#1e3a5f', backgroundColor: 'transparent', borderRadius: 6, paddingVertical: 10, alignItems: 'center', marginTop: 10 },
-  pickBtnFullText: { color: '#1e3a5f', fontSize: 14, fontWeight: '700' },
-  v1Btn: { borderWidth: 1, borderColor: '#ccc', backgroundColor: '#fff', borderRadius: 4, paddingHorizontal: 10, paddingVertical: 5 },
-  v1BtnDanger: { backgroundColor: '#f8d7da', borderColor: '#f5c6cb' },
-  v1BtnText: { color: '#0369a1', fontSize: 12, fontWeight: '500' },
-  tableActions: { width: '100%', marginTop: 15, flexDirection: 'row', flexWrap: 'wrap', gap: 8, justifyContent: 'flex-end' },
-  tableActionsCenter: { justifyContent: 'center' },
-
-  // Native crop modal
-  cropOverlay: { flex: 1, backgroundColor: 'rgba(2,6,23,0.82)', justifyContent: 'center', padding: 12 },
-  cropCard: { backgroundColor: '#fff', borderRadius: 10, padding: 10 },
-  cropHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingBottom: 8 },
-  cropTitle: { fontSize: 15, fontWeight: '800', color: '#0f172a' },
-  cropHeaderClose: { color: '#64748b', fontSize: 16, fontWeight: '800', padding: 4 },
-  cropStage: { width: '100%', aspectRatio: 1, backgroundColor: '#0f172a', borderRadius: 4, overflow: 'hidden', position: 'relative' },
-  cropImage: { width: '100%', height: '100%' },
-  cropMask: { position: 'absolute', backgroundColor: 'rgba(2,6,23,0.55)' },
-  cropBox: { position: 'absolute', borderWidth: 1.5, borderColor: '#fff', backgroundColor: 'transparent' },
-  cropHandle: { position: 'absolute', width: 22, height: 22, borderWidth: 2, borderColor: '#fff', backgroundColor: '#1e3a5f' },
-  cropHandleTL: { top: -2, left: -2, borderTopLeftRadius: 4 },
-  cropHandleTR: { top: -2, right: -2, borderTopRightRadius: 4 },
-  cropHandleBL: { bottom: -2, left: -2, borderBottomLeftRadius: 4 },
-  cropHandleBR: { bottom: -2, right: -2, borderBottomRightRadius: 4 },
-  cropButtons: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, justifyContent: 'center', marginTop: 10 },
-  cropButtonsInline: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, justifyContent: 'center', marginTop: 10, width: '100%' },
-  inlineCropperWrap: { width: '100%', backgroundColor: '#ffffff', borderRadius: 6, padding: 6, borderWidth: 1, borderColor: '#e2e8f0', marginBottom: 10 },
+  // Modals
+  modal: { flex: 1, backgroundColor: 'rgba(2,6,23,0.9)', padding: 16, justifyContent: 'center' },
+  close: { color: '#fff', fontSize: 14, fontWeight: '800', alignSelf: 'flex-end', padding: 8 },
+  largePreview: { width: '100%', height: '80%' },
+  scanModal: { flex: 1, backgroundColor: '#020617' },
+  scanHeader: { minHeight: 52, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 14, backgroundColor: '#0f172a', borderBottomWidth: 1, borderBottomColor: '#334155' },
+  scanTitle: { color: '#f8fafc', fontSize: 15, fontWeight: '800' },
+  scanClose: { color: '#e2e8f0', fontSize: 13, fontWeight: '700', padding: 4 },
+  scanner: { flex: 1 },
+  scanHint: { color: '#94a3b8', fontSize: 11, textAlign: 'center', padding: 12, lineHeight: 16 },
 });
+
+export default React.memo(UploaderScreen);

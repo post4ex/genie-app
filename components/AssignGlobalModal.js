@@ -99,18 +99,22 @@ export default function AssignGlobalModal({
     setRatesError('');
     setRates([]);
     try {
+      const isImport = String(order.BOOKING_TYPE || '').trim().toUpperCase() === 'IMPORT';
+      const foreignParty = isImport ? cnor : cnee;
+      const indianParty = isImport ? cnee : cnor;
       const res = await fetch(`${apiBase}/api/intl/get-rates`, {
         method: 'POST',
         headers: authHeaders,
         body: JSON.stringify({
-          origin_pincode: cnor.PINCODE || order.ORIGIN_PINCODE || '248001',
-          destination_pincode: cnee.PINCODE || order.DEST_PINCODE || '0000',
-          country_code: cnee.ZONE || order.ZONE || '',
-          country_name: cnee.COUNTRY || '',
-          city: cnee.CITY || order.DEST_CITY || '',
-          state: cnee.CODE_STATE || cnee.STATE || '',
-          state_name: cnee.STATE || '',
+          origin_pincode: indianParty.PINCODE || (isImport ? order.DEST_PINCODE : order.ORIGIN_PINCODE) || '248001',
+          destination_pincode: foreignParty.PINCODE || (isImport ? order.ORIGIN_PINCODE : order.DEST_PINCODE) || '0000',
+          country_code: foreignParty.ZONE || (isImport ? order.ORIGIN_COUNTRY_CODE : order.DEST_COUNTRY_CODE) || order.ZONE || '',
+          country_name: foreignParty.COUNTRY || (isImport ? order.ORIGIN_COUNTRY : order.DEST_COUNTRY) || '',
+          city: foreignParty.CITY || (isImport ? order.ORIGIN_CITY : order.DEST_CITY) || '',
+          state: foreignParty.CODE_STATE || foreignParty.STATE || '',
+          state_name: foreignParty.STATE || '',
           shipment_type: shipType || '1',
+          booking_type: isImport ? '2' : '1',
           boxes: (boxes || []).map((b) => ({
             actualWeight: b.WEIGHT, length: b.LENGTH, breadth: b.BREADTH, height: b.HIGHT,
           })),

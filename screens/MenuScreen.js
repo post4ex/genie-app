@@ -47,7 +47,7 @@ const MENU_SECTIONS = [
       { id: 'pincode',   label: 'Pincode Lookup', desc: '6-digit serviceability map', icon: 'pincode', grad: ['#3b82f6', '#06b6d4'], bg: '#eff6ff', border: '#bfdbfe' },
       { id: 'zipfinder', label: 'ZIP Finder', desc: 'Global country & postal search', icon: 'zipfinder', grad: ['#059669', '#10b981'], bg: '#ecfdf5', border: '#a7f3d0' },
       { id: 'complaint', label: 'Raise Ticket', desc: 'Customer support & issues', icon: 'complaint', grad: ['#ef4444', '#dc2626'], bg: '#fef2f2', border: '#fca5a5' },
-      { id: 'vault',     label: 'The Vault', desc: 'Secure credential & doc storage', icon: 'vault', grad: ['#ca8a04', '#f59e0b'], bg: '#fefce8', border: '#fde047' },
+      { id: 'vault',     label: 'Ledger', desc: 'Accounting & Finance', icon: 'vault', grad: ['#ca8a04', '#f59e0b'], bg: '#fefce8', border: '#fde047' },
     ],
   },
   {
@@ -76,11 +76,12 @@ const MENU_SECTIONS = [
   },
 ];
 
-export default function MenuScreen({
+function MenuScreen({
   user = {},
   onNavigate,
   onTrack,
   onBackHome,
+  isActive = true,
 }) {
   const [searchQuery, setSearchQuery] = useState('');
   const [aboutModalOpen, setAboutModalOpen] = useState(false);
@@ -88,6 +89,7 @@ export default function MenuScreen({
   const roleVal = ROLE_LEVELS[role] || 0;
 
   useEffect(() => {
+    if (!isActive) return undefined;
     const handleBack = () => {
       if (aboutModalOpen) {
         setAboutModalOpen(false);
@@ -101,7 +103,7 @@ export default function MenuScreen({
     };
     const sub = BackHandler.addEventListener('hardwareBackPress', handleBack);
     return () => sub.remove();
-  }, [aboutModalOpen, onBackHome]);
+  }, [isActive, aboutModalOpen, onBackHome]);
 
   const handleTilePress = (item) => {
     if (item.action === 'track') {
@@ -161,7 +163,7 @@ export default function MenuScreen({
         <View style={styles.searchRow}>
           <SearchBar
             placeholder="Search all tools & menus…"
-            hints={['Try Reports…', 'Try The Vault…', 'Try Pincode…', 'Try Masters…']}
+            hints={['Try Reports…', 'Try Ledger…', 'Try Pincode…', 'Try Masters…']}
             value={searchQuery}
             onChangeText={setSearchQuery}
             style={styles.searchInput}
@@ -322,3 +324,5 @@ const styles = StyleSheet.create({
     textAlign: 'center',
   },
 });
+
+export default React.memo(MenuScreen);

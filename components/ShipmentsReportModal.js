@@ -162,16 +162,10 @@ const reportToken = () => {
 
 const safeFilename = (name) => String(name || 'Shipments_Report').replace(/[^a-zA-Z0-9._-]+/g, '_');
 
-function buildCsv(rows, b2b2cMap) {
-  const header = ['AWB', 'Reference', 'Client', 'Consignor', 'Consignee', 'Order Date', 'Status', 'Weight', 'Value', 'COD', 'ToPay', 'Carrier', 'Branch'];
+function buildCsv(rows, columns) {
   const esc = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
-  const lines = rows.map((o) => [
-    o.AWB_NUMBER, o.REFERENCE, o.CODE,
-    b2b2cMap[o.CONSIGNOR]?.NAME || o.CONSIGNOR,
-    b2b2cMap[o.CONSIGNEE]?.NAME || o.CONSIGNEE,
-    fmtDate(o.ORDER_DATE, 'date'), o.__state || '',
-    o.WEIGHT, o.VALUE, o.COD, o.TOPAY, o.CARRIER, o.BRANCH,
-  ].map(esc).join(','));
+  const header = columns.map(c => c.label);
+  const lines = rows.map((o) => columns.map(c => c.val(o)).map(esc).join(','));
   return [header.map(esc).join(','), ...lines].join('\n');
 }
 
@@ -185,6 +179,10 @@ export default function ShipmentsReportModal({
   shipmentsMap = {},
   branchesMap = {},
   carriersMap = {},
+  modesMap = {},
+  canSeeCost = false,
+  token = '',
+  apiBase = '',
 }) {
   const [tile, setTile] = useState(initialTile);
   const [period, setPeriod] = useState('30d');
@@ -193,6 +191,14 @@ export default function ShipmentsReportModal({
   const [branch, setBranch] = useState('');
   const [client, setClient] = useState('');
   const [carrier, setCarrier] = useState('');
+  const [mode, setMode] = useState('');
+  const [destQuery, setDestQuery] = useState('');
+  const [destFocused, setDestFocused] = useState(false);
+  const [minWeight, setMinWeight] = useState('');
+  const [maxWeight, setMaxWeight] = useState('');
+  const [statusFilters, setStatusFilters] = useState([]);
+  const [amountMode, setAmountMode] = useState('total'); // 'total' | 'detailed' | 'hide'
+  const [detailGroups, setDetailGroups] = useState([]);
   const [scope, setScope] = useState('');
   const [generated, setGenerated] = useState(false);
   const [sendWa, setSendWa] = useState(false);
@@ -201,37 +207,109 @@ export default function ShipmentsReportModal({
   const [sendMobile, setSendMobile] = useState('');
   const [sendEmailAddr, setSendEmailAddr] = useState('');
   const [busy, setBusy] = useState('');
+  const [reportNotice, setReportNotice] = useState(null);
   const showToast = useToast();
 
   const scopeOptions = SCOPES[tile] || null;
 
   useEffect(() => {
     if (!visible) return;
-    setTile(initialTile || 'all');
+    const t = initialTile || 'all';
+    setTile(t);
     setGenerated(false);
     setScope('');
+    setMode('');
+    setDestQuery('');
+    setDestFocused(false);
+    setMinWeight('');
+    setMaxWeight('');
+    setStatusFilters([]);
+    setAmountMode('total');
+    setDetailGroups(t === 'overduetat' ? ['tat'] : []);
     setSendWa(false);
     setSendEmail(false);
     setSendFormats(['pdf']);
     setSendMobile('');
     setSendEmailAddr('');
+    setReportNotice(null);
   }, [visible, initialTile]);
 
   useEffect(() => {
     setScope(SCOPES[tile]?.[0]?.value || '');
+    if (tile === 'overduetat') {
+      setDetailGroups(prev => (prev.includes('tat') ? prev : [...prev, 'tat']));
+    }
   }, [tile]);
 
   const stateOf = (o) => normalizeState(shipmentsMap[o?.REFERENCE]?.state || shipmentsMap[o?.REFERENCE]?.STATE || o?.STATE || o?.state || 'pending');
   const hasPod = (ref) => (uploadsMap[ref] || []).some(u => String(u.UPLOAD_TYPE || '').toUpperCase() === 'POD');
 
+  const tileOptions = useMemo(() => REPORT_TILES.map(t => ({ value: t.id, label: t.label })), []);
   const branchOptions = useMemo(() => [{ value: '', label: 'All branches' }, ...[...new Set(orders.map(o => o.BRANCH).filter(Boolean))].sort().map(v => ({ value: v, label: branchesMap[v]?.BRANCH_NAME || branchesMap[v]?.NAME || v }))], [orders, branchesMap]);
   const clientOptions = useMemo(() => [{ value: '', label: 'All clients' }, ...[...new Set(orders.map(o => o.CODE).filter(Boolean))].sort().map(v => ({ value: v, label: v }))], [orders]);
   const carrierOptions = useMemo(() => [{ value: '', label: 'All carriers' }, ...[...new Set(orders.map(o => o.CARRIER).filter(Boolean))].sort().map(v => ({ value: v, label: carriersMap[v]?.COMPANY_NAME || carriersMap[v] || v }))], [orders, carriersMap]);
+  const modeOptions = useMemo(() => {
+    const vals = [...new Set(orders.map(o => o.MODE).filter(Boolean))].sort();
+    return [{ value: '', label: 'All modes' }, ...vals.map(v => {
+      const m = modesMap?.[v];
+      const lbl = (typeof m === 'string' ? m : (m?.MODE || m?.NAME)) || v;
+      return { value: v, label: lbl };
+    })];
+  }, [orders, modesMap]);
+
+  const destOptions = useMemo(() => {
+    const seen = new Set();
+    const opts = [];
+    const addOpt = (val, badge, display, extraSearch = '') => {
+      const v = String(val || '').trim();
+      if (!v) return;
+      const k = `${badge}:${v.toUpperCase()}`;
+      if (seen.has(k)) return;
+      seen.add(k);
+      opts.push({
+        value: v,
+        badge,
+        display: display || v,
+        search: `${v} ${display || ''} ${extraSearch}`.toLowerCase(),
+      });
+    };
+    for (const o of orders) {
+      const cnee = b2b2cMap[o?.CONSIGNEE] || {};
+      const city = String(o?.DEST_CITY || cnee.CITY || '').trim();
+      const pin = String(o?.DEST_PINCODE || cnee.PINCODE || '').trim();
+      const st = String(cnee.STATE || '').trim();
+      const zone = String(o?.ZONE || cnee.ZONE || '').trim().toUpperCase();
+      if (city) addOpt(city, 'CITY', [city, st, zone].filter(Boolean).join(' · '), pin);
+      if (pin && pin !== '0000') addOpt(pin, 'PIN', [pin, city, st, zone].filter(Boolean).join(' · '));
+      if (st) addOpt(st, 'STATE', st, `${city} ${zone}`);
+      if (zone) addOpt(zone, 'ZONE', `Zone ${zone}`, `${city} ${st}`);
+    }
+    const rank = { ZONE: 0, STATE: 1, CITY: 2, PIN: 3 };
+    opts.sort((a, b) => (rank[a.badge] - rank[b.badge]) || a.value.localeCompare(b.value));
+    return opts;
+  }, [orders, b2b2cMap]);
+
+  const destSuggestions = useMemo(() => {
+    if (!destFocused) return [];
+    const q = destQuery.trim().toLowerCase();
+    return (q ? destOptions.filter(o => o.search.includes(q)) : destOptions).slice(0, 12);
+  }, [destFocused, destQuery, destOptions]);
+
+  const toggleStatusFilter = (key) => {
+    setStatusFilters(prev => (prev.includes(key) ? prev.filter(x => x !== key) : [...prev, key]));
+  };
+  const toggleDetailGroup = (key) => {
+    setDetailGroups(prev => (prev.includes(key) ? prev.filter(x => x !== key) : [...prev, key]));
+  };
 
   const report = useMemo(() => {
     if (!generated) return null;
     const { startMs, endMs } = periodRange(period, start, end);
     const rows = [];
+
+    const fDest = destQuery.trim().toLowerCase();
+    const wMin = minWeight.trim() !== '' ? parseFloat(minWeight) : null;
+    const wMax = maxWeight.trim() !== '' ? parseFloat(maxWeight) : null;
 
     for (const o of orders) {
       const ms = orderMs(o);
@@ -239,9 +317,29 @@ export default function ShipmentsReportModal({
       if (branch && String(o.BRANCH ?? '') !== branch) continue;
       if (client && String(o.CODE ?? '') !== client) continue;
       if (carrier && String(o.CARRIER ?? '') !== carrier) continue;
+      if (mode && String(o.MODE ?? '') !== mode) continue;
+      if (fDest) {
+        const cneeObj = b2b2cMap[o.CONSIGNEE] || {};
+        const destHay = [
+          o.DEST_CITY, o.DEST_PINCODE, o.DEST_COUNTRY, o.ZONE,
+          cneeObj.CITY, cneeObj.STATE, cneeObj.COUNTRY, cneeObj.PINCODE,
+        ].filter(Boolean).join(' ').toLowerCase();
+        if (!destHay.includes(fDest)) continue;
+      }
+      const billWt = parseFloat(o.CHG_WT || o.WEIGHT || 0);
+      if (wMin !== null && !isNaN(wMin) && billWt < wMin) continue;
+      if (wMax !== null && !isNaN(wMax) && billWt > wMax) continue;
 
       const state = stateOf(o);
       const del = isDelivered(state);
+      if (statusFilters.length) {
+        const isUnassigned = (!String(o.AWB_NUMBER || '').trim() || !String(o.CARRIER || '').trim()) && !del;
+        const bucket = isUnassigned ? 'unassigned'
+          : del ? 'delivered'
+          : (state === 'booked' || state === 'outfordelivery' || state === 'exception') ? state
+          : 'intransit';
+        if (!statusFilters.includes(bucket)) continue;
+      }
       const weight = parseFloat(o.WEIGHT || 0);
       const value = parseFloat(o.VALUE || 0);
       const cod = parseFloat(o.COD || 0);
@@ -323,11 +421,92 @@ export default function ShipmentsReportModal({
       if (isDelivered(o.__state)) acc.delivered++;
       acc.value += parseFloat(o.VALUE || 0);
       acc.cod += parseFloat(o.COD || 0);
+      acc.totalAmt += parseFloat(o.TOTAL || 0);
+      acc.totalWt += parseFloat(o.CHG_WT || o.WEIGHT || 0);
       return acc;
-    }, { total: 0, delivered: 0, value: 0, cod: 0 });
+    }, { total: 0, delivered: 0, value: 0, cod: 0, totalAmt: 0, totalWt: 0 });
 
     return { rows, summary };
-  }, [generated, orders, tile, period, start, end, branch, client, carrier, scope, shipmentsMap, uploadsMap]);
+  }, [generated, orders, tile, period, start, end, branch, client, carrier, mode, destQuery, minWeight, maxWeight, statusFilters, scope, shipmentsMap, uploadsMap, b2b2cMap]);
+
+  const reportColumns = useMemo(() => {
+    const num = (v) => (Number(v) || 0).toFixed(2);
+    const showTatCols = tile === 'overduetat' || detailGroups.includes('tat');
+    const hasRoute = detailGroups.includes('route');
+    const hasCargo = detailGroups.includes('cargo');
+    const hasInvoice = detailGroups.includes('invoice');
+    const hasCost = detailGroups.includes('cost') && canSeeCost;
+    const cols = [
+      { key: 'awb', label: 'AWB', width: 112, val: (o) => o.AWB_NUMBER || '—' },
+      { key: 'ref', label: 'REF', width: 108, val: (o) => o.REFERENCE || '—' },
+      { key: 'date', label: 'DATE', width: 82, val: (o) => fmtDate(o.ORDER_DATE, 'date') || '—' },
+      { key: 'client', label: 'CLIENT', width: 90, val: (o) => o.CODE || '—' },
+      {
+        key: 'carrier',
+        label: 'CARRIER / MODE',
+        width: 120,
+        val: (o) => {
+          const c = carriersMap[o.CARRIER]?.COMPANY_NAME || carriersMap[o.CARRIER] || o.CARRIER || '—';
+          const m = modesMap?.[o.MODE]?.MODE || modesMap?.[o.MODE]?.NAME || (typeof modesMap?.[o.MODE] === 'string' ? modesMap[o.MODE] : o.MODE) || '';
+          return m ? `${c} · ${m}` : c;
+        },
+      },
+    ];
+    if (hasRoute) {
+      cols.push(
+        { key: 'branch', label: 'BRANCH', width: 88, val: (o) => branchesMap[o.BRANCH]?.BRANCH_NAME || branchesMap[o.BRANCH]?.NAME || o.BRANCH || '—' },
+        { key: 'origin', label: 'ORIGIN', width: 96, val: (o) => b2b2cMap[o.CONSIGNOR]?.CITY || '—' },
+        { key: 'consignor', label: 'CONSIGNOR', width: 130, val: (o) => b2b2cMap[o.CONSIGNOR]?.NAME || o.CONSIGNOR || '—' },
+        { key: 'pinzone', label: 'PIN / ZONE', width: 98, val: (o) => [o.DEST_PINCODE || b2b2cMap[o.CONSIGNEE]?.PINCODE, o.ZONE || b2b2cMap[o.CONSIGNEE]?.ZONE].filter(Boolean).join(' · ') || '—' },
+      );
+    }
+    if (hasCargo) {
+      cols.push(
+        { key: 'actwt', label: 'ACT WT', width: 70, right: true, val: (o) => num(o.WEIGHT) },
+        { key: 'declval', label: 'DECL VAL', width: 84, right: true, val: (o) => num(o.VALUE) },
+        { key: 'cod', label: 'COD', width: 76, right: true, val: (o) => num(o.COD) },
+        { key: 'tpfov', label: 'TP / FOV', width: 76, val: (o) => [o.TOPAY === 'Yes' ? 'TP' : '', o.FOV === 'Yes' ? 'FOV' : ''].filter(Boolean).join('/') || '—' },
+      );
+    }
+    if (showTatCols) {
+      cols.push(
+        { key: 'tatdue', label: 'TAT / DUE', width: 96, val: (o) => { const tm = tatMetrics(o, o.__state); return o.TAT ? `${o.TAT}d${tm.dueMs ? ` · ${fmtDate(tm.dueMs, 'date')}` : ''}` : '—'; } },
+        { key: 'delay', label: 'DELAY', width: 64, right: true, val: (o) => { const tm = tatMetrics(o, o.__state); return tm.delayDays > 0 ? `${tm.delayDays}d` : '0d'; } },
+        { key: 'transitdt', label: 'TRANSIT DT', width: 86, val: (o) => (o.TRANSIT_DATE ? fmtDate(o.TRANSIT_DATE, 'date') : '—') },
+      );
+    }
+    cols.push({ key: 'chgwt', label: 'CHG WT', width: 72, right: true, val: (o) => num(o.CHG_WT || o.WEIGHT) });
+    if (amountMode === 'detailed') {
+      cols.push(
+        { key: 'fright', label: 'FREIGHT', width: 78, right: true, val: (o) => num(o.FRIGHT) },
+        { key: 'fuel', label: 'FUEL', width: 70, right: true, val: (o) => num(o.FUEL_CHG) },
+        { key: 'vas', label: 'VAS/OTH', width: 76, right: true, val: (o) => num((parseFloat(o.ODA_CHG || 0) + parseFloat(o.HANDLING_CHG || 0) + parseFloat(o.DOCKET_CHG || 0) + parseFloat(o.OTHER_CHG || 0))) },
+        { key: 'risk', label: 'RISK/COD', width: 78, right: true, val: (o) => num((parseFloat(o.FOV_CHG || 0) + parseFloat(o.COD_CHG || 0) + parseFloat(o.TOPAY_CHG || 0))) },
+        { key: 'taxable', label: 'TAXABLE', width: 82, right: true, val: (o) => num(o.TAXABLE) },
+        { key: 'gst', label: 'GST', width: 72, right: true, val: (o) => num(o.GST) },
+        { key: 'total', label: 'TOTAL', width: 84, right: true, val: (o) => num(o.TOTAL) },
+      );
+    } else if (amountMode !== 'hide') {
+      cols.push({ key: 'amount', label: 'AMOUNT', width: 86, right: true, val: (o) => num(o.TOTAL || o.VALUE) });
+    }
+    if (hasCost) {
+      cols.push(
+        { key: 'bfrt', label: 'BUY FRT', width: 78, right: true, val: (o) => num(o.BUY_FRIGHT) },
+        { key: 'both', label: 'BUY OTH', width: 78, right: true, val: (o) => num(o.BUY_OTHER) },
+        { key: 'bgst', label: 'BUY GST', width: 76, right: true, val: (o) => num(o.BUY_GST) },
+        { key: 'btot', label: 'TOT BUY', width: 82, right: true, val: (o) => num(o.BUY_TOTAL) },
+      );
+    }
+    cols.push({ key: 'status', label: 'STATUS', width: 92, val: (o) => String(o.__state || 'PENDING').toUpperCase() });
+    if (hasInvoice) {
+      cols.push(
+        { key: 'inv', label: 'INVOICE / BATCH', width: 118, val: (o) => [o.INVOICE_NO, o.BATCH_ID].filter(Boolean).join(' · ') || '—' },
+        { key: 'invdt', label: 'INV DT', width: 82, val: (o) => (o.INVOICE_DATE ? fmtDate(o.INVOICE_DATE, 'date') : '—') },
+        { key: 'user', label: 'BOOKED BY', width: 96, val: (o) => o.USER || '—' },
+      );
+    }
+    return cols;
+  }, [tile, amountMode, detailGroups, canSeeCost, branchesMap, carriersMap, modesMap, b2b2cMap]);
 
   const money = (v) => `₹${(Number(v) || 0).toLocaleString('en-IN', { maximumFractionDigits: 2 })}`;
   const tileLabel = (REPORT_TILES.find(t => t.id === tile) || {}).label || 'Report';
@@ -342,6 +521,11 @@ export default function ShipmentsReportModal({
       branch ? `Branch: ${branch}` : null,
       client ? `Client: ${client}` : null,
       carrier ? `Carrier: ${carrier}` : null,
+      mode ? `Mode: ${mode}` : null,
+      destQuery.trim() ? `Dest: ${destQuery.trim()}` : null,
+      minWeight.trim() ? `Min Wt: ${minWeight.trim()}kg` : null,
+      maxWeight.trim() ? `Max Wt: ${maxWeight.trim()}kg` : null,
+      statusFilters.length ? `Status: ${statusFilters.join(', ')}` : null,
     ].filter(Boolean).join(' · ') || 'All Filters';
     const title = `${tileLabel} Report`;
     return {
@@ -350,31 +534,35 @@ export default function ShipmentsReportModal({
       filter_summary: filterSummary,
       filename_base: safeFilename(`${title}_${periodLabel}`),
       is_tat_report: tile === 'overduetat',
-      amount_mode: 'total',
-      detail_groups: tile === 'overduetat' ? ['tat'] : [],
+      amount_mode: amountMode,
+      detail_groups: detailGroups,
       kpis: [
         { label: 'Shipments', value: String(report.summary.total) },
         { label: 'Delivered', value: String(report.summary.delivered) },
-        { label: 'Value', value: money(report.summary.value) },
-        { label: 'COD', value: money(report.summary.cod) },
+        ...(amountMode !== 'hide' ? [
+          { label: 'Value', value: money(report.summary.value) },
+          { label: 'COD', value: money(report.summary.cod) },
+        ] : []),
       ],
       rows: report.rows.map((o) => ({ ...o, _REPORT_STATUS: String(o.__state || '').toUpperCase() })),
       meta: { report: title, period: periodLabel, filters: filterSummary },
     };
-  }, [report, period, scope, scopeOptions, branch, client, carrier, tileLabel, money]);
+  }, [report, period, scope, scopeOptions, branch, client, carrier, mode, destQuery, minWeight, maxWeight, statusFilters, amountMode, detailGroups, tileLabel, money]);
 
   const sendHeaders = () => {
-    const token = reportToken();
-    return { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) };
+    const authToken = token || reportToken();
+    return { 'Content-Type': 'application/json', ...(authToken ? { Authorization: `Bearer ${authToken}` } : {}) };
   };
+  const resolvedApiBase = apiBase || API_BASE;
 
   const saveNativeFile = async (buffer, filename, mime) => {
     const dest = new FSFile(Paths.cache, filename);
     if (dest.exists) dest.delete();
-    dest.writeBytes(new Uint8Array(buffer));
+    await dest.write(new Uint8Array(buffer));
     if (await Sharing.isAvailableAsync()) {
       await Sharing.shareAsync(dest.uri, { mimeType: mime, dialogTitle: filename });
     } else {
+      setReportNotice({ tone: 'success', text: `Saved: ${dest.uri}` });
       showToast({ title: 'Saved', msg: dest.uri, tone: 'success' });
     }
   };
@@ -383,8 +571,9 @@ export default function ShipmentsReportModal({
     if (!reportMeta || busy) return;
     const fmt = EXPORT_FORMATS.find(f => f.value === format) || EXPORT_FORMATS[0];
     setBusy(fmt.value);
+    setReportNotice(null);
     try {
-      const res = await fetch(`${API_BASE}/api/shipments/report/export`, {
+      const res = await fetch(`${resolvedApiBase}/api/shipments/report/export`, {
         method: 'POST',
         headers: sendHeaders(),
         body: JSON.stringify({ ...reportMeta, format: fmt.value, inline: false }),
@@ -409,12 +598,28 @@ export default function ShipmentsReportModal({
       } else {
         await saveNativeFile(await res.arrayBuffer(), filename, fmt.mime);
       }
+      setReportNotice({ tone: 'success', text: `${fmt.label} exported: ${filename}` });
       showToast({ title: `${fmt.label} exported`, msg: filename, tone: 'success' });
     } catch (err) {
       if (fmt.value === 'csv') {
         await downloadCsv();
+        setReportNotice({ tone: 'warn', text: 'CSV exported (local fallback).' });
         showToast({ title: 'CSV exported', msg: 'Local fallback file', tone: 'warning' });
+      } else if (fmt.value === 'json') {
+        const jsonText = JSON.stringify({ meta: reportMeta.meta, kpis: reportMeta.kpis, rows: reportMeta.rows }, null, 2);
+        const name = `${reportMeta.filename_base}.json`;
+        if (Platform.OS === 'web' && typeof document !== 'undefined') {
+          const blob = new Blob([jsonText], { type: 'application/json' });
+          const url = URL.createObjectURL(blob);
+          const a = document.createElement('a');
+          a.href = url; a.download = name; a.click();
+          setTimeout(() => URL.revokeObjectURL(url), 1000);
+        } else {
+          await saveNativeFile(new TextEncoder().encode(jsonText), name, 'application/json');
+        }
+        setReportNotice({ tone: 'warn', text: 'JSON exported (local fallback).' });
       } else {
+        setReportNotice({ tone: 'error', text: `${fmt.label} export failed: ${err.message || 'Server error'}` });
         showToast({ title: `${fmt.label} export failed`, msg: err.message || 'Server error', tone: 'error' });
       }
     } finally {
@@ -436,7 +641,7 @@ export default function ShipmentsReportModal({
     }
     setBusy('send');
     try {
-      const res = await fetch(`${API_BASE}/api/shipments/report/send`, {
+      const res = await fetch(`${resolvedApiBase}/api/shipments/report/send`, {
         method: 'POST',
         headers: sendHeaders(),
         body: JSON.stringify({
@@ -468,7 +673,7 @@ export default function ShipmentsReportModal({
 
   const downloadCsv = async () => {
     if (!report) return;
-    const csv = buildCsv(report.rows, b2b2cMap);
+    const csv = buildCsv(report.rows, reportColumns);
     const name = `${tileLabel.replace(/[^\w]+/g, '-')}-report.csv`;
     if (Platform.OS === 'web' && typeof document !== 'undefined') {
       const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
@@ -477,29 +682,30 @@ export default function ShipmentsReportModal({
       a.href = url; a.download = name; a.click();
       setTimeout(() => URL.revokeObjectURL(url), 1000);
     } else {
-      await Share.share({ message: csv, title: name });
+      const dest = new FSFile(Paths.cache, name);
+      if (dest.exists) dest.delete();
+      await dest.write(csv);
+      if (await Sharing.isAvailableAsync()) {
+        await Sharing.shareAsync(dest.uri, { mimeType: 'text/csv', dialogTitle: name });
+      } else {
+        await Share.share({ message: csv, title: name });
+      }
     }
   };
 
   const printReport = async () => {
     if (!report) return;
-    const rowsHtml = report.rows.slice(0, 500).map(o => `
-      <tr>
-        <td>${o.AWB_NUMBER || '—'}</td>
-        <td>${o.REFERENCE || '—'}</td>
-        <td>${o.CODE || '—'}</td>
-        <td>${fmtDate(o.ORDER_DATE, 'date')}</td>
-        <td>${(o.__state || '').toUpperCase()}</td>
-        <td style="text-align:right">${parseFloat(o.VALUE || 0).toFixed(2)}</td>
-      </tr>`).join('');
-    const html = `<!DOCTYPE html><html><head><meta charset="utf-8"><title>${tileLabel} report</title>
+    const escHtml = (v) => String(v ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+    const headHtml = reportColumns.map(c => `<th${c.right ? ' style="text-align:right"' : ''}>${escHtml(c.label)}</th>`).join('');
+    const rowsHtml = report.rows.slice(0, 500).map(o => `<tr>${reportColumns.map(c => `<td${c.right ? ' style="text-align:right"' : ''}>${escHtml(c.val(o))}</td>`).join('')}</tr>`).join('');
+    const html = `<!DOCTYPE html><html><head><meta charset="utf-8"><title>${escHtml(tileLabel)} report</title>
       <style>body{font-family:Inter,Arial,sans-serif;padding:18px;color:#0f172a}h1{font-size:18px;margin:0 0 2px}
       p.meta{font-size:11px;color:#64748b;margin:0 0 12px}table{border-collapse:collapse;width:100%;font-size:11px}
       th{background:#f1f5f9;text-align:left;padding:6px;border:1px solid #e2e8f0}
       td{padding:5px 6px;border:1px solid #e2e8f0}</style></head><body>
-      <h1>${tileLabel} — Shipments Report</h1>
-      <p class="meta">${report.summary.total} shipments · Delivered ${report.summary.delivered} · Value ${money(report.summary.value)} · COD ${money(report.summary.cod)}</p>
-      <table><thead><tr><th>AWB</th><th>Reference</th><th>Client</th><th>Date</th><th>Status</th><th>Value</th></tr></thead>
+      <h1>${escHtml(tileLabel)} — Shipments Report</h1>
+      <p class="meta">${report.summary.total} shipments · Delivered ${report.summary.delivered}${amountMode !== 'hide' ? ` · Total ${money(report.summary.totalAmt || report.summary.value)} · COD ${money(report.summary.cod)}` : ''}</p>
+      <table><thead><tr>${headHtml}</tr></thead>
       <tbody>${rowsHtml}</tbody></table></body></html>`;
     try {
       if (Platform.OS === 'web') docgen.openDocInNewTab(`${tileLabel} Report`, html);
@@ -524,18 +730,7 @@ export default function ShipmentsReportModal({
           </View>
 
           <ScrollView style={styles.body} contentContainerStyle={styles.bodyContent} keyboardShouldPersistTaps="handled">
-            <Text style={styles.fieldLabel}>REPORT TILE</Text>
-            <View style={styles.tileWrap}>
-              {REPORT_TILES.map(t => (
-                <TouchableOpacity
-                  key={t.id}
-                  style={[styles.tileChip, tile === t.id && styles.tileChipActive]}
-                  onPress={() => setTile(t.id)}
-                >
-                  <Text style={[styles.tileChipText, tile === t.id && styles.tileChipTextActive]}>{t.label}</Text>
-                </TouchableOpacity>
-              ))}
-            </View>
+            <Dropdown label="REPORT TYPE" value={tile} options={tileOptions} onChange={setTile} searchable />
 
             <Dropdown label="PERIOD" value={period} options={PERIODS} onChange={setPeriod} />
             {period === 'custom' ? (
@@ -561,33 +756,192 @@ export default function ShipmentsReportModal({
               <View style={styles.filterCell}><Dropdown label="BRANCH" value={branch} options={branchOptions} onChange={setBranch} searchable /></View>
               <View style={styles.filterCell}><Dropdown label="CLIENT" value={client} options={clientOptions} onChange={setClient} searchable /></View>
             </View>
-            <Dropdown label="CARRIER" value={carrier} options={carrierOptions} onChange={setCarrier} searchable />
+            <View style={styles.filterGrid}>
+              <View style={styles.filterCell}><Dropdown label="CARRIER" value={carrier} options={carrierOptions} onChange={setCarrier} searchable /></View>
+              <View style={styles.filterCell}><Dropdown label="MODE" value={mode} options={modeOptions} onChange={setMode} /></View>
+            </View>
 
-            <Button variant="primary" size="md" icon="chart-bar" label="Generate Report" onPress={() => setGenerated(true)} style={{ marginTop: 14 }} />
+            <View style={[styles.filterGrid, { marginTop: 8 }]}>
+              <View style={{ flex: 1.4 }}>
+                <Text style={styles.fieldLabel}>DESTINATION</Text>
+                <TextInput
+                  style={styles.input}
+                  value={destQuery}
+                  onChangeText={setDestQuery}
+                  onFocus={() => setDestFocused(true)}
+                  onBlur={() => setTimeout(() => setDestFocused(false), 150)}
+                  placeholder="City / Pin / State / Zone"
+                  placeholderTextColor="#94a3b8"
+                />
+              </View>
+              <View style={{ flex: 0.8 }}>
+                <Text style={styles.fieldLabel}>MIN WT (KG)</Text>
+                <TextInput
+                  style={styles.input}
+                  value={minWeight}
+                  onChangeText={setMinWeight}
+                  keyboardType="decimal-pad"
+                  placeholder="0"
+                  placeholderTextColor="#94a3b8"
+                />
+              </View>
+              <View style={{ flex: 0.8 }}>
+                <Text style={styles.fieldLabel}>MAX WT (KG)</Text>
+                <TextInput
+                  style={styles.input}
+                  value={maxWeight}
+                  onChangeText={setMaxWeight}
+                  keyboardType="decimal-pad"
+                  placeholder="Any"
+                  placeholderTextColor="#94a3b8"
+                />
+              </View>
+            </View>
+            {destFocused && destSuggestions.length > 0 ? (
+              <View style={styles.destSuggestBox}>
+                {destSuggestions.map((item) => (
+                  <TouchableOpacity
+                    key={`${item.badge}:${item.value}`}
+                    style={styles.destSuggestRow}
+                    onPress={() => {
+                      setDestQuery(item.value);
+                      setDestFocused(false);
+                    }}
+                  >
+                    <Text style={styles.destSuggestText} numberOfLines={1}>{item.display}</Text>
+                    <View style={styles.destSuggestBadge}>
+                      <Text style={styles.destSuggestBadgeText}>{item.badge}</Text>
+                    </View>
+                  </TouchableOpacity>
+                ))}
+              </View>
+            ) : null}
+
+            {/* Status Filter Checkboxes */}
+            <View style={styles.checkSectionBlue}>
+              <Text style={[styles.checkSectionTitle, { color: '#1e3a8a' }]}>STATUS FILTER (LEAVE UNCHECKED FOR ALL)</Text>
+              <View style={styles.checkGrid}>
+                {[
+                  { key: 'unassigned', label: 'Unassigned' },
+                  { key: 'booked', label: 'Booked' },
+                  { key: 'intransit', label: 'In Transit' },
+                  { key: 'outfordelivery', label: 'OFD' },
+                  { key: 'exception', label: 'Exception' },
+                  { key: 'delivered', label: 'Delivered' },
+                ].map((st) => {
+                  const checked = statusFilters.includes(st.key);
+                  return (
+                    <TouchableOpacity
+                      key={st.key}
+                      style={[styles.checkPill, checked && styles.checkPillBlue]}
+                      onPress={() => toggleStatusFilter(st.key)}
+                      accessibilityRole="checkbox"
+                      accessibilityState={{ checked }}
+                    >
+                      <View style={[styles.checkBox, checked && styles.checkBoxBlue]}>
+                        {checked ? <Text style={styles.checkMark}>✓</Text> : null}
+                      </View>
+                      <Text style={[styles.checkLabel, checked && { color: '#1e3a8a', fontWeight: '800' }]}>{st.label}</Text>
+                    </TouchableOpacity>
+                  );
+                })}
+              </View>
+            </View>
+
+            {/* Amount Display Checkboxes */}
+            <View style={styles.checkSectionNeutral}>
+              <Text style={[styles.checkSectionTitle, { color: '#334155' }]}>AMOUNT DISPLAY</Text>
+              <View style={styles.checkGrid}>
+                <TouchableOpacity
+                  style={[styles.checkPill, amountMode === 'detailed' && styles.checkPillIndigo]}
+                  onPress={() => setAmountMode(prev => (prev === 'detailed' ? 'total' : 'detailed'))}
+                  accessibilityRole="checkbox"
+                  accessibilityState={{ checked: amountMode === 'detailed' }}
+                >
+                  <View style={[styles.checkBox, amountMode === 'detailed' && styles.checkBoxIndigo]}>
+                    {amountMode === 'detailed' ? <Text style={styles.checkMark}>✓</Text> : null}
+                  </View>
+                  <Text style={[styles.checkLabel, amountMode === 'detailed' && { color: '#3730a3', fontWeight: '800' }]}>Detailed Charges &amp; GST</Text>
+                </TouchableOpacity>
+                <TouchableOpacity
+                  style={[styles.checkPill, amountMode === 'hide' && styles.checkPillRose]}
+                  onPress={() => setAmountMode(prev => (prev === 'hide' ? 'total' : 'hide'))}
+                  accessibilityRole="checkbox"
+                  accessibilityState={{ checked: amountMode === 'hide' }}
+                >
+                  <View style={[styles.checkBox, amountMode === 'hide' && styles.checkBoxRose]}>
+                    {amountMode === 'hide' ? <Text style={styles.checkMark}>✓</Text> : null}
+                  </View>
+                  <Text style={[styles.checkLabel, amountMode === 'hide' && { color: '#9f1239', fontWeight: '800' }]}>Hide Amount</Text>
+                </TouchableOpacity>
+              </View>
+            </View>
+
+            {/* Include Detail Groups Checkboxes */}
+            <View style={styles.checkSectionAmber}>
+              <Text style={[styles.checkSectionTitle, { color: '#78350f' }]}>INCLUDE DETAIL GROUPS (OPTIONAL)</Text>
+              <View style={styles.checkGrid}>
+                {[
+                  { key: 'route', label: 'Route & Consignor' },
+                  { key: 'cargo', label: 'Weight, Value & COD/FOV' },
+                  { key: 'tat', label: 'TAT, Due & Transit' },
+                  { key: 'invoice', label: 'Invoice, Batch & User' },
+                  ...(canSeeCost ? [{ key: 'cost', label: 'Buy Cost & GST' }] : []),
+                ].map((grp) => {
+                  const checked = detailGroups.includes(grp.key);
+                  return (
+                    <TouchableOpacity
+                      key={grp.key}
+                      style={[styles.checkPill, checked && styles.checkPillAmber]}
+                      onPress={() => toggleDetailGroup(grp.key)}
+                      accessibilityRole="checkbox"
+                      accessibilityState={{ checked }}
+                    >
+                      <View style={[styles.checkBox, checked && styles.checkBoxAmber]}>
+                        {checked ? <Text style={styles.checkMark}>✓</Text> : null}
+                      </View>
+                      <Text style={[styles.checkLabel, checked && { color: '#78350f', fontWeight: '800' }]}>{grp.label}</Text>
+                    </TouchableOpacity>
+                  );
+                })}
+              </View>
+            </View>
+
+            <Button variant="primary" size="md" icon="chart-bar" label="Generate Report" onPress={() => { setReportNotice(null); setGenerated(true); }} style={{ marginTop: 14 }} />
+
+            {reportNotice ? (
+              <View style={[styles.noticeBanner, reportNotice.tone === 'error' ? styles.noticeError : reportNotice.tone === 'warn' ? styles.noticeWarn : styles.noticeOk]}>
+                <Text style={[styles.noticeText, reportNotice.tone === 'error' && { color: '#991b1b' }]}>{reportNotice.text}</Text>
+              </View>
+            ) : null}
 
             {report ? (
               <View style={styles.resultWrap}>
                 <View style={styles.kpiRow}>
                   <View style={styles.kpi}><Text style={styles.kpiLabel}>ROWS</Text><Text style={styles.kpiValue}>{report.summary.total}</Text></View>
                   <View style={styles.kpi}><Text style={styles.kpiLabel}>DELIVERED</Text><Text style={styles.kpiValue}>{report.summary.delivered}</Text></View>
-                  <View style={styles.kpi}><Text style={styles.kpiLabel}>VALUE</Text><Text style={styles.kpiValue} numberOfLines={1}>{money(report.summary.value)}</Text></View>
-                  <View style={styles.kpi}><Text style={styles.kpiLabel}>COD</Text><Text style={styles.kpiValue} numberOfLines={1}>{money(report.summary.cod)}</Text></View>
+                  <View style={styles.kpi}><Text style={styles.kpiLabel}>CHG WT</Text><Text style={styles.kpiValue} numberOfLines={1}>{report.summary.totalWt.toFixed(1)} kg</Text></View>
+                  {amountMode !== 'hide' ? (
+                    <View style={styles.kpi}><Text style={styles.kpiLabel}>TOTAL</Text><Text style={styles.kpiValue} numberOfLines={1}>{money(report.summary.totalAmt || report.summary.value)}</Text></View>
+                  ) : null}
                 </View>
 
-                <View style={styles.tableHead}>
-                  <Text style={[styles.th, { flex: 1.4 }]}>AWB</Text>
-                  <Text style={[styles.th, { flex: 1.2 }]}>REF</Text>
-                  <Text style={[styles.th, { flex: 0.8 }]}>DATE</Text>
-                  <Text style={[styles.th, { flex: 1, textAlign: 'right' }]}>VALUE</Text>
-                </View>
-                {report.rows.length ? report.rows.slice(0, 300).map((o, i) => (
-                  <View key={o.REFERENCE || i} style={[styles.tr, i % 2 === 1 && styles.trAlt]}>
-                    <Text style={[styles.td, { flex: 1.4 }]} numberOfLines={1}>{o.AWB_NUMBER || '—'}</Text>
-                    <Text style={[styles.td, { flex: 1.2 }]} numberOfLines={1}>{o.REFERENCE || '—'}</Text>
-                    <Text style={[styles.td, { flex: 0.8 }]} numberOfLines={1}>{fmtDate(o.ORDER_DATE, 'date')}</Text>
-                    <Text style={[styles.td, { flex: 1, textAlign: 'right' }]} numberOfLines={1}>{money(o.VALUE)}</Text>
+                <ScrollView horizontal showsHorizontalScrollIndicator style={{ marginTop: 10 }}>
+                  <View>
+                    <View style={styles.tableHead}>
+                      {reportColumns.map((col) => (
+                        <Text key={col.key} style={[styles.th, { width: col.width }, col.right && { textAlign: 'right' }]} numberOfLines={1}>{col.label}</Text>
+                      ))}
+                    </View>
+                    {report.rows.length ? report.rows.slice(0, 300).map((o, i) => (
+                      <View key={o.REFERENCE || i} style={[styles.tr, i % 2 === 1 && styles.trAlt]}>
+                        {reportColumns.map((col) => (
+                          <Text key={col.key} style={[styles.td, { width: col.width }, col.right && { textAlign: 'right' }]} numberOfLines={1}>{col.val(o)}</Text>
+                        ))}
+                      </View>
+                    )) : <Text style={styles.empty}>No shipments match this report.</Text>}
                   </View>
-                )) : <Text style={styles.empty}>No shipments match this report.</Text>}
+                </ScrollView>
                 {report.rows.length > 300 ? (
                   <Text style={styles.note}>Showing the first 300 rows. CSV export contains all {report.summary.total} rows.</Text>
                 ) : null}
@@ -724,6 +1078,28 @@ const styles = StyleSheet.create({
   input: { borderWidth: 1, borderColor: '#cbd5e1', borderRadius: 10, paddingHorizontal: 10, paddingVertical: 9, fontSize: 12, color: '#0f172a', backgroundColor: '#ffffff' },
   filterGrid: { flexDirection: 'row', gap: 10 },
   filterCell: { flex: 1, minWidth: 0 },
+  destSuggestBox: { marginTop: 4, borderRadius: 10, borderWidth: 1, borderColor: '#cbd5e1', backgroundColor: '#ffffff', overflow: 'hidden' },
+  destSuggestRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8, paddingHorizontal: 10, paddingVertical: 8, borderBottomWidth: 1, borderBottomColor: '#f1f5f9' },
+  destSuggestText: { flex: 1, fontSize: 12, fontWeight: '600', color: '#0f172a' },
+  destSuggestBadge: { backgroundColor: '#e2e8f0', borderRadius: 5, paddingHorizontal: 6, paddingVertical: 2 },
+  destSuggestBadgeText: { fontSize: 9.5, fontWeight: '800', color: '#475569' },
+  checkSectionBlue: { marginTop: 12, padding: 10, borderRadius: 12, backgroundColor: '#eff6ff', borderWidth: 1, borderColor: '#bfdbfe' },
+  checkSectionNeutral: { marginTop: 10, padding: 10, borderRadius: 12, backgroundColor: '#f8fafc', borderWidth: 1, borderColor: '#e2e8f0' },
+  checkSectionAmber: { marginTop: 10, padding: 10, borderRadius: 12, backgroundColor: '#fffbeb', borderWidth: 1, borderColor: '#fde68a' },
+  checkSectionTitle: { fontSize: 10, fontWeight: '900', letterSpacing: 0.7, marginBottom: 8 },
+  checkGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+  checkPill: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 9, paddingVertical: 6, borderRadius: 8, borderWidth: 1, borderColor: '#cbd5e1', backgroundColor: '#ffffff' },
+  checkPillBlue: { borderColor: '#3b82f6', backgroundColor: '#dbeafe' },
+  checkPillIndigo: { borderColor: '#6366f1', backgroundColor: '#e0e7ff' },
+  checkPillRose: { borderColor: '#f43f5e', backgroundColor: '#ffe4e6' },
+  checkPillAmber: { borderColor: '#f59e0b', backgroundColor: '#fef3c7' },
+  checkBox: { width: 15, height: 15, borderRadius: 4, borderWidth: 1.5, borderColor: '#94a3b8', alignItems: 'center', justifyContent: 'center', backgroundColor: '#ffffff' },
+  checkBoxBlue: { borderColor: '#2563eb', backgroundColor: '#2563eb' },
+  checkBoxIndigo: { borderColor: '#4f46e5', backgroundColor: '#4f46e5' },
+  checkBoxRose: { borderColor: '#e11d48', backgroundColor: '#e11d48' },
+  checkBoxAmber: { borderColor: '#d97706', backgroundColor: '#d97706' },
+  checkMark: { color: '#ffffff', fontSize: 10, fontWeight: '900', lineHeight: 12 },
+  checkLabel: { fontSize: 11, fontWeight: '700', color: '#334155' },
   resultWrap: { marginTop: 16 },
   kpiRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginBottom: 12 },
   kpi: { flexGrow: 1, minWidth: '22%', backgroundColor: '#f8fafc', borderWidth: 1, borderColor: '#e2e8f0', borderRadius: 10, paddingVertical: 8, paddingHorizontal: 10 },
@@ -748,4 +1124,9 @@ const styles = StyleSheet.create({
   sendBox: { marginTop: 8, padding: 12, borderRadius: 12, borderWidth: 1, borderColor: '#e2e8f0', backgroundColor: '#f8fafc' },
   placeholder: { alignItems: 'center', paddingVertical: 22, gap: 8 },
   placeholderText: { fontSize: 11.5, color: '#94a3b8', fontWeight: '600' },
+  noticeBanner: { marginTop: 10, paddingHorizontal: 12, paddingVertical: 8, borderRadius: 10, borderWidth: 1 },
+  noticeOk: { backgroundColor: '#ecfdf5', borderColor: '#a7f3d0' },
+  noticeWarn: { backgroundColor: '#fffbeb', borderColor: '#fde68a' },
+  noticeError: { backgroundColor: '#fef2f2', borderColor: '#fecaca' },
+  noticeText: { fontSize: 11.5, fontWeight: '700', color: '#065f46' },
 });

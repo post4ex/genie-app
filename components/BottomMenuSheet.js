@@ -7,11 +7,11 @@ import { GradientIcon } from './icons';
 
 // Bottom-bar tabs in display order (index = position in the pill bar)
 const TABS = [
-  { key: 'dashboard', icon: 'home' },
   { key: 'orders', icon: 'orders' },
   { key: 'uploader', icon: 'upload' },
-  { key: 'book', icon: 'book' },
   { key: 'status', icon: 'status' },
+  { key: 'book', icon: 'book' },
+  { key: 'vault', icon: 'vault' },
   { key: 'scan', icon: 'scan' },
   { key: 'menu', icon: 'menu' },
 ];
@@ -48,15 +48,16 @@ const floatingShadow = Platform.OS === 'web'
       elevation: 8,
     };
 
-export default function BottomMenuSheet({ activeTab, onNavigate }) {
+function BottomMenuSheet({ activeTab, onNavigate }) {
   const insets = useSafeAreaInsets();
   const [barWidth, setBarWidth] = useState(0);
   const indicatorAnim = useRef(new Animated.Value(0)).current;
 
-  // Active tab index for the sliding pill
-  const activeIndex = Math.max(0, TABS.findIndex((t) => t.key === activeTab));
+  // Active tab index for the sliding pill (-1 when on Dashboard / off-bar screen)
+  const activeIndex = TABS.findIndex((t) => t.key === activeTab);
 
   useEffect(() => {
+    if (activeIndex < 0) return;
     indicatorAnim.stopAnimation();
     Animated.spring(indicatorAnim, {
       toValue: activeIndex,
@@ -68,14 +69,14 @@ export default function BottomMenuSheet({ activeTab, onNavigate }) {
 
   return (
     <View style={[styles.container, { marginBottom: Math.max(insets.bottom + 6, 12) }]}>
-      {/* ── 7-Tab Bottom Navigation Bar ── */}
+      {/* ── 6-Tab Bottom Navigation Bar ── */}
       <View style={styles.bottomBar}>
         <View
           style={styles.tabsRow}
           onLayout={(e) => setBarWidth(e.nativeEvent.layout.width)}
         >
           {/* Sliding active-pill behind the selected icon */}
-          {barWidth > 0 && (
+          {barWidth > 0 && activeIndex >= 0 && (
             <Animated.View
               style={[
                 styles.activePill,
@@ -150,3 +151,5 @@ const styles = StyleSheet.create({
     borderColor: 'rgba(100, 116, 139, 0.10)',
   },
 });
+
+export default React.memo(BottomMenuSheet);

@@ -41,7 +41,7 @@ function refOrAwb(q) {
 
 const TRACK_GRAD = ['#0ea5e9', '#2563eb'];
 
-export default function TrackingScreen({ token, apiBase, orders, shipmentsMap, onBackHome = null }) {
+function TrackingScreen({ token, apiBase, orders, shipmentsMap, onBackHome = null, isActive = true }) {
   const [activeTab, setActiveTab] = useState('default'); // 'default'|'live'|'custom'|'pincode'
   const [trackRef, setTrackRef] = useState('');
   const [pincode, setPincode] = useState('');
@@ -55,6 +55,7 @@ export default function TrackingScreen({ token, apiBase, orders, shipmentsMap, o
   const subCarrierList = carrier === 'tc' ? TC_CARRIERS : carrier === '17track' ? T17_CARRIERS : [];
 
   useEffect(() => {
+    if (!isActive) return undefined;
     const handleBack = () => {
       if (trackResult || pincodeResult) {
         setTrackResult(null);
@@ -73,7 +74,7 @@ export default function TrackingScreen({ token, apiBase, orders, shipmentsMap, o
     };
     const sub = BackHandler.addEventListener('hardwareBackPress', handleBack);
     return () => sub.remove();
-  }, [trackResult, pincodeResult, activeTab, onBackHome]);
+  }, [isActive, trackResult, pincodeResult, activeTab, onBackHome]);
 
   // ── Track Shipment ──────────────────────────────────────────────────────────
   const doTrack = async (forceLive = false) => {
@@ -367,3 +368,5 @@ const styles = StyleSheet.create({
   errorText: { color: '#b91c1c', fontSize: 12, fontWeight: '700' },
 
 });
+
+export default React.memo(TrackingScreen);

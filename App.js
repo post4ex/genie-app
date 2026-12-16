@@ -1,6 +1,6 @@
-import React, { useState, useEffect, useRef, useCallback } from 'react';
+import React, { useState, useEffect, useRef, useCallback, startTransition } from 'react';
 import { StatusBar } from 'expo-status-bar';
-import { StyleSheet, View, Text, TouchableOpacity, Alert, AppState, Modal, BackHandler } from 'react-native';
+import { StyleSheet, View, Text, TouchableOpacity, ActivityIndicator, Alert, AppState, Modal, BackHandler } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import {
   useFonts,
@@ -103,13 +103,13 @@ function MainApp() {
     destCity: '', destPincode: '', weight: '0.5', pieces: '1', value: '1000', cod: '0', topay: 'No',
   });
   const [bookingLoading, setBookingLoading] = useState(false);
-  // Edit flow: Orders detail → Edit button → book tab pre-filled (web editOrderRef parity)
+  // Edit flow: Orders / Billing detail → Edit button → book tab pre-filled (web editOrderRef parity)
   const [editOrder, setEditOrder] = useState(null);
-  // Book Order uses the same one-reference mini-uploader entry point as the
-  // web BookOrder page. Keep the modal in App so it receives the canonical
-  // synced order/lookup maps and can be reused after a booking confirmation.
-  const [bookUploadVisible, setBookUploadVisible] = useState(false);
-  const [bookUploadTarget, setBookUploadTarget] = useState(null);
+  const [editReturnTab, setEditReturnTab] = useState(null);
+  // Unified tag-forwarded Uploader flow: any screen (Orders, Book/Edit Order,
+  // etc.) forwards { order, defaultType, hiddenTypes, returnTab } to the main
+  // UploaderScreen and automatically returns to returnTab when done/closed.
+  const [uploaderLaunch, setUploaderLaunch] = useState(null);
 
   const sseRef = useRef(null);
   const tokenRef = useRef('');
@@ -198,10 +198,12 @@ function MainApp() {
   const [notifModalVisible, setNotifModalVisible] = useState(false);
   const [trackModalVisible, setTrackModalVisible] = useState(false);
   const [syncStatus, setSyncStatus] = useState('idle'); // idle | streaming | live | reconnecting
+  const [sessionRestoring, setSessionRestoring] = useState(true);
 
   // ── 1. Startup: Restore Saved Session & Hydrate Local Data ───────────────
   useEffect(() => {
     (async () => {
+      try {
       await initializeStorage();
       let saved = await getSession();
       if (saved && saved.user && saved.token) {
@@ -251,6 +253,9 @@ function MainApp() {
         registerPushTokenWithServer(saved.token).catch(() => {});
         registerBackgroundSync().catch(() => {});
         loadNotifications(true);
+      }
+      } finally {
+        setSessionRestoring(false);
       }
     })();
     const cleanupWake = setupPushWakeListener((sinceMs) => {
@@ -332,19 +337,33 @@ function MainApp() {
   const [b2bList, setB2bList] = useState([]);
 
   const reloadLocalState = async () => {
-    // All maps are hydrated from the storage adapter; native reads SQLite and
-    // web reads the canonicalized fallback with the same object shape.
-    const rawOrders = await getSheet('ORDERS');
-    const rawShipments = await getSheet('SHIPMENTS');
-    const rawB2b = await getSheet('B2B');
-    const rawB2b2c = await getSheet('B2B2C');
-    const rawCarriers = await getSheet('CARRIERS');
-    const rawModes = await getSheet('MODES');
-    const rawProducts = await getSheet('PRODUCTS');
-    const rawMultibox = await getSheet('MULTIBOX');
-    const rawUploads = await getSheet('UPLOADS');
-    const rawRates = await getSheet('RATES');
-    const rawBranches = await getSheet('BRANCHES');
+    // All maps are hydrated from the storage adapter in parallel; native reads
+    // SQLite and web reads the canonicalized fallback with the same object shape.
+    const [
+      rawOrders,
+      rawShipments,
+      rawB2b,
+      rawB2b2c,
+      rawCarriers,
+      rawModes,
+      rawProducts,
+      rawMultibox,
+      rawUploads,
+      rawRates,
+      rawBranches,
+    ] = await Promise.all([
+      getSheet('ORDERS'),
+      getSheet('SHIPMENTS'),
+      getSheet('B2B'),
+      getSheet('B2B2C'),
+      getSheet('CARRIERS'),
+      getSheet('MODES'),
+      getSheet('PRODUCTS'),
+      getSheet('MULTIBOX'),
+      getSheet('UPLOADS'),
+      getSheet('RATES'),
+      getSheet('BRANCHES'),
+    ]);
 
     const b2bClientsList = Array.isArray(rawB2b) ? rawB2b : Object.values(rawB2b || {});
     setB2bList(b2bClientsList);
@@ -874,7 +893,17 @@ function MainApp() {
     await removeSession();
   };
 
-  const onRefresh = async () => {
+  const navigateTab = useCallback((tab) => {
+    setUploaderLaunch(null);
+    startTransition(() => setActiveTab(tab));
+  }, []);
+
+  const openNotifModal = useCallback(() => setNotifModalVisible(true), []);
+  const closeNotifModal = useCallback(() => setNotifModalVisible(false), []);
+  const closeTrackModal = useCallback(() => setTrackModalVisible(false), []);
+  const handleOtpOpen = useCallback((t, i, title) => otpGate.open(t, i, title), [otpGate]);
+
+  const onRefresh = useCallback(async () => {
     setRefreshing(true);
     setSyncStatus('streaming');
     syncInProgressRef.current = true;
@@ -887,7 +916,7 @@ function MainApp() {
     setRefreshing(false);
     setSyncStatus('live');
     loadNotifications(true); // web refresh parity — re-pull the notification list
-  };
+  }, [token]);
 
   const handleTrack = async () => {
     const raw = trackRef.trim();
@@ -1017,25 +1046,79 @@ function MainApp() {
     return false;
   };
 
-  const handleEditOrder = (order) => {
-    setEditOrder(order);
-    setActiveTab('book');
-  };
+  const handleEditOrder = useCallback((order, opts = {}) => {
+    const ref = order?.REFERENCE || order?.reference;
+    const canonical = ref ? orders.find((item) => String(item?.REFERENCE) === String(ref)) : null;
+    const target = canonical ? { ...canonical, ...order } : { ...(order || {}) };
+    if (ref) {
+      if (!target.boxes?.length && multiboxMap[ref]) target.boxes = multiboxMap[ref];
+      if (!target.products?.length && productsMap[ref]) target.products = productsMap[ref];
+    }
+    setEditReturnTab(opts.returnTab || activeTab || null);
+    setEditOrder(target);
+    startTransition(() => setActiveTab('book'));
+  }, [orders, multiboxMap, productsMap, activeTab]);
 
-  const openBookUploader = (order) => {
+  const handleVaultEditOrder = useCallback((order) => {
+    handleEditOrder(order, { returnTab: 'vault' });
+  }, [handleEditOrder]);
+
+  const clearEditOrder = useCallback(() => {
+    const returnTab = editReturnTab;
+    setEditOrder(null);
+    setEditReturnTab(null);
+    if (returnTab && returnTab !== 'book') {
+      startTransition(() => setActiveTab(returnTab));
+    }
+  }, [editReturnTab]);
+
+  const openUploaderForOrder = useCallback((order, opts = {}) => {
     const reference = order?.REFERENCE || order?.reference;
     if (!reference) {
       Alert.alert('Upload unavailable', 'This booking has no reference yet.');
       return;
     }
-    setBookUploadTarget({ ...order, REFERENCE: reference });
-    setBookUploadVisible(true);
-  };
+    const canonical = orders.find((item) => String(item?.REFERENCE) === String(reference));
+    const targetOrder = canonical ? { ...canonical, ...order, REFERENCE: reference } : { ...order, REFERENCE: reference };
+    setUploaderLaunch({
+      order: targetOrder,
+      products: order?.products?.length ? order.products : null,
+      defaultType: opts.defaultType || null,
+      hiddenTypes: opts.hiddenTypes || ['KYC'],
+      enforceRoleRestrictions: opts.enforceRoleRestrictions ?? true,
+      returnTab: opts.returnTab || activeTab,
+      launchKey: `${reference}-${Date.now()}`,
+    });
+    startTransition(() => setActiveTab('uploader'));
+  }, [orders, activeTab]);
 
-  const closeBookUploader = () => {
-    setBookUploadVisible(false);
-    setBookUploadTarget(null);
-  };
+  const openBookUploader = useCallback((order, opts = {}) => {
+    openUploaderForOrder(order, {
+      hiddenTypes: ['POD', 'KYC'],
+      enforceRoleRestrictions: true,
+      returnTab: 'book',
+      ...opts,
+    });
+  }, [openUploaderForOrder]);
+
+  const openOrdersUploader = useCallback((order, opts = {}) => {
+    openUploaderForOrder(order, {
+      hiddenTypes: ['KYC'],
+      enforceRoleRestrictions: true,
+      returnTab: 'orders',
+      ...opts,
+    });
+  }, [openUploaderForOrder]);
+
+  const closeForwardedUploader = useCallback(() => {
+    const returnTab = uploaderLaunch?.returnTab;
+    setUploaderLaunch(null);
+    if (returnTab && returnTab !== 'uploader') {
+      startTransition(() => setActiveTab(returnTab));
+    } else {
+      handleBackToDashboard();
+    }
+  }, [uploaderLaunch, handleBackToDashboard]);
 
   const otpGate = useOtpGate({ apiBase: API_BASE, token, user });
 
@@ -1119,17 +1202,21 @@ function MainApp() {
         setTrackModalVisible(false);
         return true;
       }
-      if (bookUploadVisible) {
-        setBookUploadVisible(false);
-        return true;
-      }
       return false;
     };
     const sub = BackHandler.addEventListener('hardwareBackPress', onHardwareBack);
     return () => sub.remove();
-  }, [notifModalVisible, trackModalVisible, bookUploadVisible]);
+  }, [notifModalVisible, trackModalVisible]);
 
   if (!user) {
+    if (sessionRestoring) {
+      return (
+        <View style={[styles.webBody, { justifyContent: 'center', alignItems: 'center', backgroundColor: '#0f172a' }]}>
+          <StatusBar style="light" />
+          <ActivityIndicator size="large" color="#38bdf8" />
+        </View>
+      );
+    }
     return (
       <View style={styles.webBody}>
         <StatusBar style="light" />
@@ -1145,41 +1232,46 @@ function MainApp() {
       {/* Futuristic Branded Header */}
       <Header
         user={user}
+        onHome={() => navigateTab('dashboard')}
         onTrack={handleOpenTrackModal}
         onRefresh={onRefresh}
-        onNotif={() => setNotifModalVisible(true)}
+        onNotif={openNotifModal}
         onLogout={handleLogout}
         unreadCount={unreadCount}
         syncStatus={syncStatus}
         refreshing={refreshing}
       />
 
-      <NotificationsPanel
-        visible={notifModalVisible}
-        onClose={() => setNotifModalVisible(false)}
-        notifications={notifications}
-        onMarkRead={markNotifRead}
-        onMarkAllRead={markAllNotifsRead}
-        onDismiss={clearNotif}
-        onClearAll={clearAllNotifs}
-        canDismissCritical={(ROLE_LEVELS[user?.ROLE] || 0) >= (ROLE_LEVELS.ADMIN || 90)}
-      />
+      {notifModalVisible ? (
+        <NotificationsPanel
+          visible={notifModalVisible}
+          onClose={closeNotifModal}
+          notifications={notifications}
+          onMarkRead={markNotifRead}
+          onMarkAllRead={markAllNotifsRead}
+          onDismiss={clearNotif}
+          onClearAll={clearAllNotifs}
+          canDismissCritical={(ROLE_LEVELS[user?.ROLE] || 0) >= (ROLE_LEVELS.ADMIN || 90)}
+        />
+      ) : null}
 
-      <TrackModal
-        visible={trackModalVisible}
-        onClose={() => setTrackModalVisible(false)}
-        token={token}
-        apiBase={API_BASE}
-        orders={orders}
-        shipmentsMap={shipmentsMap}
-        role={user?.ROLE || 'STAFF'}
-        otpOpen={(t, i, title) => otpGate.open(t, i, title)}
-      />
+      {trackModalVisible ? (
+        <TrackModal
+          visible={trackModalVisible}
+          onClose={closeTrackModal}
+          token={token}
+          apiBase={API_BASE}
+          orders={orders}
+          shipmentsMap={shipmentsMap}
+          role={user?.ROLE || 'STAFF'}
+          otpOpen={handleOtpOpen}
+        />
+      ) : null}
       {otpGate.gate}
 
       <View style={styles.mainContent}>
         {visitedTabs.has('dashboard') && (
-          <View style={[styles.screenContainer, { display: activeTab === 'dashboard' ? 'flex' : 'none' }]}>
+          <View style={activeTab === 'dashboard' ? styles.screenContainer : styles.screenContainerHidden}>
             <DashboardScreen
               user={user}
               orders={orders}
@@ -1188,14 +1280,14 @@ function MainApp() {
               modesMap={modesMap}
               refreshing={refreshing}
               onRefresh={onRefresh}
-              onNavigate={setActiveTab}
+              onNavigate={navigateTab}
               onOpenOrdersTile={handleOpenOrderTile}
               onOpenOrder={handleOpenOrder}
             />
           </View>
         )}
         {visitedTabs.has('orders') && (
-          <View style={[styles.screenContainer, { display: activeTab === 'orders' ? 'flex' : 'none' }]}>
+          <View style={activeTab === 'orders' ? styles.screenContainer : styles.screenContainerHidden}>
             <OrdersScreen
               orders={orders}
               searchQuery={searchQuery}
@@ -1216,14 +1308,16 @@ function MainApp() {
               apiBase={API_BASE}
               user={user}
               onEditOrder={handleEditOrder}
+              onOpenUploader={openOrdersUploader}
               role={user?.ROLE || 'STAFF'}
               navigationRequest={ordersNavigation}
               onBackHome={handleBackToDashboard}
+              isActive={activeTab === 'orders'}
             />
           </View>
         )}
         {visitedTabs.has('book') && (
-          <View style={[styles.screenContainer, { display: activeTab === 'book' ? 'flex' : 'none' }]}>
+          <View style={activeTab === 'book' ? styles.screenContainer : styles.screenContainerHidden}>
             <BookOrderScreen
               bookForm={bookForm}
               setBookForm={setBookForm}
@@ -1243,45 +1337,54 @@ function MainApp() {
               user={user}
               onContactCreated={handleContactCreated}
               editOrder={editOrder}
-              onEditDone={() => setEditOrder(null)}
+              onEditDone={clearEditOrder}
               onOpenUploader={openBookUploader}
               onBackHome={handleBackToDashboard}
+              isActive={activeTab === 'book'}
             />
           </View>
         )}
         {visitedTabs.has('track') && (
-          <View style={[styles.screenContainer, { display: activeTab === 'track' ? 'flex' : 'none' }]}>
+          <View style={activeTab === 'track' ? styles.screenContainer : styles.screenContainerHidden}>
             <TrackingScreen
               token={token}
               apiBase={API_BASE}
               orders={orders}
               shipmentsMap={shipmentsMap}
               onBackHome={handleBackToDashboard}
+              isActive={activeTab === 'track'}
             />
           </View>
         )}
         {visitedTabs.has('pincode') && (
-          <View style={[styles.screenContainer, { display: activeTab === 'pincode' ? 'flex' : 'none' }]}>
-            <PincodeScreen onBackHome={handleBackToDashboard} />
+          <View style={activeTab === 'pincode' ? styles.screenContainer : styles.screenContainerHidden}>
+            <PincodeScreen onBackHome={handleBackToDashboard} isActive={activeTab === 'pincode'} />
           </View>
         )}
         {visitedTabs.has('zipfinder') && (
-          <View style={[styles.screenContainer, { display: activeTab === 'zipfinder' ? 'flex' : 'none' }]}>
-            <ZipFinderScreen onBackHome={handleBackToDashboard} />
+          <View style={activeTab === 'zipfinder' ? styles.screenContainer : styles.screenContainerHidden}>
+            <ZipFinderScreen onBackHome={handleBackToDashboard} isActive={activeTab === 'zipfinder'} />
           </View>
         )}
         {visitedTabs.has('complaint') && (
-          <View style={[styles.screenContainer, { display: activeTab === 'complaint' ? 'flex' : 'none' }]}>
-            <ComplaintScreen onBackHome={handleBackToDashboard} />
+          <View style={activeTab === 'complaint' ? styles.screenContainer : styles.screenContainerHidden}>
+            <ComplaintScreen onBackHome={handleBackToDashboard} isActive={activeTab === 'complaint'} />
           </View>
         )}
         {visitedTabs.has('vault') && (
-          <View style={[styles.screenContainer, { display: activeTab === 'vault' ? 'flex' : 'none' }]}>
-            <VaultScreen token={token} apiBase={API_BASE} user={user} onBackHome={handleBackToDashboard} />
+          <View style={activeTab === 'vault' ? styles.screenContainer : styles.screenContainerHidden}>
+            <VaultScreen
+              token={token}
+              apiBase={API_BASE}
+              user={user}
+              onEditOrder={handleVaultEditOrder}
+              onBackHome={handleBackToDashboard}
+              isActive={activeTab === 'vault'}
+            />
           </View>
         )}
         {visitedTabs.has('status') && (
-          <View style={[styles.screenContainer, { display: activeTab === 'status' ? 'flex' : 'none' }]}>
+          <View style={activeTab === 'status' ? styles.screenContainer : styles.screenContainerHidden}>
             <StatusUpdateScreen
               orders={orders}
               b2b2cMap={b2b2cMap}
@@ -1295,84 +1398,68 @@ function MainApp() {
               role={user?.ROLE || 'STAFF'}
               onRefresh={onRefresh}
               onBackHome={handleBackToDashboard}
+              isActive={activeTab === 'status'}
             />
           </View>
         )}
         {visitedTabs.has('scan') && (
-          <View style={[styles.screenContainer, { display: activeTab === 'scan' ? 'flex' : 'none' }]}>
-            <ScanScreen onBackHome={handleBackToDashboard} />
+          <View style={activeTab === 'scan' ? styles.screenContainer : styles.screenContainerHidden}>
+            <ScanScreen onBackHome={handleBackToDashboard} isActive={activeTab === 'scan'} />
           </View>
         )}
         {visitedTabs.has('uploader') && (
-          <View style={[styles.screenContainer, { display: activeTab === 'uploader' ? 'flex' : 'none' }]}>
+          <View style={activeTab === 'uploader' ? styles.screenContainer : styles.screenContainerHidden}>
             <UploaderScreen
-              orders={orders}
+              orders={uploaderLaunch?.order ? [uploaderLaunch.order] : orders}
               b2b2cMap={b2b2cMap}
-              productsMap={productsMap}
+              productsMap={uploaderLaunch?.products?.length
+                ? { ...productsMap, [uploaderLaunch.order.REFERENCE]: uploaderLaunch.products }
+                : productsMap}
               uploadsMap={uploadsMap}
               token={token}
               apiBase={API_BASE}
               user={user}
               role={user?.ROLE || 'STAFF'}
+              defaultType={uploaderLaunch?.defaultType || null}
+              hiddenTypes={uploaderLaunch?.hiddenTypes || []}
+              enforceRoleRestrictions={!!uploaderLaunch?.enforceRoleRestrictions}
+              initialOrder={uploaderLaunch?.order || null}
+              launchKey={uploaderLaunch?.launchKey || ''}
+              modalMode={!!uploaderLaunch}
+              onClose={uploaderLaunch ? closeForwardedUploader : undefined}
               onRefresh={onRefresh}
-              onBackHome={handleBackToDashboard}
+              onBackHome={uploaderLaunch ? closeForwardedUploader : handleBackToDashboard}
+              isActive={activeTab === 'uploader'}
             />
           </View>
         )}
         {visitedTabs.has('admin') && (
-          <View style={[styles.screenContainer, { display: activeTab === 'admin' ? 'flex' : 'none' }]}>
+          <View style={activeTab === 'admin' ? styles.screenContainer : styles.screenContainerHidden}>
             <AdminScreen
               token={token}
               apiBase={API_BASE}
               user={user}
               onRefresh={onRefresh}
               onBackHome={handleBackToDashboard}
+              isActive={activeTab === 'admin'}
             />
           </View>
         )}
         {visitedTabs.has('menu') && (
-          <View style={[styles.screenContainer, { display: activeTab === 'menu' ? 'flex' : 'none' }]}>
+          <View style={activeTab === 'menu' ? styles.screenContainer : styles.screenContainerHidden}>
             <MenuScreen
               user={user}
-              onNavigate={setActiveTab}
+              onNavigate={navigateTab}
               onTrack={handleOpenTrackModal}
               onBackHome={handleBackToDashboard}
+              isActive={activeTab === 'menu'}
             />
           </View>
         )}
       </View>
 
-      {/* Book Order mini-uploader parity: the web opens one reference and hides
-          POD/KYC on the booking page. Orders/Shipments keeps its own general
-          mini-uploader modal with the default KYC restriction. */}
-      <Modal
-        visible={bookUploadVisible}
-        animationType="slide"
-        presentationStyle="pageSheet"
-        onRequestClose={closeBookUploader}
-      >
-        <UploaderScreen
-          key={bookUploadTarget?.REFERENCE || 'book-uploader'}
-          orders={bookUploadTarget ? [bookUploadTarget] : []}
-          b2b2cMap={b2b2cMap}
-          productsMap={bookUploadTarget?.products?.length
-            ? { ...productsMap, [bookUploadTarget.REFERENCE]: bookUploadTarget.products }
-            : productsMap}
-          uploadsMap={uploadsMap}
-          token={token}
-          apiBase={API_BASE}
-          role={user?.ROLE || 'STAFF'}
-          enforceRoleRestrictions
-          hiddenTypes={['POD', 'KYC']}
-          initialOrder={bookUploadTarget}
-          modalMode
-          onClose={closeBookUploader}
-          onRefresh={onRefresh}
-        />
-      </Modal>
-
       {/* Bottom Navigation Bar */}
-      <BottomMenuSheet activeTab={activeTab} onNavigate={setActiveTab} userRole={user?.ROLE || 'CLIENT'} />
+      <BottomMenuSheet activeTab={activeTab} onNavigate={navigateTab} userRole={user?.ROLE || 'CLIENT'} />
     </View>
   );
 }
@@ -1408,6 +1495,7 @@ const styles = StyleSheet.create({
   webBody: { flex: 1, backgroundColor: '#f8fafc' },
   mainContent: { flex: 1 },
   screenContainer: { flex: 1 },
+  screenContainerHidden: { flex: 1, display: 'none' },
   tabBar: { flexDirection: 'row', backgroundColor: '#ffffff', borderTopWidth: 1, borderTopColor: '#e2e8f0', paddingVertical: 6 },
   tabItem: { flex: 1, alignItems: 'center', paddingVertical: 4 },
   tabActive: { borderTopWidth: 2, borderTopColor: COLORS.primary },

@@ -55,7 +55,7 @@ function MessageBox({ message, error }) {
   );
 }
 
-export default function PincodeScreen({ onBackHome = null }) {
+export default function PincodeScreen({ onBackHome = null, isActive = true }) {
   const [searchType, setSearchType] = useState('pincode');
   const [query, setQuery] = useState('');
   const [loading, setLoading] = useState(false);
@@ -75,6 +75,7 @@ export default function PincodeScreen({ onBackHome = null }) {
   };
 
   useEffect(() => {
+    if (!isActive) return undefined;
     const handleBack = () => {
       if (pincodeResult || cityResults.length > 0 || message) {
         clearResult();
@@ -88,7 +89,7 @@ export default function PincodeScreen({ onBackHome = null }) {
     };
     const sub = BackHandler.addEventListener('hardwareBackPress', handleBack);
     return () => sub.remove();
-  }, [pincodeResult, cityResults, message, onBackHome]);
+  }, [isActive, pincodeResult, cityResults, message, onBackHome]);
 
   const switchSearchType = (type) => {
     setSearchType(type);

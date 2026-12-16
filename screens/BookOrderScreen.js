@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useMemo, useRef, useCallback, forwardRef, memo, useImperativeHandle } from 'react';
 import {
-  StyleSheet, Text, View, ScrollView, TextInput, TouchableOpacity, Pressable,
+  StyleSheet, Text, View, ScrollView, FlatList, TextInput, TouchableOpacity, Pressable,
   Alert, Modal, useWindowDimensions,
   KeyboardAvoidingView, Platform, Keyboard, BackHandler, findNodeHandle
 } from 'react-native';
@@ -328,12 +328,12 @@ const formatDateDisplay = (dateStr) => {
   return dateStr;
 };
 
-export default function BookOrderScreen({
+export default memo(function BookOrderScreen({
   bookForm = {}, setBookForm, onBookOrder, bookingLoading,
   b2b2cMap = {}, b2bList = [], carriersMap = {}, modesMap = {}, ratesMap = {}, branchesMap = {},
   orders = [], productsMap = {}, multiboxMap = {},
   token = '', apiBase = '', user = null, onContactCreated = null, editOrder = null, onEditDone = null,
-  onOpenUploader = null, onBackHome = null
+  onOpenUploader = null, onBackHome = null, isActive = true
 }) {
   const insets = useSafeAreaInsets();
   const otpGate = useOtpGate({ apiBase, token, user });
@@ -646,6 +646,13 @@ export default function BookOrderScreen({
     setSenderQuery(uppercaseText(contact.NAME || ''));
     if (contact.PINCODE) setOriginPincodeInput(String(contact.PINCODE));
     if (contact.CITY) setOriginCityInput(uppercaseText(contact.CITY));
+    if (!isGlobalBooking && flagReverse) {
+      const rawCarrier = String(contact.CARRIER || '').trim();
+      const matched = CARRIER_OPTIONS_LIST.find(c => c.code.toUpperCase() === rawCarrier.toUpperCase());
+      setSelectedCarrier(matched ? matched.code : rawCarrier);
+      setModeTemporarilyUnlocked(false);
+      setNeedsModeSelection(false);
+    }
     focusInput(receiverInputRef);
   };
 
@@ -655,7 +662,8 @@ export default function BookOrderScreen({
     // BookIntl keeps every mode selectable (the intl rate engine needs only
     // VOL_INGR/SHORT); zone columns are Indian domestic zones.
     if (isGlobalBooking) return true;
-    const zone = normalizeZone(selectedReceiver?.ZONE);
+    const rateParty = flagReverse ? selectedSender : selectedReceiver;
+    const zone = normalizeZone(rateParty?.ZONE);
     if (!zone || !modeObj || !modeObj.rawObj) return true;
     return modeObj.rawObj[zone] === 'Y';
   };
@@ -735,19 +743,27 @@ export default function BookOrderScreen({
     setReceiverQuery(uppercaseText(contact.NAME || ''));
     if (contact.PINCODE) setDestPincodeInput(String(contact.PINCODE));
     if (contact.CITY) setDestCityInput(uppercaseText(contact.CITY));
-    // Web assigns the receiver's carrier value, including blank. Do not retain
-    // a carrier from a previous receiver when the selected receiver has none.
-    const rawCarrier = isGlobalBooking ? '' : String(contact.CARRIER || '').trim();
-    const matched = CARRIER_OPTIONS_LIST.find(c => c.code.toUpperCase() === rawCarrier.toUpperCase());
-    setSelectedCarrier(matched ? matched.code : rawCarrier);
-    setModeTemporarilyUnlocked(false);
-    setNeedsModeSelection(false);
+    // Web assigns the rate-party contact's carrier value (Consignor in Reverse,
+    // Consignee in Forward), including blank.
+    if (!isGlobalBooking && !flagReverse) {
+      const rawCarrier = String(contact.CARRIER || '').trim();
+      const matched = CARRIER_OPTIONS_LIST.find(c => c.code.toUpperCase() === rawCarrier.toUpperCase());
+      setSelectedCarrier(matched ? matched.code : rawCarrier);
+      setModeTemporarilyUnlocked(false);
+      setNeedsModeSelection(false);
+    } else if (isGlobalBooking) {
+      setSelectedCarrier('');
+      setModeTemporarilyUnlocked(false);
+      setNeedsModeSelection(false);
+    }
     // Destination city/pincode are derived and hidden. Continue directly to
-    // box entry only when it is actually editable. If the receiver has no
+    // box entry only when it is actually editable. If the rate party has no
     // carrier, the carrier selector remains available for an explicit choice;
     // never try to focus a disabled weight input.
-    const receiverCarrier = matched ? matched.code : rawCarrier;
-    if (clientCode && selectedSender?.UID && selectedMode && receiverCarrier) {
+    const activeCarrier = (!isGlobalBooking && flagReverse)
+      ? selectedCarrier
+      : (isGlobalBooking ? '' : String(contact.CARRIER || '').trim());
+    if (clientCode && selectedSender?.UID && selectedMode && activeCarrier) {
       focusInput(boxEntryRef.current?.getWeightInputRef?.());
     }
   };
@@ -815,7 +831,8 @@ export default function BookOrderScreen({
 
   const modeOptions = useMemo(() => MODE_OPTIONS_LIST.map(m => {
     const available = isModeAvailableForZone(m);
-    const zone = selectedReceiver?.ZONE || '';
+    const rateParty = (!isGlobalBooking && flagReverse) ? selectedSender : selectedReceiver;
+    const zone = rateParty?.ZONE || '';
     return {
       value: m.code,
       label: m.name,
@@ -823,7 +840,7 @@ export default function BookOrderScreen({
       badge: available ? m.name.toUpperCase() : 'Unavailable',
       disabled: !available,
     };
-  }), [MODE_OPTIONS_LIST, selectedReceiver?.ZONE, isGlobalBooking]);
+  }), [MODE_OPTIONS_LIST, selectedReceiver?.ZONE, selectedSender?.ZONE, flagReverse, isGlobalBooking]);
 
   const handleModeDropdownChange = (code) => {
     const mode = MODE_OPTIONS_LIST.find(m => m.code === code);
@@ -1300,9 +1317,10 @@ export default function BookOrderScreen({
       };
     }
     const client = activeClient || {};
-    // RATES columns and MODES availability flags use Z1…Z14. Keep the
-    // receiver value in that exact canonical form for both paths.
-    const receiverZone = normalizeZone(selectedReceiver?.ZONE) || null;
+    // RATES columns and MODES availability flags use Z1…Z14. When domestic
+    // Reverse is active, rate lookup & zone follow Consignor instead of Consignee.
+    const rateParty = flagReverse ? selectedSender : selectedReceiver;
+    const receiverZone = normalizeZone(rateParty?.ZONE) || null;
     const helper = getHelperTableData(
       summaryTotals.totalChgWt || 0,
       client,
@@ -1335,7 +1353,7 @@ export default function BookOrderScreen({
       addRate: isNaN(addRate) ? null : addRate,
       fright: Math.max(0, fright)
     };
-  }, [boxes.length, products.length, summaryTotals, activeClient, clientCode, selectedMode, selectedReceiver, ratesMap, isGlobalBooking, intlMatch, manualRate, manualAddRate]);
+  }, [boxes.length, products.length, summaryTotals, activeClient, clientCode, selectedMode, selectedReceiver, selectedSender, flagReverse, ratesMap, isGlobalBooking, intlMatch, manualRate, manualAddRate]);
 
   // Web updateDisplayTables(): clear manual charge/rate overrides whenever
   // underlying boxes, products, mode, client, receiver, or flags change.
@@ -1564,7 +1582,8 @@ export default function BookOrderScreen({
     if (!selectedCarrier || !selectedMode) return null;
     const carrierObj = carriersMap?.[selectedCarrier]
       || Object.values(carriersMap || {}).find(c => c && c.COMPANY_CODE === selectedCarrier);
-    const zone = normalizeZone(selectedReceiver?.ZONE) || '';
+    const rateParty = flagReverse ? selectedSender : selectedReceiver;
+    const zone = normalizeZone(rateParty?.ZONE) || '';
     const actualWgt = summaryTotals.totalWgt || 0;
     if (!carrierObj || !zone || actualWgt <= 0) return null;
     try {
@@ -1587,7 +1606,7 @@ export default function BookOrderScreen({
     } catch (_) {
       return null;
     }
-  }, [selectedCarrier, carriersMap, selectedMode, selectedReceiver?.ZONE, summaryTotals.totalWgt, summaryTotals.totalAmount, boxes, flagCod, flagTopay, flagFov, ratesMap, isGlobalBooking, intlMatch]);
+  }, [selectedCarrier, carriersMap, selectedMode, selectedReceiver?.ZONE, selectedSender?.ZONE, flagReverse, summaryTotals.totalWgt, summaryTotals.totalAmount, boxes, flagCod, flagTopay, flagFov, ratesMap, isGlobalBooking, intlMatch]);
 
   // ── Global carrier rates (Web: book-intl.js fetchIntlRatesIfNeeded) ──
   // Fetches live sKart rates whenever the consignment (boxes+products), origin
@@ -1655,6 +1674,7 @@ export default function BookOrderScreen({
             city,
             state_name: stateName,
             shipment_type: flagDox ? '2' : shipmentType,
+            booking_type: flagImport ? '2' : '1',
             boxes: boxes.map(b => ({
               actualWeight: b.WEIGHT, length: b.LENGTH, breadth: b.BREADTH, height: b.HIGHT,
             })),
@@ -1766,12 +1786,13 @@ export default function BookOrderScreen({
     setModeChangeMsg(msg);
   }, [summaryTotals.totalChgWt, selectedMode, selectedReceiver?.MODE, activeClient?.WEIGHT_CHANGE, expressModeObj, MODE_OPTIONS_LIST, editRef, userMadeInitialModeChoice, needsModeSelection, isGlobalBooking]);
 
-  // 2) Zone availability: current mode not available for receiver zone → auto-switch to Surface
+  // 2) Zone availability: current mode not available for rate-party zone → auto-switch to Surface
   useEffect(() => {
     if (editRef) return;
     if (isGlobalBooking) return;
     if (userMadeInitialModeChoice && !modeTemporarilyUnlocked) return;
-    const zone = normalizeZone(selectedReceiver?.ZONE);
+    const rateParty = flagReverse ? selectedSender : selectedReceiver;
+    const zone = normalizeZone(rateParty?.ZONE);
     if (!zone) return;
     const modeData = MODE_OPTIONS_LIST.find(m => m.code === selectedMode);
     if (modeData && modeData.rawObj && modeData.rawObj[zone] === 'N') {
@@ -1786,7 +1807,7 @@ export default function BookOrderScreen({
         setModeChangeMsg(`Mode ${modeData.name} not available for ${zone}. Switched to Surface. Select another mode if needed.`);
       }
     }
-  }, [selectedReceiver?.ZONE, selectedMode, MODE_OPTIONS_LIST, editRef, userMadeInitialModeChoice, modeTemporarilyUnlocked, isGlobalBooking]);
+  }, [selectedReceiver?.ZONE, selectedSender?.ZONE, flagReverse, selectedMode, MODE_OPTIONS_LIST, editRef, userMadeInitialModeChoice, modeTemporarilyUnlocked, isGlobalBooking]);
 
   // AWB Input
   // Web input-validator parity: keep numeric fields numeric at the boundary,
@@ -2020,7 +2041,8 @@ export default function BookOrderScreen({
     const unixDate = new Date(orderDate + 'T00:00:00Z').getTime() || Date.now();
     const modeObj = MODE_OPTIONS_LIST.find(m => m.code === selectedMode);
     const modeName = (modeObj?.name || selectedMode || '').toUpperCase().replace(/ /g, '_');
-    const tat = selectedReceiver ? (selectedReceiver[`${modeName}_TAT`] || '') : '';
+    const rateParty = (!isGlobalBooking && flagReverse) ? selectedSender : selectedReceiver;
+    const tat = rateParty ? (rateParty[`${modeName}_TAT`] || '') : '';
     const consignorUid = selectedSender?.UID || '';
     const consigneeUid = selectedReceiver?.UID || '';
     const invoiceId = generateInvoiceId(activeClient?.CODE || clientCode, activeClient?.BILL_CYCLE, unixDate, flagTopay, flagCod);
@@ -2051,6 +2073,8 @@ export default function BookOrderScreen({
     const finalShipmentType = isGlobalBooking ? intlShipmentLabel : domesticShipmentType;
     const prodJoined = (products || []).map(p => String(p?.PRODUCT || '').trim()).filter(Boolean).join(' + ');
     const exportTypeVal = finalShipmentType && prodJoined ? `${finalShipmentType} (${prodJoined})` : (prodJoined || finalShipmentType);
+    const foreignParty = (isGlobalBooking && flagImport) ? selectedSender : selectedReceiver;
+    const foreignZoneRaw = String(foreignParty?.ZONE || '').trim().toUpperCase();
     const receiverZone = normalizeZone(selectedReceiver?.ZONE);
     const receiverZoneRaw = String(selectedReceiver?.ZONE || '').trim().toUpperCase();
     const destCountry = String(selectedReceiver?.COUNTRY || '').trim().toUpperCase();
@@ -2081,7 +2105,7 @@ export default function BookOrderScreen({
       TAT: (parseFloat(tat) || 0),
       // Global contacts carry the ISO country code in ZONE (BookIntl), so pass
       // it through untouched; domestic rows use the canonical Z1…Z14 value.
-      ZONE: isGlobalBooking ? (receiverZoneRaw || receiverZone) : receiverZone,
+      ZONE: isGlobalBooking ? (foreignZoneRaw || receiverZoneRaw || receiverZone) : (normalizeZone(rateParty?.ZONE) || receiverZone),
       MODE: selectedMode,
       GLOBAL: (isGlobalBooking || isOrderGlobal) ? 'Yes' : 'No',
       SHIPMENT_TYPE: finalShipmentType,
@@ -2522,7 +2546,7 @@ export default function BookOrderScreen({
   // An open popup gets first priority and is dismissed before the event is
   // consumed; with no popup open, the form remains exactly where it is.
   useEffect(() => {
-    if (Platform.OS !== 'android' || !BackHandler?.addEventListener) return undefined;
+    if (!isActive || Platform.OS !== 'android' || !BackHandler?.addEventListener) return undefined;
     const handleBookOrderBack = () => {
       // Cancel delayed focus/modal actions first. Otherwise a queued carrier,
       // focus, or mode opener could act just after Back dismissed a popup.
@@ -2536,8 +2560,24 @@ export default function BookOrderScreen({
         setAddContactVisible(false);
         return true;
       }
+      if (hsnModalVisible) {
+        setHsnModalVisible(false);
+        return true;
+      }
+      if (buyCostVisible) {
+        setBuyCostVisible(false);
+        return true;
+      }
       if (orderDateModalVisible) {
         setOrderDateModalVisible(false);
+        return true;
+      }
+      if (editFilterVisible) {
+        setEditFilterVisible(false);
+        return true;
+      }
+      if (bookingType === 'edit') {
+        setBookingType('domestic');
         return true;
       }
       if (onBackHome) {
@@ -2549,7 +2589,7 @@ export default function BookOrderScreen({
 
     const subscription = BackHandler.addEventListener('hardwareBackPress', handleBookOrderBack);
     return () => subscription?.remove?.();
-  }, [addContactVisible, orderDateModalVisible, onBackHome]);
+  }, [isActive, addContactVisible, hsnModalVisible, buyCostVisible, orderDateModalVisible, editFilterVisible, bookingType, onBackHome]);
 
   // Submit Handler (Web: book_button click — edit → PUT /api/editOrder, new → POST /api/bookOrder,
   // waits for server confirmation, then renders the last-booked card)
@@ -2799,24 +2839,12 @@ export default function BookOrderScreen({
     });
   };
 
-  return (
-    <KeyboardAvoidingView
-      style={styles.keyboardPage}
-      behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
-      keyboardVerticalOffset={Platform.OS === 'ios' ? 72 : 0}
-    >
-      <ScrollView
-        ref={keyboardScrollRef}
-        style={[styles.scrollPage, isCompactMobile && styles.scrollPageCompact]}
-        contentContainerStyle={{ flexGrow: 1, paddingBottom: 180 }}
-        keyboardShouldPersistTaps="handled"
-        automaticallyAdjustKeyboardInsets={true}
-        keyboardDismissMode={Platform.OS === 'ios' ? 'interactive' : 'on-drag'}
-      >
-        <PageHeader
-          title="Book Order"
-          subtitle="Create consignments & generate shipping labels"
-        />
+  const headerAndModeSwitch = (
+    <>
+      <PageHeader
+        title="Book Order"
+        subtitle="Create consignments & generate shipping labels"
+      />
 
       {/* ── Domestic ↔ Global ↔ Edit mode switch ── */}
       <View style={styles.bookingTypeToggleRow}>
@@ -2832,14 +2860,24 @@ export default function BookOrderScreen({
           size="md"
         />
       </View>
+    </>
+  );
 
+  return (
+    <KeyboardAvoidingView
+      style={styles.keyboardPage}
+      behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+      keyboardVerticalOffset={Platform.OS === 'ios' ? 72 : 0}
+    >
       {bookingType === 'edit' ? (
-        <>
+        <View style={[styles.scrollPage, isCompactMobile && styles.scrollPageCompact, { paddingBottom: 14 }]}>
+          {headerAndModeSwitch}
           {/* ── EDIT ORDER LIST (Web: editOrdersListPane) ── */}
           <Tray
             title={`Edit Order (${editFilteredOrders.length})`}
             icon="pencil"
             iconColors={BOOK_GRAD}
+            style={{ flex: 1 }}
             right={
               <TouchableOpacity style={styles.editAddBtn} onPress={handleEditAddOrder} accessibilityRole="button" accessibilityLabel="Add new order">
                 <Text style={styles.editAddBtnText}>+ Add</Text>
@@ -2866,34 +2904,45 @@ export default function BookOrderScreen({
               </View>
             ) : null}
 
-            {editFilteredOrders.length ? editFilteredOrders.map((o) => {
-              const cnorObj = b2b2cMap[o.CONSIGNOR] || contactsList.find(c => c && (c.UID === o.CONSIGNOR || c.CODE === o.CONSIGNOR));
-              const cneeObj = b2b2cMap[o.CONSIGNEE] || contactsList.find(c => c && (c.UID === o.CONSIGNEE || c.CODE === o.CONSIGNEE));
-              const cnor = cnorObj?.NAME || o.CONSIGNOR || 'Unknown';
-              const cnee = cneeObj?.NAME || o.CONSIGNEE || 'Unknown';
-              const invNo = String(o.INV_NUMBER || '').trim();
-              return (
-                <ListItem
-                  key={o.REFERENCE}
-                  title={`${o.AWB_NUMBER || 'No AWB'}${o.CODE ? ` - ${o.CODE}` : ''}`}
-                  subtitle={[
-                    `${cnor} → ${cnee}${o.DEST_CITY ? ` - ${o.DEST_CITY}` : ''}`,
-                    `Ref: ${o.REFERENCE} | ${formatShortOrderDate(o.ORDER_DATE)}`,
-                  ]}
-                  status={invNo ? `Inv: ${invNo}` : undefined}
-                  statusColor={invNo ? ['#fbbf24', '#f59e0b'] : undefined}
-                  onPress={() => handlePickEditOrder(o)}
-                  style={editRef === o.REFERENCE ? styles.editListItemSelected : undefined}
-                />
-              );
-            }) : (
+            {editFilteredOrders.length ? (
+              <FlatList
+                data={editFilteredOrders}
+                keyExtractor={(o, i) => String(o?.REFERENCE || i)}
+                style={{ flex: 1 }}
+                initialNumToRender={12}
+                maxToRenderPerBatch={10}
+                windowSize={5}
+                removeClippedSubviews={Platform.OS === 'android'}
+                renderItem={({ item: o }) => {
+                  const cnorObj = b2b2cMap[o.CONSIGNOR] || contactsList.find(c => c && (c.UID === o.CONSIGNOR || c.CODE === o.CONSIGNOR));
+                  const cneeObj = b2b2cMap[o.CONSIGNEE] || contactsList.find(c => c && (c.UID === o.CONSIGNEE || c.CODE === o.CONSIGNEE));
+                  const cnor = cnorObj?.NAME || o.CONSIGNOR || 'Unknown';
+                  const cnee = cneeObj?.NAME || o.CONSIGNEE || 'Unknown';
+                  const invNo = String(o.INV_NUMBER || '').trim();
+                  return (
+                    <ListItem
+                      title={`${o.AWB_NUMBER || 'No AWB'}${o.CODE ? ` - ${o.CODE}` : ''}`}
+                      subtitle={[
+                        `${cnor} → ${cnee}${o.DEST_CITY ? ` - ${o.DEST_CITY}` : ''}`,
+                        `Ref: ${o.REFERENCE} | ${formatShortOrderDate(o.ORDER_DATE)}`,
+                      ]}
+                      status={invNo ? `Inv: ${invNo}` : undefined}
+                      statusColor={invNo ? ['#fbbf24', '#f59e0b'] : undefined}
+                      onPress={() => handlePickEditOrder(o)}
+                      style={editRef === o.REFERENCE ? styles.editListItemSelected : undefined}
+                    />
+                  );
+                }}
+              />
+            ) : (
               <Text style={styles.editListEmpty}>
                 {orders.length ? 'No matching orders.' : 'Loading orders…'}
               </Text>
             )}
           </Tray>
 
-          <FilterModal
+          {editFilterVisible ? (
+            <FilterModal
             visible={editFilterVisible}
             title="Filter Orders"
             resultCount={editFilteredOrders.length}
@@ -2912,9 +2961,18 @@ export default function BookOrderScreen({
             onReset={resetEditFilters}
             onClose={() => setEditFilterVisible(false)}
           />
-        </>
+          ) : null}
+        </View>
       ) : (
-        <>
+      <ScrollView
+        ref={keyboardScrollRef}
+        style={[styles.scrollPage, isCompactMobile && styles.scrollPageCompact]}
+        contentContainerStyle={{ flexGrow: 1, paddingBottom: 180 }}
+        keyboardShouldPersistTaps="handled"
+        automaticallyAdjustKeyboardInsets={true}
+        keyboardDismissMode={Platform.OS === 'ios' ? 'interactive' : 'on-drag'}
+      >
+        {headerAndModeSwitch}
           {/* ── EDIT BANNER (Web: prefillEditOrder banner) ── */}
           {editRef ? (
             <View style={styles.editBanner}>
@@ -2949,7 +3007,8 @@ export default function BookOrderScreen({
                 accessibilityState={{ checked: flagReverse }}
                 disabled={isFormLocked}
                 onPress={() => {
-                  setFlagReverse(v => !v);
+                  const nextReverse = !flagReverse;
+                  setFlagReverse(nextReverse);
                   if (selectedSender || selectedReceiver) {
                     const prevSender = selectedSender;
                     const prevReceiver = selectedReceiver;
@@ -2967,7 +3026,8 @@ export default function BookOrderScreen({
                     setReceiverQuery(prevSQ);
                     setDestPincodeInput(prevOP);
                     setDestCityInput(prevOC);
-                    setSelectedCarrier(prevSender?.CARRIER ? String(prevSender.CARRIER).trim() : '');
+                    const rateContact = nextReverse ? prevReceiver : prevSender;
+                    setSelectedCarrier(rateContact?.CARRIER ? String(rateContact.CARRIER).trim() : '');
                   }
                 }}
                 style={[styles.reverseChip, flagReverse && styles.reverseChipActive, isFormLocked && styles.btnDisabled]}
@@ -4326,10 +4386,9 @@ export default function BookOrderScreen({
           ))}
         </Tray>
       ) : null}
-      </>
-      )}
 
       {/* ── Product & HSN Picker Modal (App-default Dropdown Modal style) ── */}
+      {hsnModalVisible ? (
       <Modal visible={hsnModalVisible} transparent animationType="fade" onRequestClose={() => setHsnModalVisible(false)}>
         <View style={styles.hsnModalOverlay}>
           <Pressable style={StyleSheet.absoluteFill} onPress={() => setHsnModalVisible(false)} />
@@ -4399,8 +4458,10 @@ export default function BookOrderScreen({
           </View>
         </View>
       </Modal>
+      ) : null}
 
       {/* ── Order Date Calendar Picker Modal (Global Component) ── */}
+      {orderDateModalVisible ? (
       <DatePickerModal
         visible={orderDateModalVisible}
         value={orderDate}
@@ -4408,8 +4469,10 @@ export default function BookOrderScreen({
         onClose={() => setOrderDateModalVisible(false)}
         colors={BOOK_GRAD}
       />
+      ) : null}
 
       {/* ── ADD / EDIT CONTACT MODAL (Web: jawaS/book-order-add-contact.js) ── */}
+      {addContactVisible ? (
       <Modal visible={addContactVisible} animationType="slide" transparent onRequestClose={() => setAddContactVisible(false)}>
         <View style={styles.acOverlay}>
           <TouchableOpacity
@@ -4932,8 +4995,10 @@ export default function BookOrderScreen({
           </KeyboardAvoidingView>
         </View>
       </Modal>
+      ) : null}
 
       {/* ── CARRIER COST BREAKDOWN MODAL (Web: carrierCostModal, Manager+) ── */}
+      {buyCostVisible ? (
       <Modal visible={buyCostVisible} animationType="slide" transparent onRequestClose={() => setBuyCostVisible(false)}>
         <View style={styles.acOverlay}>
           <TouchableOpacity
@@ -4955,7 +5020,7 @@ export default function BookOrderScreen({
                     <Text style={styles.acMetaRow} numberOfLines={1}>
                       {isGlobalBooking
                         ? `${selectedCarrier || '—'} · ${intlMatch?.product_code || '—'} · TAT ${intlMatch?.tat_days ?? '—'}d`
-                        : `${selectedCarrier || '—'} · ${selectedMode || '—'} · Zone ${selectedReceiver?.ZONE || '—'}`}
+                        : `${selectedCarrier || '—'} · ${selectedMode || '—'} · Zone ${((!isGlobalBooking && flagReverse) ? selectedSender?.ZONE : selectedReceiver?.ZONE) || '—'}`}
                     </Text>
                   </View>
                   <Button
@@ -5067,11 +5132,13 @@ export default function BookOrderScreen({
           </View>
         </View>
       </Modal>
+      ) : null}
       </ScrollView>
+      )}
       {otpGate.gate}
     </KeyboardAvoidingView>
   );
-}
+});
 
 const styles = StyleSheet.create({
   keyboardPage: { flex: 1, minHeight: 0 },

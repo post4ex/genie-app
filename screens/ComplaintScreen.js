@@ -27,7 +27,7 @@ function ResultField({ label, value }) {
   return <Text style={styles.resultLine}>{label}: <Text style={styles.resultValue}>{value || 'N/A'}</Text></Text>;
 }
 
-export default function ComplaintScreen({ onBackHome = null }) {
+export default function ComplaintScreen({ onBackHome = null, isActive = true }) {
   const [query, setQuery] = useState('');
   const [consignment, setConsignment] = useState(null);
   const [searchLoading, setSearchLoading] = useState(false);
@@ -42,6 +42,7 @@ export default function ComplaintScreen({ onBackHome = null }) {
   const showMessage = (text, kind = 'error') => { setMessage(text); setMessageKind(kind); };
 
   useEffect(() => {
+    if (!isActive) return undefined;
     const handleBack = () => {
       if (consignment) {
         setConsignment(null);
@@ -56,7 +57,7 @@ export default function ComplaintScreen({ onBackHome = null }) {
     };
     const sub = BackHandler.addEventListener('hardwareBackPress', handleBack);
     return () => sub.remove();
-  }, [consignment, onBackHome]);
+  }, [isActive, consignment, onBackHome]);
 
   const searchConsignment = async () => {
     const value = query.trim();

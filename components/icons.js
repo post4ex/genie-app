@@ -26,6 +26,7 @@ export const ICONS = {
   home: 'house',
   orders: 'boxes-stacked',
   book: 'plus',
+  plus: 'plus',
   track: 'magnifying-glass',
   upload: 'cloud-arrow-up',
   menu: 'bars',
@@ -36,6 +37,7 @@ export const ICONS = {
   vault: 'vault',
   admin: 'gear',
   about: 'circle-info',
+  info: 'circle-info',
   crm: 'users',
   scans: 'box-open',
   reports: 'chart-pie',
@@ -63,6 +65,7 @@ export const ICONS = {
   send: 'paper-plane',
   close: 'xmark',
   back: 'arrow-left',
+  bolt: 'bolt',
   forward: 'arrow-right',
   chevronDown: 'chevron-down',
   chevronUp: 'chevron-up',
@@ -125,7 +128,7 @@ export const GRADIENTS = {
   pincode: ['#3b82f6', '#06b6d4'],       // blue → cyan
   zipfinder: ['#14b8a6', '#22c55e'],     // teal → green
   complaint: ['#ef4444', '#f97316'],     // red → orange
-  vault: ['#0f172a', '#334155'],         // slate (premium dark)
+  vault: ['#059669', '#10b981'],         // emerald green (Ledger)
   admin: ['#64748b', '#0ea5e9'],         // slate → sky
   about: ['#8b5cf6', '#6366f1'],         // violet → indigo
   crm: ['#e11d48', '#f43f5e'],           // crimson → rose
@@ -287,6 +290,7 @@ export const MCI_GLYPHS = {
   checkCircle: 'check-circle',
   close: 'close',
   back: 'arrow-left',
+  bolt: 'bolt',
   forward: 'arrow-right',
   search: 'magnify',
   menu: 'menu',

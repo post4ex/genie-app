@@ -2,6 +2,8 @@ import React, { useState } from 'react';
 import { View, Text, StyleSheet, TouchableOpacity, Alert, ActivityIndicator } from 'react-native';
 import GradientText from '../../components/GradientText';
 import ListItem from '../../components/ListItem';
+import TallyPrintBar from '../../components/TallyPrintBar';
+import { buildTallyVoucherHtml } from '../../utils/tallyPrint';
 import { money, moneySigned, vaultSharedStyles } from './vaultShared';
 
 export function Row({ item, isSelected, onSelect }) {
@@ -115,6 +117,27 @@ export function Detail({ item, onRefresh, apiCall, role = 'ACCOUNTANT' }) {
           <Text style={vaultSharedStyles.detailValue}>Dr Accounts Payable, Cr Accounts Receivable</Text>
         </View>
       </View>
+
+      <TallyPrintBar
+        title={`Contra - ${item.party_code}`}
+        fileName={`contra_${item.party_code || 'voucher'}.pdf`}
+        buildHtml={() => buildTallyVoucherHtml({
+          voucherType: 'CONTRA VOUCHER',
+          docNo: `CNT-${item.party_code || '001'}`,
+          date: Date.now(),
+          partyLabel: 'Dual Party',
+          partyName: item.party_name || item.name || item.party_code,
+          partyCode: item.party_code,
+          referenceLabel: 'Net Due',
+          referenceValue: netDue >= 0 ? `${money(netDue)} Rec` : `${money(Math.abs(netDue))} Pay`,
+          amount: offset,
+          narration: `Contra voucher netting (${money(rec)} Receivable vs ${money(pay)} Payable)`,
+          entries: [
+            { account_code: '2000', account_name: 'Accounts Payable', memo: 'Contra offset', debit: offset, credit: 0 },
+            { account_code: '1010', account_name: 'Accounts Receivable', memo: 'Contra offset', debit: 0, credit: offset },
+          ],
+        })}
+      />
 
       {canExecute && offset > 0 && (
         <TouchableOpacity

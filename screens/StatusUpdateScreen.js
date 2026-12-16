@@ -8,9 +8,9 @@
 // Flow stays: find → pick → UpdateStatusModal (shared with Orders detail).
 // Fully static list — no Animated.
 
-import React, { useMemo, useRef, useState, useEffect } from 'react';
+import React, { useMemo, useRef, useState, useEffect, useCallback } from 'react';
 import {
-  FlatList, RefreshControl, StyleSheet, Text, View, TouchableOpacity, BackHandler,
+  FlatList, Platform, RefreshControl, StyleSheet, Text, View, TouchableOpacity, BackHandler,
 } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import { COLORS } from '../styles/theme';
@@ -129,7 +129,8 @@ const checkIsNoAwb = (o, shipmentsMap = {}) => {
 // AWB is the title (or "No AWB"), then consignor → consignee, then
 // "Ref: REF | date" and the carrier. Rows missing carrier/AWB (and not yet
 // delivered) get the amber incomplete highlight.
-function AssignRow({ order, b2b2cMap, shipmentsMap, onPress }) {
+const AssignRow = React.memo(function AssignRow({ order, b2b2cMap, shipmentsMap, onSelect }) {
+  const handlePress = useCallback(() => onSelect?.(order), [onSelect, order]);
   const awb = getAwbNumber(order, shipmentsMap);
   const carrier = getCarrier(order, shipmentsMap);
   const consignor = b2b2cMap[order?.CONSIGNOR]?.NAME || order?.CONSIGNOR || 'Unknown';
@@ -147,16 +148,17 @@ function AssignRow({ order, b2b2cMap, shipmentsMap, onPress }) {
           `Ref: ${order?.REFERENCE || '—'} | ${order?.ORDER_DATE ? fmtDate(order.ORDER_DATE) : '—'}`,
           carrier || 'No Carrier',
         ]}
-        onPress={onPress}
+        onPress={handlePress}
       />
     </View>
   );
-}
+});
 
 // ── Assign Global list row — web `ag-list li` parity ────────────────────────
 // INTL_AWB drives completion (the domestic AWB is only the nearby-airport
 // leg), amber highlight while the intl leg is unbooked.
-function AssignGlobalRow({ order, b2b2cMap, onPress }) {
+const AssignGlobalRow = React.memo(function AssignGlobalRow({ order, b2b2cMap, onSelect }) {
+  const handlePress = useCallback(() => onSelect?.(order), [onSelect, order]);
   const cneeObj = b2b2cMap[order?.CONSIGNEE] || {};
   const consignor = b2b2cMap[order?.CONSIGNOR]?.NAME || order?.CONSIGNOR || 'Unknown';
   const consignee = cneeObj.NAME || order?.CONSIGNEE || 'Unknown';
@@ -176,14 +178,15 @@ function AssignGlobalRow({ order, b2b2cMap, onPress }) {
           `Ref: ${order?.REFERENCE || '—'} | ${order?.ORDER_DATE ? fmtDate(order.ORDER_DATE) : '—'}`,
           `${order?.CHG_WT || order?.WEIGHT || 0} kg`,
         ].filter(Boolean)}
-        onPress={onPress}
+        onPress={handlePress}
       />
     </View>
   );
-}
+});
 
 // ── List row — identical to the Orders page (WebShipmentListItem) ────────────
-function StatusRow({ order, b2b2cMap, modesMap, shipmentsMap, isAssignMode, onPress }) {
+const StatusRow = React.memo(function StatusRow({ order, b2b2cMap, modesMap, shipmentsMap, isAssignMode, onSelect }) {
+  const handlePress = useCallback(() => onSelect?.(order), [onSelect, order]);
   const isNoAwb = checkIsNoAwb(order, shipmentsMap);
   const stateRaw = getOrderState(order, shipmentsMap);
   const stateCfg = STATE_CONFIG[stateRaw] || STATE_CONFIG.pending;
@@ -213,17 +216,17 @@ function StatusRow({ order, b2b2cMap, modesMap, shipmentsMap, isAssignMode, onPr
           `📍 ${order?.ORIGIN_CITY || 'DDN'} → 🏁 ${order?.DEST_CITY || 'DEST'}`,
         ]}
         status={isAssignMode && isNoAwb ? 'UNASSIGNED' : stateCfg.label}
-        onPress={onPress}
+        onPress={handlePress}
       />
     </View>
   );
-}
+});
 
-export default function StatusUpdateScreen({
+const StatusUpdateScreen = React.memo(function StatusUpdateScreen({
   orders = [], token = '', apiBase = '', role = 'STAFF', onRefresh,
   b2b2cMap = {}, carriersMap = {}, modesMap = {}, shipmentsMap = {},
   productsMap = {}, multiboxMap = {},
-  onBackHome = null,
+  onBackHome = null, isActive = true,
 }) {
   const [viewMode, setViewMode] = useState('assign'); // 'assign' | 'docket' | 'runsheet' | 'manifest'
   const modeCfg = VIEW_MODES.find((m) => m.key === viewMode) || VIEW_MODES[0];
@@ -243,6 +246,7 @@ export default function StatusUpdateScreen({
   const [filterPayMode, setFilterPayMode] = useState('ALL');
 
   useEffect(() => {
+    if (!isActive) return undefined;
     const handleBack = () => {
       if (globalTarget) {
         setGlobalTarget(null);
@@ -268,7 +272,7 @@ export default function StatusUpdateScreen({
     };
     const sub = BackHandler.addEventListener('hardwareBackPress', handleBack);
     return () => sub.remove();
-  }, [globalTarget, assignTarget, target, filterModalVisible, onBackHome]);
+  }, [isActive, globalTarget, assignTarget, target, filterModalVisible, onBackHome]);
 
   // Set when the modal was opened by an exact AWB/REF match (scan/typed) so we
   // can clear the search box on close instead of leaving a single-row filter.
@@ -464,19 +468,23 @@ export default function StatusUpdateScreen({
             <FlatList
               data={filtered}
               keyExtractor={(o, i) => o?.REFERENCE || o?.AWB_NUMBER || String(i)}
+              initialNumToRender={10}
+              maxToRenderPerBatch={10}
+              windowSize={7}
+              removeClippedSubviews={Platform.OS === 'android'}
               renderItem={({ item }) =>
                 isGlobalScope ? (
                   <AssignGlobalRow
                     order={item}
                     b2b2cMap={b2b2cMap}
-                    onPress={() => setGlobalTarget(item)}
+                    onSelect={setGlobalTarget}
                   />
                 ) : viewMode === 'assign' ? (
                   <AssignRow
                     order={item}
                     b2b2cMap={b2b2cMap}
                     shipmentsMap={shipmentsMap}
-                    onPress={() => setAssignTarget(item)}
+                    onSelect={setAssignTarget}
                   />
                 ) : (
                   <StatusRow
@@ -485,7 +493,7 @@ export default function StatusUpdateScreen({
                     modesMap={modesMap}
                     shipmentsMap={shipmentsMap}
                     isAssignMode={false}
-                    onPress={() => setTarget(item)}
+                    onSelect={setTarget}
                   />
                 )
               }
@@ -536,67 +544,77 @@ export default function StatusUpdateScreen({
         </Tray>
       )}
 
-      <FilterModal
-        visible={filterModalVisible}
-        title="Filter Shipments"
-        // Show the result count only when filters are actually active (Orders parity).
-        resultCount={hasActiveAdvancedFilters ? filtered.length : undefined}
-        sections={[
-          { title: 'SHIPMENT STATUS', options: STATUS_OPTIONS, selected: filterStatus, onSelect: setFilterStatus, half: true },
-          { title: 'PAYMENT MODE', options: PAY_OPTIONS, selected: filterPayMode, onSelect: setFilterPayMode, half: true },
-        ]}
-        onApply={() => setFilterModalVisible(false)}
-        onReset={handleResetAdvancedFilters}
-        onClose={() => setFilterModalVisible(false)}
-      />
+      {filterModalVisible ? (
+        <FilterModal
+          visible={filterModalVisible}
+          title="Filter Shipments"
+          // Show the result count only when filters are actually active (Orders parity).
+          resultCount={hasActiveAdvancedFilters ? filtered.length : undefined}
+          sections={[
+            { title: 'SHIPMENT STATUS', options: STATUS_OPTIONS, selected: filterStatus, onSelect: setFilterStatus, half: true },
+            { title: 'PAYMENT MODE', options: PAY_OPTIONS, selected: filterPayMode, onSelect: setFilterPayMode, half: true },
+          ]}
+          onApply={() => setFilterModalVisible(false)}
+          onReset={handleResetAdvancedFilters}
+          onClose={() => setFilterModalVisible(false)}
+        />
+      ) : null}
 
-      <UpdateStatusModal
-        visible={!!target}
-        onClose={closeModal}
-        order={target}
-        token={token}
-        apiBase={apiBase}
-        role={role}
-        defaultStatus="Delivered"
-        b2b2cMap={b2b2cMap}
-        onSuccess={handleSuccess}
-      />
+      {target ? (
+        <UpdateStatusModal
+          visible={!!target}
+          onClose={closeModal}
+          order={target}
+          token={token}
+          apiBase={apiBase}
+          role={role}
+          defaultStatus="Delivered"
+          b2b2cMap={b2b2cMap}
+          onSuccess={handleSuccess}
+        />
+      ) : null}
 
-      <AssignCarrierModal
-        visible={!!assignTarget}
-        onClose={() => setAssignTarget(null)}
-        order={assignTarget}
-        token={token}
-        apiBase={apiBase}
-        b2b2cMap={b2b2cMap}
-        carriersMap={carriersMap}
-        onSuccess={(ref, carrier, awb) => {
-          showToast({ title: 'Carrier & AWB Assigned', msg: `${ref} → ${carrier} (${awb})`, tone: 'success' });
-          if (onRefresh) onRefresh();
-        }}
-      />
+      {assignTarget ? (
+        <AssignCarrierModal
+          visible={!!assignTarget}
+          onClose={() => setAssignTarget(null)}
+          order={assignTarget}
+          token={token}
+          apiBase={apiBase}
+          b2b2cMap={b2b2cMap}
+          carriersMap={carriersMap}
+          onSuccess={(ref, carrier, awb) => {
+            showToast({ title: 'Carrier & AWB Assigned', msg: `${ref} → ${carrier} (${awb})`, tone: 'success' });
+            if (onRefresh) onRefresh();
+          }}
+        />
+      ) : null}
 
-      <AssignGlobalModal
-        visible={!!globalTarget}
-        onClose={() => setGlobalTarget(null)}
-        order={globalTarget}
-        token={token}
-        apiBase={apiBase}
-        b2b2cMap={b2b2cMap}
-        boxes={multiboxMap[globalTarget?.REFERENCE] || []}
-        products={productsMap[globalTarget?.REFERENCE] || []}
-        onSuccess={({ reference, awb, booked }) => {
-          showToast({
-            title: booked ? 'Global Booking Confirmed' : 'Intl AWB Saved',
-            msg: booked ? `${reference} → Intl AWB ${awb || 'Generated'}` : `${reference} → ${awb}`,
-            tone: 'success',
-          });
-          if (onRefresh) onRefresh();
-        }}
-      />
+      {globalTarget ? (
+        <AssignGlobalModal
+          visible={!!globalTarget}
+          onClose={() => setGlobalTarget(null)}
+          order={globalTarget}
+          token={token}
+          apiBase={apiBase}
+          b2b2cMap={b2b2cMap}
+          boxes={multiboxMap[globalTarget?.REFERENCE] || []}
+          products={productsMap[globalTarget?.REFERENCE] || []}
+          onSuccess={({ reference, awb, booked }) => {
+            showToast({
+              title: booked ? 'Global Booking Confirmed' : 'Intl AWB Saved',
+              msg: booked ? `${reference} → Intl AWB ${awb || 'Generated'}` : `${reference} → ${awb}`,
+              tone: 'success',
+            });
+            if (onRefresh) onRefresh();
+          }}
+        />
+      ) : null}
     </View>
   );
-}
+});
+
+export default StatusUpdateScreen;
 
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: '#f8fafc', paddingHorizontal: 14, paddingTop: 12 },

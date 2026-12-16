@@ -36,7 +36,7 @@ const LINE_MAX = 86;
 // Expanded camera stage height.
 const SCAN_H = 236;
 
-export default function SearchBar({
+function SearchBar({
   inputRef,
   value,
   onChangeText,
@@ -462,3 +462,5 @@ const styles = StyleSheet.create({
 
   pressed: { opacity: 0.65 },
 });
+
+export default React.memo(SearchBar);
