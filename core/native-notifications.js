@@ -1,4 +1,4 @@
-import { Platform } from 'react-native';
+import { NativeModules, Platform } from 'react-native';
 
 let _Notifications = null;
 function getNotificationsModule() {
@@ -67,7 +67,9 @@ export async function configureNativeNotifications() {
       try {
         await Notifications.setNotificationChannelAsync('genie-updates', {
           name: 'Genie updates',
-          importance: Notifications.AndroidImportance?.DEFAULT ?? 3,
+          importance: Notifications.AndroidImportance?.HIGH ?? 4,
+          sound: 'default',
+          enableVibrate: true,
         });
       } catch (_) {
         // Expo Go on some Android/ChromeOS builds rejects channel creation; keep permissions intact.
@@ -109,10 +111,49 @@ export async function presentNativeNotification(notification) {
 }
 
 /**
+ * Start native Android Foreground Service for instant Firebase-free notifications
+ * (survives swiping the app out of Recents). No-op on Web and Expo Go.
+ */
+export async function startNativeLiveSync(sessionToken, lastStamp = 0) {
+  if (Platform.OS !== 'android' || !sessionToken) return;
+  try {
+    const mod = NativeModules?.GenieSync;
+    if (!mod?.startSync) return;
+    await configureNativeNotifications();
+    const { API_BASE } = require('./config');
+    let stamp = Number(lastStamp || 0);
+    if (!stamp) {
+      try {
+        const { getLastEventStamp } = require('./storage');
+        stamp = Number((await getLastEventStamp()) || 0);
+      } catch (_) {}
+    }
+    mod.startSync(String(API_BASE || ''), String(sessionToken), stamp || Date.now());
+  } catch (e) {
+    console.warn('[Notifications] startNativeLiveSync failed:', e?.message || e);
+  }
+}
+
+export function updateNativeSyncStamp(lastStamp) {
+  if (Platform.OS !== 'android' || !lastStamp) return;
+  try {
+    NativeModules?.GenieSync?.updateStamp?.(Number(lastStamp));
+  } catch (_) {}
+}
+
+export function stopNativeLiveSync() {
+  if (Platform.OS !== 'android') return;
+  try {
+    NativeModules?.GenieSync?.stopSync?.();
+  } catch (_) {}
+}
+
+/**
  * Register device's Expo Push Token with FastAPI backend
  */
 export async function registerPushTokenWithServer(sessionToken) {
   if (Platform.OS === 'web' || !sessionToken) return;
+  startNativeLiveSync(sessionToken).catch(() => {});
   try {
     const Notifications = getNotificationsModule();
     if (!Notifications) return;

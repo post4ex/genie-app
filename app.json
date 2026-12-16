@@ -49,7 +49,8 @@
           "icon": "./assets/icon.png",
           "color": "#9C2007"
         }
-      ]
+      ],
+      "./plugins/withGenieLiveSync"
     ],
     "updates": {
       "enabled": true,

@@ -53,11 +53,15 @@ TaskManager.defineTask(BACKGROUND_SYNC_TASK, async () => {
       // Check if any new notifications were received to alert user
       const notifs = result.events.filter((e) => e.COLLECTION === 'NOTIFICATIONS' && (e.ACTION === 'create' || e.ACTION === 'insert'));
       if (notifs.length > 0) {
-        await presentNativeNotification(
-          'New Post4ex Updates',
-          `You have ${notifs.length} new update${notifs.length > 1 ? 's' : ''}.`,
-          { type: 'background_sync' }
-        ).catch(() => {});
+        const latest = notifs[notifs.length - 1];
+        const row = latest?.DATA || latest?.data || {};
+        await presentNativeNotification({
+          NOTIF_ID: row.NOTIF_ID || latest.ROW_KEY || '',
+          LEVEL: row.LEVEL || 'INFO',
+          MESSAGE: notifs.length === 1
+            ? (row.MESSAGE || 'New Genie notification')
+            : `You have ${notifs.length} new Genie updates.`,
+        }).catch(() => {});
       }
 
       console.log(`[BackgroundSync] successfully synced ${result.events.length} background events into SQLite`);
