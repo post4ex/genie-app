@@ -16,6 +16,7 @@ import * as Print from 'expo-print';
 import * as DocumentPicker from 'expo-document-picker';
 import { manipulateAsync, SaveFormat } from 'expo-image-manipulator';
 import { CameraView, scanFromURLAsync, useCameraPermissions } from 'expo-camera';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import PdfPageImageModule from 'expo-pdf-page-image';
 import { FilterImage } from 'react-native-svg/filter-image';
 import Dropdown from '../components/Dropdown';
@@ -128,6 +129,7 @@ function UploaderScreen({
   launchKey = '', onBackHome = null, isActive = true,
 }) {
   const { width: windowWidth, height: windowHeight } = useWindowDimensions();
+  const insets = useSafeAreaInsets();
   // Web breakpoint: stacked layout below 1024px.
   const isCompactMobile = windowWidth < 1024;
   const normalized = useMemo(
@@ -179,6 +181,7 @@ function UploaderScreen({
   const [cropImageUri, setCropImageUri] = useState('');
   const [cropPreviewUri, setCropPreviewUri] = useState('');
   const [cropBusy, setCropBusy] = useState(false);
+  const [ocrResultModal, setOcrResultModal] = useState(null);
   // Web getUserMedia live camera / native CameraView
   const [webCameraActive, setWebCameraActive] = useState(false);
   const [webCaptured, setWebCaptured] = useState(false);
@@ -900,7 +903,12 @@ function UploaderScreen({
       } else if (selectedTaskIndex != null && tasks[selectedTaskIndex]?.type && tasks[selectedTaskIndex].type !== 'complete') {
         applyScanResult(candidate);
       } else {
-        Alert.alert('OCR extraction complete', `Mobiles: ${mobiles.length ? mobiles.join(', ') : 'None found'}\nGSTs: ${gsts.length ? gsts.join(', ') : 'None found'}\nPINs: ${pins.length ? pins.join(', ') : 'None found'}\n\nText: ${text.slice(0, 500)}`);
+        setOcrResultModal({
+          mobiles: mobiles.length ? mobiles.join(', ') : 'None found',
+          gsts: gsts.length ? gsts.join(', ') : 'None found',
+          pins: pins.length ? pins.join(', ') : 'None found',
+          text,
+        });
         reply('OCR extraction complete.');
       }
     } catch (error) { reply(`OCR failed: ${error.message}`, true); }
@@ -1952,9 +1960,9 @@ function UploaderScreen({
   );
 
   const renderNativeCropModal = () => (
-    <Modal visible={nativeCropVisible && Platform.OS !== 'web'} animationType="fade" onRequestClose={() => setNativeCropVisible(false)}>
-      <View style={styles.cropModalWrap}>
-        <View style={styles.cropModalStage}>
+    <Modal visible={nativeCropVisible && Platform.OS !== 'web'} animationType="none" statusBarTranslucent hardwareAccelerated onRequestClose={() => setNativeCropVisible(false)}>
+      <View style={[styles.cropModalWrap, { paddingTop: Math.max(insets.top + 8, 32), paddingBottom: Math.max(insets.bottom + 14, 24) }]}>
+        <View style={[styles.cropModalStage, { position: 'relative' }]}>
           {NativeWebView && nativeCropHtml ? (
             <NativeWebView
               ref={cropWebRef}
@@ -1989,16 +1997,28 @@ function UploaderScreen({
           ) : cropImageUri ? (
             <Image source={{ uri: cropImageUri }} style={{ flex: 1 }} resizeMode="contain" />
           ) : null}
-        </View>
-        <View style={styles.cropButtonsInline}>
-          <Button variant="glass" size="sm" icon="rotate-right" label="Rotate" disabled={cropBusy} onPress={rotateNativeCrop} />
-          <Button variant={enhancePanelVisible ? 'otp' : 'glass'} size="sm" label="Enhance" onPress={() => setEnhancePanelVisible((v) => !v)} />
-          <Button variant="glass" size="sm" label="OCR" disabled={cropBusy} onPress={() => runNativeOcr(cropImageUri)} />
-          <Button variant="danger" size="sm" icon="close" label="Cancel" onPress={() => setNativeCropVisible(false)} />
-          <Button variant="primary" size="sm" icon="check" label={cropBusy ? 'Cropping…' : 'Crop'} loading={cropBusy} disabled={cropBusy} onPress={confirmNativeCrop} />
+          <View style={{ position: 'absolute', top: 10, right: 10, zIndex: 20, flexDirection: 'row', gap: 8 }}>
+            <Button
+              variant="glass"
+              size="sm"
+              iconOnly
+              icon="rotate-right"
+              disabled={cropBusy}
+              onPress={rotateNativeCrop}
+              accessibilityLabel="Rotate image"
+            />
+            <Button
+              variant="danger"
+              size="sm"
+              iconOnly
+              icon="close"
+              onPress={() => setNativeCropVisible(false)}
+              accessibilityLabel="Cancel crop"
+            />
+          </View>
         </View>
         {enhancePanelVisible ? (
-          <View style={[styles.enhanceSliderPanel, { width: '100%', marginTop: 8 }]}>
+          <View style={[styles.enhanceSliderPanel, { width: '100%', marginTop: 8, marginBottom: 4 }]}>
             <View style={styles.nativeEnhanceButtons}>
               <TouchableOpacity style={styles.nativeEnhanceBtn} onPress={autoEnhance}><Text style={styles.nativeEnhanceText}>Auto</Text></TouchableOpacity>
               <TouchableOpacity style={[styles.nativeEnhanceBtn, enhancements.greyscale && styles.nativeEnhanceBtnActive]} onPress={toggleGreyscale}><Text style={styles.nativeEnhanceText}>Grey</Text></TouchableOpacity>
@@ -2018,12 +2038,16 @@ function UploaderScreen({
             </View>
           </View>
         ) : null}
+        <View style={styles.cropButtonsInline}>
+          <Button variant={enhancePanelVisible ? 'primary' : 'otp'} size="sm" label="Enhance" onPress={() => setEnhancePanelVisible((v) => !v)} style={{ flex: 1 }} />
+          <Button variant="mint" size="sm" icon="check" label={cropBusy ? 'Cropping…' : 'Crop'} loading={cropBusy} disabled={cropBusy} onPress={confirmNativeCrop} style={{ flex: 1 }} />
+        </View>
       </View>
     </Modal>
   );
 
   const renderNativeCameraModal = () => (
-    <Modal visible={nativeCameraActive && Platform.OS !== 'web'} animationType="fade" onRequestClose={stopNativeCamera}>
+    <Modal visible={nativeCameraActive && Platform.OS !== 'web'} animationType="none" statusBarTranslucent hardwareAccelerated onRequestClose={stopNativeCamera}>
       <View style={styles.fullCameraWrap}>
         <CameraView
           ref={nativeCameraRef}
@@ -2035,7 +2059,7 @@ function UploaderScreen({
           onCameraReady={() => setNativeCameraReady(true)}
         />
         <TouchableOpacity activeOpacity={1} style={StyleSheet.absoluteFill} onPress={triggerCameraFocus} />
-        <View style={styles.fullCameraTop}>
+        <View style={[styles.fullCameraTop, { paddingTop: Math.max(insets.top + 10, 36) }]}>
           <TouchableOpacity style={styles.fullCameraPill} onPress={stopNativeCamera}>
             <Text style={styles.fullCameraPillText}>✕ Close</Text>
           </TouchableOpacity>
@@ -2046,7 +2070,7 @@ function UploaderScreen({
             <Text style={styles.fullCameraPillText}>Flash: {cameraFlash.toUpperCase()}</Text>
           </TouchableOpacity>
         </View>
-        <View style={styles.fullCameraBottom}>
+        <View style={[styles.fullCameraBottom, { paddingBottom: Math.max(insets.bottom + 18, 28) }]}>
           {imageQueue.length > 0 ? (
             <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.fullCameraThumbs}>
               {imageQueue.map((uri, idx) => (
@@ -2352,6 +2376,43 @@ function UploaderScreen({
         </View>
       </Modal>
       ) : null}
+
+      {ocrResultModal ? (
+        <Modal visible animationType="none" transparent statusBarTranslucent hardwareAccelerated onRequestClose={() => setOcrResultModal(null)}>
+          <View style={styles.previewModal}>
+            <View style={[styles.previewCard, { maxWidth: 440, padding: 14 }]}>
+              <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
+                <View>
+                  <Text style={{ fontSize: 15, fontWeight: '900', color: '#0f172a' }}>OCR Extraction Complete</Text>
+                  <Text style={{ fontSize: 11, color: '#64748b' }}>Touch and hold any text below to select &amp; copy</Text>
+                </View>
+                <Button variant="tint" size="sm" iconOnly icon="close" onPress={() => setOcrResultModal(null)} accessibilityLabel="Close" />
+              </View>
+              <ScrollView style={{ maxHeight: 360 }} contentContainerStyle={{ gap: 8 }} keyboardShouldPersistTaps="handled">
+                <View style={{ backgroundColor: '#f8fafc', borderRadius: 10, borderWidth: 1, borderColor: '#e2e8f0', padding: 10, gap: 4 }}>
+                  <Text selectable selectionColor="#bfdbfe" style={{ fontSize: 12, color: '#0f172a' }}>
+                    <Text style={{ fontWeight: '800' }}>Mobiles: </Text>{ocrResultModal.mobiles}
+                  </Text>
+                  <Text selectable selectionColor="#bfdbfe" style={{ fontSize: 12, color: '#0f172a' }}>
+                    <Text style={{ fontWeight: '800' }}>GSTs: </Text>{ocrResultModal.gsts}
+                  </Text>
+                  <Text selectable selectionColor="#bfdbfe" style={{ fontSize: 12, color: '#0f172a' }}>
+                    <Text style={{ fontWeight: '800' }}>PINs: </Text>{ocrResultModal.pins}
+                  </Text>
+                </View>
+                <View style={{ backgroundColor: '#f8fafc', borderRadius: 10, borderWidth: 1, borderColor: '#e2e8f0', padding: 10 }}>
+                  <Text style={{ fontSize: 10.5, fontWeight: '800', color: '#475569', marginBottom: 4 }}>EXTRACTED TEXT (HOLD TO SELECT)</Text>
+                  <Text selectable selectionColor="#bfdbfe" style={{ fontSize: 12.5, lineHeight: 19, color: '#0f172a' }}>
+                    {ocrResultModal.text}
+                  </Text>
+                </View>
+              </ScrollView>
+              <Button variant="primary" size="md" label="Done" onPress={() => setOcrResultModal(null)} style={{ marginTop: 10 }} />
+            </View>
+          </View>
+        </Modal>
+      ) : null}
+
       {otpGate.gate}
     </KeyboardAvoidingView>
   );

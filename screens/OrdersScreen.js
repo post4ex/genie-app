@@ -20,6 +20,7 @@ import ShipmentsReportModal from '../components/ShipmentsReportModal';
 import SearchBar from '../components/SearchBar';
 import FilterBar from '../components/FilterBar';
 import FilterModal from '../components/FilterModal';
+import DatePickerModal from '../components/DatePickerModal';
 import ListItem from '../components/ListItem';
 import { accentSparkle } from '../components/Tile';
 import Icon, { GradientGlyph, GradientIcon } from '../components/icons';
@@ -188,6 +189,10 @@ function OrdersScreen({
   const [assignCarrier, setAssignCarrier] = useState('');
   const [assignAwb, setAssignAwb] = useState('');
   const [assignOrderDate, setAssignOrderDate] = useState('');
+  const [assignDateTarget, setAssignDateTarget] = useState(null);
+  const [notifyModal, setNotifyModal] = useState(null);
+  const [notifySel, setNotifySel] = useState({ consignor: true, consignee: true, client: false, groups: false });
+  const [notifySending, setNotifySending] = useState(false);
   const [assignTransitDate, setAssignTransitDate] = useState('');
   const [assignSaving, setAssignSaving] = useState(false);
   const [assignMessage, setAssignMessage] = useState('');
@@ -348,6 +353,90 @@ function OrdersScreen({
 
   const partyEmails = (o) => [...new Set([b2b2cMap[o?.CONSIGNOR]?.EMAIL, b2b2cMap[o?.CONSIGNEE]?.EMAIL].filter(Boolean))];
   const partyMobiles = (o) => [b2b2cMap[o?.CONSIGNOR]?.MOBILE, b2b2cMap[o?.CONSIGNEE]?.MOBILE].filter(Boolean).join(',');
+
+  const parseGroupList = (raw) => {
+    if (!raw) return [];
+    if (Array.isArray(raw)) return raw.map((x) => String(x || '').trim()).filter(Boolean);
+    const s = String(raw).trim();
+    if (!s) return [];
+    if (s.startsWith('[')) {
+      try {
+        const arr = JSON.parse(s);
+        if (Array.isArray(arr)) return arr.map((x) => String(x || '').trim()).filter(Boolean);
+      } catch (_) {}
+    }
+    return s.split(',').map((x) => x.trim()).filter(Boolean);
+  };
+
+  const resolveNotifyTargets = (o, channel) => {
+    const cnor = b2b2cMap[o?.CONSIGNOR] || {};
+    const cnee = b2b2cMap[o?.CONSIGNEE] || {};
+    const clientRec = b2bList.find((c) => String(c?.CODE || '').toUpperCase() === String(o?.CODE || '').toUpperCase()) || {};
+    const pick = (rec, isClient = false) => {
+      if (channel === 'mail') return String(rec?.EMAIL || '').trim();
+      return String((isClient ? (rec?.MOBILE_NUMBER || rec?.MOBILE) : rec?.MOBILE) || '').trim();
+    };
+    const groupIds = channel === 'wa' ? parseGroupList(clientRec?.WP_GROUP) : [];
+    return {
+      consignor: { label: 'Consignor', name: cnor.NAME || o?.CONSIGNOR || 'Consignor', contact: pick(cnor) },
+      consignee: { label: 'Consignee', name: cnee.NAME || o?.CONSIGNEE || 'Consignee', contact: pick(cnee) },
+      client: { label: 'Client', name: clientRec.B2B_NAME || clientRec.NAME || o?.CODE || 'Client', contact: pick(clientRec, true) },
+      ...(channel === 'wa'
+        ? {
+            groups: {
+              label: 'Groups',
+              name: clientRec.B2B_NAME || clientRec.NAME || o?.CODE || 'Client Groups',
+              contact: groupIds.join(','),
+              display: groupIds.length ? `${groupIds.length} group(s)` : '',
+            },
+          }
+        : {}),
+    };
+  };
+
+  const openNotifyPrompt = (channel, title, order, onConfirm) => {
+    if (!order) return;
+    const targets = resolveNotifyTargets(order, channel);
+    const hasAny = Boolean(targets.consignor.contact || targets.consignee.contact || targets.client.contact || targets.groups?.contact);
+    if (!hasAny) {
+      toast(
+        channel === 'mail' ? 'No Email' : 'No Mobile',
+        channel === 'mail'
+          ? 'No email address on file for consignor, consignee, or client.'
+          : 'No mobile number or group on file for consignor, consignee, or client.',
+      );
+      return;
+    }
+    const hasParties = Boolean(targets.consignor.contact || targets.consignee.contact);
+    setNotifySel({
+      consignor: Boolean(targets.consignor.contact),
+      consignee: Boolean(targets.consignee.contact),
+      client: !hasParties && Boolean(targets.client.contact),
+      groups: !hasParties && !targets.client.contact && Boolean(targets.groups?.contact),
+    });
+    setNotifySending(false);
+    setNotifyModal({ channel, title, order, targets, onConfirm });
+  };
+
+  const confirmNotifyPrompt = async () => {
+    if (!notifyModal || notifySending) return;
+    const { targets, onConfirm, channel } = notifyModal;
+    const picked = ['consignor', 'consignee', 'client', 'groups']
+      .filter((k) => notifySel[k] && targets[k]?.contact)
+      .flatMap((k) => String(targets[k].contact).split(',').map((x) => x.trim()).filter(Boolean));
+    const unique = [...new Set(picked)];
+    if (!unique.length) {
+      toast('Select Recipient', `Select at least one ${channel === 'mail' ? 'email' : 'WhatsApp'} recipient.`);
+      return;
+    }
+    setNotifySending(true);
+    try {
+      await onConfirm(unique.join(','));
+      setNotifyModal(null);
+    } finally {
+      setNotifySending(false);
+    }
+  };
 
   // ── Advanced filters (status/branch/code/carrier/pay-mode/search) ──
   // Shared by the list view AND the tile counts, so the tiles live-update as
@@ -692,18 +781,16 @@ function OrdersScreen({
     setPodViewerIsPdf(isPdfUpload(upload));
   };
 
-  const mailShipment = async (o) => {
-    const emails = partyEmails(o);
-    if (!emails.length) { toast('No Email', 'No email address on file for consignor or consignee.'); return; }
-    try {
-      await apiCall('/api/mailOrder', { reference: o.REFERENCE, to: emails.join(','), template: 'SHIPMENT_DETAIL', template_vars: {} });
-      toast('✅ Email sent', `To: ${emails.join(', ')}`);
-    } catch (e) { toast('❌ Mail failed', e.message); }
+  const mailShipment = (o) => {
+    openNotifyPrompt('mail', `Email Shipment · ${o.AWB_NUMBER || o.REFERENCE}`, o, async (toCsv) => {
+      try {
+        await apiCall('/api/mailOrder', { reference: o.REFERENCE, to: toCsv, template: 'SHIPMENT_DETAIL', template_vars: {} });
+        toast('✅ Email sent', `To: ${toCsv}`);
+      } catch (e) { toast('❌ Mail failed', e.message); }
+    });
   };
 
-  const mailShipmentTracking = async (o) => {
-    const emails = partyEmails(o);
-    if (!emails.length) { toast('No Email', 'No email address on file.'); return; }
+  const mailShipmentTracking = (o) => {
     const s = liveTracking?.shipment || {};
     const movs = liveTracking?.movements || [];
     const sc = STATE_CONFIG[normalizeShipmentState(s.state)] || STATE_CONFIG.intransit;
@@ -711,24 +798,24 @@ function OrdersScreen({
     const movTable = movs.length
       ? `<table style='border-collapse:collapse;width:100%;font-size:12px'><thead><tr><th style='border:1px solid #ddd;padding:5px;background:#f5f5f5'>Date</th><th style='border:1px solid #ddd;padding:5px;background:#f5f5f5'>Time</th><th style='border:1px solid #ddd;padding:5px;background:#f5f5f5'>Location</th><th style='border:1px solid #ddd;padding:5px;background:#f5f5f5'>Activity</th></tr></thead><tbody>${movRows}</tbody></table>`
       : '<p style="font-size:12px;color:#999">No movement history available.</p>';
-    try {
-      await apiCall('/api/mailOrder', {
-        reference: o.REFERENCE, to: emails.join(','), template: 'SHIPMENT_TRACKING',
-        template_vars: {
-          STATUS_LABEL: sc.label,
-          STATUS_ROW: s.status_raw ? `<tr><td style='padding:8px 10px;font-weight:bold;background:#f5f5f5'>Status</td><td style='padding:8px 10px'>${esc(s.status_raw)}</td></tr>` : '',
-          ORIGIN_ROW: s.carrier_origin ? `<tr><td style='padding:8px 10px;font-weight:bold'>Origin</td><td style='padding:8px 10px'>${esc(s.carrier_origin)}</td></tr>` : '',
-          DEST_ROW: s.carrier_destination ? `<tr><td style='padding:8px 10px;font-weight:bold;background:#f5f5f5'>Destination</td><td style='padding:8px 10px'>${esc(s.carrier_destination)}</td></tr>` : '',
-          MOV_TABLE: movTable,
-        },
-      });
-      toast('✅ Email sent', `Tracking status to ${emails.join(', ')}`);
-    } catch (e) { toast('❌ Mail failed', e.message); }
+    openNotifyPrompt('mail', `Email Tracking · ${o.AWB_NUMBER || o.REFERENCE}`, o, async (toCsv) => {
+      try {
+        await apiCall('/api/mailOrder', {
+          reference: o.REFERENCE, to: toCsv, template: 'SHIPMENT_TRACKING',
+          template_vars: {
+            STATUS_LABEL: sc.label,
+            STATUS_ROW: s.status_raw ? `<tr><td style='padding:8px 10px;font-weight:bold;background:#f5f5f5'>Status</td><td style='padding:8px 10px'>${esc(s.status_raw)}</td></tr>` : '',
+            ORIGIN_ROW: s.carrier_origin ? `<tr><td style='padding:8px 10px;font-weight:bold'>Origin</td><td style='padding:8px 10px'>${esc(s.carrier_origin)}</td></tr>` : '',
+            DEST_ROW: s.carrier_destination ? `<tr><td style='padding:8px 10px;font-weight:bold;background:#f5f5f5'>Destination</td><td style='padding:8px 10px'>${esc(s.carrier_destination)}</td></tr>` : '',
+            MOV_TABLE: movTable,
+          },
+        });
+        toast('✅ Email sent', `Tracking status to ${toCsv}`);
+      } catch (e) { toast('❌ Mail failed', e.message); }
+    });
   };
 
-  const mailShipmentUploads = async (o) => {
-    const emails = partyEmails(o);
-    if (!emails.length) { toast('No Email', 'No email address on file.'); return; }
+  const mailShipmentUploads = (o) => {
     const prods = productsMap[o.REFERENCE] || [];
     const boxes = multiboxMap[o.REFERENCE] || [];
     const ups = uploadsMap[o.REFERENCE] || uploadsMap[o.AWB_NUMBER] || [];
@@ -743,23 +830,27 @@ function OrdersScreen({
       else if (u.UPLOAD_TYPE === 'Product') det = `${u.DOC_NUMBER || ''}(${u.DOC_TYPE || ''})`;
       return row([u.UPLOAD_TYPE || '', idt, det, u.TIME_STAMP || '']);
     }).join('')}</tbody></table>` : '';
-    try {
-      await apiCall('/api/mailOrder', {
-        reference: o.REFERENCE, to: emails.join(','), template: 'SHIPMENT_UPLOADS',
-        template_vars: { PRODUCTS_TABLE: prodTable, MULTIBOX_TABLE: boxTable, UPLOADS_TABLE: uplTable },
-      });
-      toast('✅ Email sent', `Uploads summary to ${emails.join(', ')}`);
-    } catch (e) { toast('❌ Mail failed', e.message); }
+    openNotifyPrompt('mail', `Email Uploads · ${o.AWB_NUMBER || o.REFERENCE}`, o, async (toCsv) => {
+      try {
+        await apiCall('/api/mailOrder', {
+          reference: o.REFERENCE, to: toCsv, template: 'SHIPMENT_UPLOADS',
+          template_vars: { PRODUCTS_TABLE: prodTable, MULTIBOX_TABLE: boxTable, UPLOADS_TABLE: uplTable },
+        });
+        toast('✅ Email sent', `Uploads summary to ${toCsv}`);
+      } catch (e) { toast('❌ Mail failed', e.message); }
+    });
   };
 
-  const waOrder = async (o, payload) => {
-    try {
-      const res = await apiCall('/api/waOrder', { reference: o.REFERENCE, to: partyMobiles(o), audience: 'b2b', ...payload });
-      toast('✅ WhatsApp sent', (res.sent_to || []).join(', ') || 'Message delivered');
-    } catch (e) { toast('❌ WhatsApp failed', e.message); }
+  const waOrder = (o, payload, label = 'WhatsApp Shipment') => {
+    openNotifyPrompt('wa', `${label} · ${o.AWB_NUMBER || o.REFERENCE}`, o, async (toCsv) => {
+      try {
+        const res = await apiCall('/api/waOrder', { reference: o.REFERENCE, to: toCsv, audience: 'b2b', ...payload });
+        toast('✅ WhatsApp sent', (res.sent_to || []).join(', ') || 'Message delivered');
+      } catch (e) { toast('❌ WhatsApp failed', e.message); }
+    });
   };
 
-  const waShipment = (o) => waOrder(o, { template: 'SHIPMENT_DETAIL' });
+  const waShipment = (o) => waOrder(o, { template: 'SHIPMENT_DETAIL' }, 'WhatsApp Shipment');
 
   const waShipmentTracking = (o) => {
     const s = liveTracking?.shipment || {};
@@ -774,7 +865,7 @@ function OrdersScreen({
         dest_line: s.carrier_destination ? `Dest: ${s.carrier_destination}\n` : '',
         movements: movText,
       },
-    });
+    }, 'WhatsApp Tracking');
   };
 
   const waShipmentUploads = (o) => {
@@ -783,7 +874,7 @@ function OrdersScreen({
     const fileUrls = ups.filter(u => u.FILE_URL).map(u => ({
       url: u.FILE_URL, caption: `${u.UPLOAD_TYPE} — ${o.AWB_NUMBER || o.REFERENCE}`, filename: u.FILE_URL.split('/').pop(),
     }));
-    return waOrder(o, { template: 'SHIPMENT_UPLOADS', template_vars: { upload_types: uploadTypes }, file_urls: fileUrls });
+    return waOrder(o, { template: 'SHIPMENT_UPLOADS', template_vars: { upload_types: uploadTypes }, file_urls: fileUrls }, 'WhatsApp Uploads');
   };
 
   // Per-doc WhatsApp (web _waSelectedShipmentDoc parity — 'Reciept' is the backend typo)
@@ -795,7 +886,7 @@ function OrdersScreen({
     return waOrder(o, {
       template: 'SHIPMENT_DETAIL',
       file_urls: relevant.map(u => ({ url: u.FILE_URL, caption: `${docType} — ${o.AWB_NUMBER || o.REFERENCE}`, filename: u.FILE_URL.split('/').pop() })),
-    });
+    }, `WhatsApp ${docType}`);
   };
 
   const removeOrderFromLocalReplica = async (reference) => {
@@ -970,23 +1061,24 @@ function OrdersScreen({
     } catch (e) { toast('❌ Download failed', e.message); }
   };
 
-  const mailDoc = async (o, kind) => {
-    const emails = partyEmails(o);
-    if (!emails.length) { toast('No Email', 'No email address on file for consignor or consignee.'); return; }
-    try {
-      const slug = DOC_KIND_SLUG[kind] || kind;
-      const html = docgen.buildSingleDocHtml(slug, o, _docCtx(o));
-      const att = docgen.docToAttachment(`${slug} - ${o.AWB_NUMBER || o.REFERENCE}`, html);
-      await apiCall('/api/mailOrder', {
-        reference: o.REFERENCE,
-        to: emails.join(','),
-        template: 'SHIPMENT_DOC',
-        template_vars: { DOC_LABEL: DOC_KIND_LABEL[kind] || kind },
-        attachment_b64: att.b64,
-        attachment_name: att.name,
-      });
-      toast('✅ Email sent', `Attachment to ${emails.join(', ')}`);
-    } catch (e) { toast('❌ Mail failed', e.message); }
+  const mailDoc = (o, kind) => {
+    const slug = DOC_KIND_SLUG[kind] || kind;
+    const label = DOC_KIND_LABEL[kind] || kind;
+    openNotifyPrompt('mail', `Email ${label} · ${o.AWB_NUMBER || o.REFERENCE}`, o, async (toCsv) => {
+      try {
+        const html = docgen.buildSingleDocHtml(slug, o, _docCtx(o));
+        const att = docgen.docToAttachment(`${slug} - ${o.AWB_NUMBER || o.REFERENCE}`, html);
+        await apiCall('/api/mailOrder', {
+          reference: o.REFERENCE,
+          to: toCsv,
+          template: 'SHIPMENT_DOC',
+          template_vars: { DOC_LABEL: label },
+          attachment_b64: att.b64,
+          attachment_name: att.name,
+        });
+        toast('✅ Email sent', `Attachment to ${toCsv}`);
+      } catch (e) { toast('❌ Mail failed', e.message); }
+    });
   };
 
   const toggleLabelLayout = () => {
@@ -1284,7 +1376,7 @@ function OrdersScreen({
           )}
 
           {(!isCompact || assignSelectedOrder) && (
-            <ScrollView style={[styles.assignFormPane, isCompact && styles.assignFormPaneCompact]} contentContainerStyle={styles.assignFormContent}>
+            <ScrollView style={[styles.assignFormPane, isCompact && styles.assignFormPaneCompact]} contentContainerStyle={styles.assignFormContent} keyboardShouldPersistTaps="handled" automaticallyAdjustKeyboardInsets>
               {!assignSelectedOrder ? (
                 <Text style={styles.placeholder}>Select a shipment to assign its carrier and AWB.</Text>
               ) : (
@@ -1308,9 +1400,27 @@ function OrdersScreen({
                   <Text style={styles.assignLabel}>AWB Number *</Text>
                   <TextInput style={styles.assignInput} placeholder="Enter AWB number" placeholderTextColor="#94a3b8" value={assignAwb} onChangeText={(value) => { setAssignFormDirty(true); setAssignAwb(value); }} autoCapitalize="characters" />
                   <Text style={styles.assignLabel}>Order Date</Text>
-                  <TextInput style={styles.assignInput} placeholder="YYYY-MM-DD" placeholderTextColor="#94a3b8" value={assignOrderDate} onChangeText={(value) => { setAssignFormDirty(true); setAssignOrderDate(value); }} />
+                  <TouchableOpacity
+                    style={[styles.assignInput, { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }]}
+                    onPress={() => setAssignDateTarget('order')}
+                    activeOpacity={0.75}
+                  >
+                    <Text style={{ fontSize: 13, fontWeight: '700', color: assignOrderDate ? '#0f172a' : '#94a3b8' }}>
+                      {assignOrderDate || 'YYYY-MM-DD'}
+                    </Text>
+                    <Icon name="calendar" size={14} color={COLORS.primary} />
+                  </TouchableOpacity>
                   <Text style={styles.assignLabel}>Transit Date</Text>
-                  <TextInput style={styles.assignInput} placeholder="YYYY-MM-DD" placeholderTextColor="#94a3b8" value={assignTransitDate} onChangeText={(value) => { setAssignFormDirty(true); setAssignTransitDate(value); }} />
+                  <TouchableOpacity
+                    style={[styles.assignInput, { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }]}
+                    onPress={() => setAssignDateTarget('transit')}
+                    activeOpacity={0.75}
+                  >
+                    <Text style={{ fontSize: 13, fontWeight: '700', color: assignTransitDate ? '#0f172a' : '#94a3b8' }}>
+                      {assignTransitDate || 'YYYY-MM-DD'}
+                    </Text>
+                    <Icon name="calendar" size={14} color={COLORS.primary} />
+                  </TouchableOpacity>
                   {assignMessage ? <Text style={[styles.assignMessage, assignMessage.includes('failed') || assignMessage.includes('required') ? styles.assignMessageError : styles.assignMessageSuccess]}>{assignMessage}</Text> : null}
                   <TouchableOpacity style={[styles.assignSubmit, assignSaving && styles.btnDisabled]} disabled={assignSaving} onPress={saveAssignOrder}>
                     {assignSaving ? <ActivityIndicator color="#fff" /> : <Text style={styles.assignSubmitText}>Update Order</Text>}
@@ -1320,6 +1430,17 @@ function OrdersScreen({
             </ScrollView>
           )}
         </View>
+        <DatePickerModal
+          visible={!!assignDateTarget}
+          value={assignDateTarget === 'order' ? assignOrderDate : assignTransitDate}
+          onChange={(ymd) => {
+            setAssignFormDirty(true);
+            if (assignDateTarget === 'order') setAssignOrderDate(ymd);
+            else if (assignDateTarget === 'transit') setAssignTransitDate(ymd);
+            setAssignDateTarget(null);
+          }}
+          onClose={() => setAssignDateTarget(null)}
+        />
       </View>
     );
   }
@@ -1811,6 +1932,96 @@ return (
         </View>
       </View>
     </Modal>
+    ) : null}
+
+    {notifyModal ? (
+      <Modal visible animationType="none" transparent statusBarTranslucent hardwareAccelerated onRequestClose={() => !notifySending && setNotifyModal(null)}>
+        <View style={styles.chargesOverlay}>
+          <TouchableOpacity style={styles.chargesBackdrop} activeOpacity={1} onPress={() => !notifySending && setNotifyModal(null)} />
+          <View style={[styles.chargesSheet, { maxWidth: 420 }]}>
+            <View style={[styles.chargesHead, { borderBottomColor: '#e2e8f0', paddingBottom: 12 }]}>
+              <View style={{ flex: 1 }}>
+                <Text style={styles.chargesTitle}>{notifyModal.title}</Text>
+                <Text style={styles.chargesSub}>Choose {notifyModal.channel === 'mail' ? 'Email' : 'WhatsApp'} recipients</Text>
+              </View>
+            </View>
+            <View style={{ padding: 14, gap: 10 }}>
+              <Text style={{ fontSize: 10.5, fontWeight: '800', color: '#475569', letterSpacing: 0.5 }}>
+                NOTIFY ({notifyModal.channel === 'mail' ? 'EMAIL' : 'WHATSAPP'})
+              </Text>
+              <View style={{ gap: 8 }}>
+                {(notifyModal.channel === 'wa' ? ['consignor', 'consignee', 'client', 'groups'] : ['consignor', 'consignee', 'client']).map((key) => {
+                  const t = notifyModal.targets[key];
+                  if (!t) return null;
+                  const hasContact = Boolean(t?.contact);
+                  const checked = Boolean(notifySel[key] && hasContact);
+                  const activeAccent = notifyModal.channel === 'wa' ? '#16a34a' : '#2563eb';
+                  const activeBg = notifyModal.channel === 'wa' ? '#f0fdf4' : '#eff6ff';
+                  return (
+                    <TouchableOpacity
+                      key={key}
+                      disabled={!hasContact || notifySending}
+                      onPress={() => setNotifySel((s) => ({ ...s, [key]: !s[key] }))}
+                      style={{
+                        flexDirection: 'row',
+                        alignItems: 'center',
+                        gap: 10,
+                        paddingHorizontal: 12,
+                        paddingVertical: 10,
+                        borderRadius: 12,
+                        borderWidth: 1.5,
+                        borderColor: checked ? activeAccent : '#e2e8f0',
+                        backgroundColor: checked ? activeBg : '#f8fafc',
+                        opacity: hasContact ? 1 : 0.45,
+                      }}
+                    >
+                      <View
+                        style={{
+                          width: 18,
+                          height: 18,
+                          borderRadius: 5,
+                          borderWidth: 1.5,
+                          borderColor: checked ? activeAccent : '#94a3b8',
+                          backgroundColor: checked ? activeAccent : '#fff',
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                        }}
+                      >
+                        {checked ? <Icon name="check" size={11} color="#fff" /> : null}
+                      </View>
+                      <View style={{ flex: 1 }}>
+                        <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
+                          <Text style={{ fontSize: 12.5, fontWeight: '800', color: '#0f172a' }}>{t.label}</Text>
+                          <Text style={{ fontSize: 11, fontWeight: '700', color: hasContact ? activeAccent : '#94a3b8' }} numberOfLines={1}>
+                            {t.display || t.contact || 'Not on file'}
+                          </Text>
+                        </View>
+                        {t.name && t.name !== t.label ? (
+                          <Text style={{ fontSize: 11, color: '#64748b', marginTop: 1 }} numberOfLines={1}>
+                            {t.name}
+                          </Text>
+                        ) : null}
+                      </View>
+                    </TouchableOpacity>
+                  );
+                })}
+              </View>
+              <View style={{ flexDirection: 'row', gap: 10, marginTop: 6 }}>
+                <Button variant="secondary" size="md" label="Cancel" disabled={notifySending} onPress={() => setNotifyModal(null)} style={{ flex: 1 }} />
+                <Button
+                  variant={notifyModal.channel === 'wa' ? 'mint' : 'primary'}
+                  size="md"
+                  icon={notifyModal.channel === 'wa' ? 'whatsapp' : 'send'}
+                  loading={notifySending}
+                  label={notifySending ? 'Sending…' : 'Send'}
+                  onPress={confirmNotifyPrompt}
+                  style={{ flex: 1.3 }}
+                />
+              </View>
+            </View>
+          </View>
+        </View>
+      </Modal>
     ) : null}
 
     {/* ── Shipments Reports (web shipments-reports.js) ── */}

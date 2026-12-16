@@ -4213,7 +4213,7 @@ function AdminScreen({
           maxLength={6}
           onSubmitEditing={searchPincode}
         />
-        <Button variant="primary" size="md" icon="magnify" loading={pinLoading} onPress={searchPincode}>
+        <Button variant="primary" size="md" icon="search" loading={pinLoading} onPress={searchPincode}>
           Search
         </Button>
       </View>
@@ -4392,8 +4392,8 @@ function AdminScreen({
       )}
 
       {/* Sudo Authentication Modal */}
-      <Modal visible={sudoVisible} transparent animationType="fade" onRequestClose={closeSudo}>
-        <View style={styles.modalOverlay}>
+      <Modal visible={sudoVisible} transparent animationType="none" statusBarTranslucent hardwareAccelerated onRequestClose={closeSudo}>
+        <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : 'height'} style={styles.modalOverlay}>
           <View style={styles.modalCard}>
             <Text style={styles.modalTitle}>{sudoStep === 'credentials' ? 'Confirm Identity' : 'Verify Admin OTP'}</Text>
             <Text style={styles.modalHint}>{sudoStep === 'credentials' ? 'Administrative identity verification required before protected changes.' : `OTP sent for ${sudoUsername}`}</Text>
@@ -4417,14 +4417,14 @@ function AdminScreen({
               </>
             )}
           </View>
-        </View>
+        </KeyboardAvoidingView>
       </Modal>
 
 
 
       {/* Add User OTP Modal */}
-      <Modal visible={addUserOtpVisible} transparent animationType="fade" onRequestClose={() => setAddUserOtpVisible(false)}>
-        <View style={styles.modalOverlay}>
+      <Modal visible={addUserOtpVisible} transparent animationType="none" statusBarTranslucent hardwareAccelerated onRequestClose={() => setAddUserOtpVisible(false)}>
+        <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : 'height'} style={styles.modalOverlay}>
           <View style={styles.modalCard}>
             <Text style={styles.modalTitle}>Verify Add-User OTP</Text>
             <Text style={styles.modalHint}>Enter the 6-digit OTP sent for {pendingUserPayload?.USER || 'this user'}.</Text>
@@ -4435,7 +4435,7 @@ function AdminScreen({
               <Button variant="primary" size="md" icon="check" loading={addUserOtpBusy} onPress={confirmAddUser}>Confirm User</Button>
             </View>
           </View>
-        </View>
+        </KeyboardAvoidingView>
       </Modal>
 
       {otpGate.gate}

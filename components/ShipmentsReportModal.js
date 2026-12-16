@@ -6,16 +6,17 @@
 
 import React, { useEffect, useMemo, useState } from 'react';
 import {
-  ActivityIndicator, Modal, Platform, ScrollView, Share, StyleSheet,
+  ActivityIndicator, KeyboardAvoidingView, Modal, Platform, ScrollView, Share, StyleSheet,
   Text, TextInput, TouchableOpacity, View,
 } from 'react-native';
 import * as Print from 'expo-print';
 import { File as FSFile, Paths } from 'expo-file-system';
 import * as Sharing from 'expo-sharing';
+import DatePickerModal from './DatePickerModal';
 import Dropdown from './Dropdown';
 import Button from './Button';
 import GradientText from './GradientText';
-import { GradientGlyph } from './icons';
+import Icon, { GradientGlyph } from './icons';
 import { useToast } from './Toast';
 import { API_BASE } from '../core/config';
 import { fmtDate, parseDate } from '../utils/formatIST';
@@ -187,6 +188,7 @@ export default function ShipmentsReportModal({
   const [tile, setTile] = useState(initialTile);
   const [period, setPeriod] = useState('30d');
   const [start, setStart] = useState('');
+  const [calTarget, setCalTarget] = useState(null);
   const [end, setEnd] = useState('');
   const [branch, setBranch] = useState('');
   const [client, setClient] = useState('');
@@ -717,7 +719,7 @@ export default function ShipmentsReportModal({
 
   return (
     <Modal visible animationType="slide" transparent onRequestClose={onClose}>
-      <View style={styles.overlay}>
+      <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : 'height'} style={styles.overlay}>
         <TouchableOpacity style={styles.backdrop} activeOpacity={1} onPress={onClose} />
         <View style={styles.sheet}>
           <View style={styles.header}>
@@ -737,11 +739,29 @@ export default function ShipmentsReportModal({
               <View style={styles.customRow}>
                 <View style={{ flex: 1 }}>
                   <Text style={styles.fieldLabel}>START DATE</Text>
-                  <TextInput style={styles.input} value={start} onChangeText={setStart} placeholder="YYYY-MM-DD" placeholderTextColor="#94a3b8" />
+                  <TouchableOpacity
+                    style={[styles.input, { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }]}
+                    onPress={() => setCalTarget('start')}
+                    activeOpacity={0.75}
+                  >
+                    <Text style={{ fontSize: 13, fontWeight: '700', color: start ? '#0f172a' : '#94a3b8' }}>
+                      {start || 'YYYY-MM-DD'}
+                    </Text>
+                    <Icon name="calendar" size={14} color={BRAND[0]} />
+                  </TouchableOpacity>
                 </View>
                 <View style={{ flex: 1 }}>
                   <Text style={styles.fieldLabel}>END DATE</Text>
-                  <TextInput style={styles.input} value={end} onChangeText={setEnd} placeholder="YYYY-MM-DD" placeholderTextColor="#94a3b8" />
+                  <TouchableOpacity
+                    style={[styles.input, { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }]}
+                    onPress={() => setCalTarget('end')}
+                    activeOpacity={0.75}
+                  >
+                    <Text style={{ fontSize: 13, fontWeight: '700', color: end ? '#0f172a' : '#94a3b8' }}>
+                      {end || 'YYYY-MM-DD'}
+                    </Text>
+                    <Icon name="calendar" size={14} color={BRAND[0]} />
+                  </TouchableOpacity>
                 </View>
               </View>
             ) : null}
@@ -1051,7 +1071,18 @@ export default function ShipmentsReportModal({
             )}
           </ScrollView>
         </View>
-      </View>
+      </KeyboardAvoidingView>
+      <DatePickerModal
+        visible={!!calTarget}
+        value={calTarget === 'start' ? start : end}
+        onChange={(ymd) => {
+          if (calTarget === 'start') setStart(ymd);
+          else if (calTarget === 'end') setEnd(ymd);
+          setCalTarget(null);
+        }}
+        onClose={() => setCalTarget(null)}
+        colors={BRAND}
+      />
     </Modal>
   );
 }

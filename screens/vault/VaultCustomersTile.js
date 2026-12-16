@@ -313,7 +313,7 @@ export function Detail({
 
       {/* Send Statement Modal */}
       {sendOpen ? (
-        <Modal visible animationType="fade" transparent onRequestClose={() => setSendOpen(false)}>
+        <Modal visible animationType="none" transparent statusBarTranslucent hardwareAccelerated onRequestClose={() => setSendOpen(false)}>
           <View style={styles.modalOverlay}>
             <View style={styles.modalCard}>
               <View style={styles.modalHead}>
