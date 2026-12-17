@@ -31,6 +31,7 @@ function getNotificationsModule() {
 
 let configured = false;
 let permissionGranted = false;
+let _configurePromise = null;
 
 /**
  * Configure OS notifications once. The web build intentionally keeps using its
@@ -38,50 +39,55 @@ let permissionGranted = false;
  */
 export async function configureNativeNotifications() {
   if (Platform.OS === 'web') return false;
-  if (configured) return permissionGranted;
+  if (configured && permissionGranted) return true;
+  if (_configurePromise) return _configurePromise;
 
   const Notifications = getNotificationsModule();
   if (!Notifications) return false;
 
-  configured = true;
+  _configurePromise = (async () => {
+    try {
+      Notifications.setNotificationHandler({
+        handleNotification: async () => ({
+          shouldShowBanner: true,
+          shouldShowList: true,
+          shouldPlaySound: false,
+          shouldSetBadge: true,
+        }),
+      });
 
-  try {
-    Notifications.setNotificationHandler({
-      handleNotification: async () => ({
-        shouldShowBanner: true,
-        shouldShowList: true,
-        shouldPlaySound: false,
-        shouldSetBadge: true,
-      }),
-    });
-
-    const current = await Notifications.getPermissionsAsync();
-    let status = current.status;
-    if (status !== 'granted') {
-      const requested = await Notifications.requestPermissionsAsync();
-      status = requested.status;
-    }
-    permissionGranted = status === 'granted';
-
-    if (Platform.OS === 'android' && typeof Notifications.setNotificationChannelAsync === 'function') {
-      try {
-        await Notifications.setNotificationChannelAsync('genie-updates', {
-          name: 'Genie updates',
-          importance: Notifications.AndroidImportance?.HIGH ?? 4,
-          sound: 'default',
-          enableVibrate: true,
-        });
-      } catch (_) {
-        // Expo Go on some Android/ChromeOS builds rejects channel creation; keep permissions intact.
+      const current = await Notifications.getPermissionsAsync();
+      let status = current.status;
+      if (status !== 'granted') {
+        const requested = await Notifications.requestPermissionsAsync();
+        status = requested.status;
       }
-    }
-  } catch (error) {
-    configured = false;
-    permissionGranted = false;
-    console.warn('[Notifications] Native permission setup failed:', error?.message || error);
-  }
+      permissionGranted = status === 'granted';
+      configured = permissionGranted;
 
-  return permissionGranted;
+      if (Platform.OS === 'android' && typeof Notifications.setNotificationChannelAsync === 'function') {
+        try {
+          await Notifications.setNotificationChannelAsync('genie-updates', {
+            name: 'Genie updates',
+            importance: Notifications.AndroidImportance?.HIGH ?? 4,
+            sound: 'default',
+            enableVibrate: true,
+          });
+        } catch (_) {
+          // Expo Go on some Android/ChromeOS builds rejects channel creation; keep permissions intact.
+        }
+      }
+    } catch (error) {
+      configured = false;
+      permissionGranted = false;
+      console.warn('[Notifications] Native permission setup failed:', error?.message || error);
+    } finally {
+      _configurePromise = null;
+    }
+    return permissionGranted;
+  })();
+
+  return _configurePromise;
 }
 
 export async function presentNativeNotification(notification) {
@@ -180,20 +186,30 @@ export async function registerPushTokenWithServer(sessionToken) {
     if (!Notifications) return;
 
     const allowed = await configureNativeNotifications();
-    if (!allowed) return;
+    if (!allowed) return false;
 
     let pushToken = '';
-    const deviceToken = await Notifications.getDevicePushTokenAsync?.().catch(() => null);
+    let tokenErr = '';
+    const deviceToken = await Notifications.getDevicePushTokenAsync?.().catch((err) => {
+      tokenErr = err?.message || String(err || '');
+      return null;
+    });
     if (deviceToken?.data && Platform.OS === 'android') {
       pushToken = `fcm:${deviceToken.data}`;
     } else {
-      const expoToken = await Notifications.getExpoPushTokenAsync().catch(() => null);
+      const expoToken = await Notifications.getExpoPushTokenAsync().catch((err) => {
+        if (!tokenErr) tokenErr = err?.message || String(err || '');
+        return null;
+      });
       if (expoToken?.data) pushToken = expoToken.data;
     }
-    if (!pushToken) return;
+    if (!pushToken) {
+      if (tokenErr) console.warn('[Notifications] Token fetch failed:', tokenErr);
+      return false;
+    }
 
     const { API_BASE } = require('./config');
-    await fetch(`${API_BASE}/api/registerPushToken`, {
+    const res = await fetch(`${API_BASE}/api/registerPushToken`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -204,9 +220,12 @@ export async function registerPushTokenWithServer(sessionToken) {
         platform: Platform.OS,
       }),
     });
+    if (!res.ok) return false;
     console.log('[Notifications] Push token registered with backend:', pushToken.slice(0, 25) + '...');
+    return true;
   } catch (e) {
     console.warn('[Notifications] Push token register error:', e?.message || e);
+    return false;
   }
 }
 
