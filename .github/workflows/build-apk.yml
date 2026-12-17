@@ -81,7 +81,7 @@ jobs:
           git add package.json app.json dist/
           if ! git diff --cached --quiet; then
             git commit -m "chore(release): ${{ steps.get_version.outputs.VERSION }} OTA bundle [skip ci]"
-            git push origin HEAD:main
+            git push origin HEAD:refs/heads/main
           fi
 
       - name: Prebuild Native Android Project
