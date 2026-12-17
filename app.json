@@ -7,7 +7,7 @@
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "dark",  "splash": {
    "image": "./assets/splash.png",
-   "resizeMode": "cover",
+   "resizeMode": "contain",
    "backgroundColor": "#ffffff"
   },
     "ios": {
@@ -28,7 +28,15 @@
     "plugins": [
       "expo-asset",
       "expo-font",
-      "expo-splash-screen",
+      [
+        "expo-splash-screen",
+        {
+          "image": "./assets/icon.png",
+          "imageWidth": 200,
+          "resizeMode": "contain",
+          "backgroundColor": "#ffffff"
+        }
+      ],
       "expo-sqlite",
       [
         "expo-camera",
@@ -46,7 +54,7 @@
       [
         "expo-notifications",
         {
-          "icon": "./assets/icon.png",
+          "icon": "./assets/notification-icon.png",
           "color": "#9C2007"
         }
       ],

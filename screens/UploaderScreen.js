@@ -7,7 +7,7 @@
 // ============================================================================
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  Alert, BackHandler, FlatList, Image, Keyboard, KeyboardAvoidingView, Modal, Platform, ScrollView, StyleSheet,
+  Alert, BackHandler, FlatList, Image, Keyboard, KeyboardAvoidingView, Modal, PanResponder, Platform, ScrollView, StyleSheet,
   Text, TextInput, TouchableOpacity, View, useWindowDimensions,
 } from 'react-native';
 import * as ImagePicker from 'expo-image-picker';
@@ -15,6 +15,7 @@ import * as FileSystem from 'expo-file-system/legacy';
 import * as Print from 'expo-print';
 import * as DocumentPicker from 'expo-document-picker';
 import { manipulateAsync, SaveFormat } from 'expo-image-manipulator';
+import { Buffer } from 'buffer';
 import { CameraView, scanFromURLAsync, useCameraPermissions } from 'expo-camera';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import PdfPageImageModule from 'expo-pdf-page-image';
@@ -182,6 +183,11 @@ function UploaderScreen({
   const [cropPreviewUri, setCropPreviewUri] = useState('');
   const [cropBusy, setCropBusy] = useState(false);
   const [ocrResultModal, setOcrResultModal] = useState(null);
+  const [previewZoom, setPreviewZoom] = useState({ scale: 1, tx: 0, ty: 0 });
+  const [modalZoom, setModalZoom] = useState({ scale: 1, tx: 0, ty: 0 });
+  const [ocrAreaMode, setOcrAreaMode] = useState(false);
+  const [ocrDragRect, setOcrDragRect] = useState(null);
+  const [previewLayout, setPreviewLayout] = useState({ width: 0, height: 0 });
   // Web getUserMedia live camera / native CameraView
   const [webCameraActive, setWebCameraActive] = useState(false);
   const [webCaptured, setWebCaptured] = useState(false);
@@ -208,6 +214,17 @@ function UploaderScreen({
   const streamRef = useRef(null);
   const pdfPageUrisRef = useRef(new Set());
   const lastScanRef = useRef(0);
+  const previewZoomRef = useRef({ scale: 1, tx: 0, ty: 0 });
+  const modalZoomRef = useRef({ scale: 1, tx: 0, ty: 0 });
+  const previewGestureRef = useRef({ mode: 'none', startDist: 0, startScale: 1, startX: 0, startY: 0, baseTx: 0, baseTy: 0, holdTimer: null, moved: false, startTime: 0, selStartX: 0, selStartY: 0 });
+  const modalGestureRef = useRef({ startDist: 0, startScale: 1, startX: 0, startY: 0, baseTx: 0, baseTy: 0, lastTap: 0 });
+  const previewLayoutRef = useRef({ width: 0, height: 0 });
+  const ocrAreaModeRef = useRef(false);
+  const ocrDragRectRef = useRef(null);
+  const previewImageUriRef = useRef('');
+  const previewRotationRef = useRef(0);
+  const pickupAnchorRef = useRef(null);
+  const pickupYRef = useRef(0);
   const rotationRef = useRef(0);
   const isSelectingRef = useRef(false);
   const isProcessingOCRRef = useRef(false);
@@ -266,7 +283,7 @@ function UploaderScreen({
       if (nativeScanVisible) { setNativeScanVisible(false); return true; }
       if (nativeCameraActive) { stopNativeCamera(); return true; }
       if (enhancePanelVisible) { setEnhancePanelVisible(false); return true; }
-      if (nativeCropVisible) { setNativeCropVisible(false); return true; }
+      if (nativeCropVisible) { cancelNativeCrop(); return true; }
       if (modalMode && onClose) { confirmClose(); return true; }
       if (selectedOrder) { setSelectedOrder(null); return true; }
       if (onBackHome) { onBackHome(); return true; }
@@ -812,12 +829,12 @@ function UploaderScreen({
     cropWebRef.current.injectJavaScript(`window.__setFilter && window.__setFilter(${JSON.stringify(css)}); true;`);
   }, [enhancements, nativeCropVisible]);
 
-  const rotateNativeCrop = async () => {
+  const rotateNativeCrop = async (delta = 90) => {
     if (cropBusy || !cropImageUri) return;
     setCropBusy(true);
     try {
       const src = await dataUrlToCacheUri(cropImageUri);
-      const result = await manipulateAsync(src, [{ rotate: 90 }], { compress: 0.9, format: SaveFormat.JPEG, base64: false });
+      const result = await manipulateAsync(src, [{ rotate: delta }], { compress: 0.9, format: SaveFormat.JPEG, base64: false });
       if (result?.uri) {
         cropNormRectRef.current = { nx: 0.025, ny: 0.025, nw: 0.95, nh: 0.95 };
         cropSourceSizeRef.current = result.width && result.height ? { width: result.width, height: result.height } : null;
@@ -826,6 +843,14 @@ function UploaderScreen({
       } else reply('Rotate failed.', true);
     } catch (error) { reply(`Rotate failed: ${error.message}`, true); }
     finally { setCropBusy(false); }
+  };
+
+  const cancelNativeCrop = () => {
+    setNativeCropVisible(false);
+    if (imageQueue.length > 0) {
+      setIsPreviewing(true);
+      reply('Crop cancelled.');
+    }
   };
 
   const confirmNativeCrop = async () => {
@@ -914,6 +939,254 @@ function UploaderScreen({
     } catch (error) { reply(`OCR failed: ${error.message}`, true); }
     finally { setProcessingImage(false); }
   };
+
+  useEffect(() => {
+    ocrAreaModeRef.current = ocrAreaMode;
+  }, [ocrAreaMode]);
+
+  useEffect(() => {
+    previewImageUriRef.current = currentImage || '';
+    previewRotationRef.current = rotation || 0;
+  }, [currentImage, rotation]);
+
+  useEffect(() => {
+    const reset = { scale: 1, tx: 0, ty: 0 };
+    previewZoomRef.current = reset;
+    setPreviewZoom(reset);
+    setOcrDragRect(null);
+    ocrDragRectRef.current = null;
+  }, [currentImage, rotation]);
+
+  useEffect(() => {
+    const reset = { scale: 1, tx: 0, ty: 0 };
+    modalZoomRef.current = reset;
+    setModalZoom(reset);
+  }, [previewVisible, currentImage]);
+
+  const runNativeOcrOnRect = async (rect) => {
+    const src = previewImageUriRef.current;
+    const { width: containerW, height: containerH } = previewLayoutRef.current;
+    if (!src || !rect || rect.w < 14 || rect.h < 14 || !containerW || !containerH) return;
+    try {
+      let localUri = await dataUrlToCacheUri(src);
+      const rot = ((previewRotationRef.current % 360) + 360) % 360;
+      if (rot !== 0) {
+        const rotated = await manipulateAsync(localUri, [{ rotate: rot }], { compress: 0.95, format: SaveFormat.JPEG, base64: false });
+        if (rotated?.uri) localUri = rotated.uri;
+      }
+      const { width: natW, height: natH } = await new Promise((resolve) => {
+        Image.getSize(localUri, (w, h) => resolve({ width: w, height: h }), () => resolve({ width: 0, height: 0 }));
+      });
+      if (!natW || !natH) { reply('OCR failed: Image dimensions are zero.', true); return; }
+
+      const { scale, tx, ty } = previewZoomRef.current;
+      const cx = containerW / 2;
+      const cy = containerH / 2;
+      const ux1 = (rect.x - cx - tx) / scale + cx;
+      const uy1 = (rect.y - cy - ty) / scale + cy;
+      const ux2 = (rect.x + rect.w - cx - tx) / scale + cx;
+      const uy2 = (rect.y + rect.h - cy - ty) / scale + cy;
+
+      const imgAspect = natW / natH;
+      const contAspect = containerW / containerH;
+      const renderedW = imgAspect > contAspect ? containerW : containerH * imgAspect;
+      const renderedH = imgAspect > contAspect ? containerW / imgAspect : containerH;
+      const offsetX = (containerW - renderedW) / 2;
+      const offsetY = (containerH - renderedH) / 2;
+      const scaleFactor = natW / renderedW;
+
+      const sx1 = Math.max(0, Math.min(natW - 1, Math.round((ux1 - offsetX) * scaleFactor)));
+      const sy1 = Math.max(0, Math.min(natH - 1, Math.round((uy1 - offsetY) * scaleFactor)));
+      const sx2 = Math.max(0, Math.min(natW, Math.round((ux2 - offsetX) * scaleFactor)));
+      const sy2 = Math.max(0, Math.min(natH, Math.round((uy2 - offsetY) * scaleFactor)));
+      const cropW = sx2 - sx1;
+      const cropH = sy2 - sy1;
+      if (cropW < 12 || cropH < 12) {
+        reply('Selection was outside the image area.', true);
+        return;
+      }
+      const cropped = await manipulateAsync(
+        localUri,
+        [{ crop: { originX: sx1, originY: sy1, width: cropW, height: cropH } }],
+        { compress: 0.95, format: SaveFormat.JPEG, base64: false },
+      );
+      if (cropped?.uri) {
+        setOcrAreaMode(false);
+        await runNativeOcr(cropped.uri);
+      }
+    } catch (error) {
+      reply(`OCR area selection failed: ${error.message}`, true);
+    }
+  };
+
+  const inlinePreviewPanResponder = useMemo(() => PanResponder.create({
+    onStartShouldSetPanResponder: () => Platform.OS !== 'web',
+    onMoveShouldSetPanResponder: () => Platform.OS !== 'web',
+    onPanResponderGrant: (evt) => {
+      const touches = evt.nativeEvent.touches || [];
+      const g = previewGestureRef.current;
+      if (g.holdTimer) { clearTimeout(g.holdTimer); g.holdTimer = null; }
+      if (touches.length >= 2) {
+        const dx = touches[0].pageX - touches[1].pageX;
+        const dy = touches[0].pageY - touches[1].pageY;
+        g.mode = 'pinch';
+        g.startDist = Math.hypot(dx, dy) || 1;
+        g.startScale = previewZoomRef.current.scale;
+        return;
+      }
+      const t = touches[0] || evt.nativeEvent;
+      const lx = t.locationX ?? 0;
+      const ly = t.locationY ?? 0;
+      g.startX = t.pageX;
+      g.startY = t.pageY;
+      g.selStartX = lx;
+      g.selStartY = ly;
+      g.baseTx = previewZoomRef.current.tx;
+      g.baseTy = previewZoomRef.current.ty;
+      g.moved = false;
+      g.startTime = Date.now();
+      if (ocrAreaModeRef.current) {
+        g.mode = 'ocr';
+        const r = { x: lx, y: ly, w: 0, h: 0 };
+        ocrDragRectRef.current = r;
+        setOcrDragRect(r);
+      } else {
+        g.mode = previewZoomRef.current.scale > 1.05 ? 'pan' : 'tap_or_hold';
+        g.holdTimer = setTimeout(() => {
+          if (!g.moved && g.mode !== 'pinch') {
+            g.mode = 'ocr';
+            const r = { x: g.selStartX, y: g.selStartY, w: 0, h: 0 };
+            ocrDragRectRef.current = r;
+            setOcrDragRect(r);
+          }
+        }, 220);
+      }
+    },
+    onPanResponderMove: (evt) => {
+      const touches = evt.nativeEvent.touches || [];
+      const g = previewGestureRef.current;
+      if (touches.length >= 2) {
+        if (g.holdTimer) { clearTimeout(g.holdTimer); g.holdTimer = null; }
+        const dx = touches[0].pageX - touches[1].pageX;
+        const dy = touches[0].pageY - touches[1].pageY;
+        const dist = Math.hypot(dx, dy) || 1;
+        if (g.mode !== 'pinch') {
+          g.mode = 'pinch';
+          g.startDist = dist;
+          g.startScale = previewZoomRef.current.scale;
+          ocrDragRectRef.current = null;
+          setOcrDragRect(null);
+          return;
+        }
+        const nextScale = Math.max(1, Math.min(5, g.startScale * (dist / g.startDist)));
+        const next = nextScale <= 1.02
+          ? { scale: 1, tx: 0, ty: 0 }
+          : { ...previewZoomRef.current, scale: nextScale };
+        previewZoomRef.current = next;
+        setPreviewZoom(next);
+        return;
+      }
+      const t = touches[0] || evt.nativeEvent;
+      const dxPage = t.pageX - g.startX;
+      const dyPage = t.pageY - g.startY;
+      if (Math.hypot(dxPage, dyPage) > 6) {
+        g.moved = true;
+        if (g.holdTimer) { clearTimeout(g.holdTimer); g.holdTimer = null; }
+      }
+      if (g.mode === 'ocr') {
+        const { width: cw, height: ch } = previewLayoutRef.current;
+        const curX = Math.max(0, Math.min(cw || 9999, g.selStartX + dxPage));
+        const curY = Math.max(0, Math.min(ch || 9999, g.selStartY + dyPage));
+        const r = {
+          x: Math.min(g.selStartX, curX),
+          y: Math.min(g.selStartY, curY),
+          w: Math.abs(curX - g.selStartX),
+          h: Math.abs(curY - g.selStartY),
+        };
+        ocrDragRectRef.current = r;
+        setOcrDragRect(r);
+      } else if (g.mode === 'pan' && previewZoomRef.current.scale > 1.05) {
+        const next = { ...previewZoomRef.current, tx: g.baseTx + dxPage, ty: g.baseTy + dyPage };
+        previewZoomRef.current = next;
+        setPreviewZoom(next);
+      }
+    },
+    onPanResponderRelease: () => {
+      const g = previewGestureRef.current;
+      if (g.holdTimer) { clearTimeout(g.holdTimer); g.holdTimer = null; }
+      if (g.mode === 'ocr') {
+        const rect = ocrDragRectRef.current;
+        ocrDragRectRef.current = null;
+        setOcrDragRect(null);
+        g.mode = 'none';
+        if (rect && rect.w >= 14 && rect.h >= 14) {
+          runNativeOcrOnRect(rect);
+        }
+        return;
+      }
+      if (!g.moved && g.mode !== 'pinch' && Date.now() - g.startTime < 260) {
+        setPreviewVisible(true);
+      }
+      g.mode = 'none';
+    },
+    onPanResponderTerminate: () => {
+      const g = previewGestureRef.current;
+      if (g.holdTimer) { clearTimeout(g.holdTimer); g.holdTimer = null; }
+      ocrDragRectRef.current = null;
+      setOcrDragRect(null);
+      g.mode = 'none';
+    },
+  }), []);
+
+  const modalZoomPanResponder = useMemo(() => PanResponder.create({
+    onStartShouldSetPanResponder: () => Platform.OS !== 'web',
+    onMoveShouldSetPanResponder: () => Platform.OS !== 'web',
+    onPanResponderGrant: (evt) => {
+      const touches = evt.nativeEvent.touches || [];
+      const g = modalGestureRef.current;
+      if (touches.length >= 2) {
+        g.startDist = Math.hypot(touches[0].pageX - touches[1].pageX, touches[0].pageY - touches[1].pageY) || 1;
+        g.startScale = modalZoomRef.current.scale;
+        return;
+      }
+      const t = touches[0] || evt.nativeEvent;
+      g.startX = t.pageX;
+      g.startY = t.pageY;
+      g.baseTx = modalZoomRef.current.tx;
+      g.baseTy = modalZoomRef.current.ty;
+      const now = Date.now();
+      if (now - g.lastTap < 280) {
+        const next = modalZoomRef.current.scale > 1.2 ? { scale: 1, tx: 0, ty: 0 } : { scale: 2.5, tx: 0, ty: 0 };
+        modalZoomRef.current = next;
+        setModalZoom(next);
+        g.lastTap = 0;
+      } else {
+        g.lastTap = now;
+      }
+    },
+    onPanResponderMove: (evt) => {
+      const touches = evt.nativeEvent.touches || [];
+      const g = modalGestureRef.current;
+      if (touches.length >= 2) {
+        const dist = Math.hypot(touches[0].pageX - touches[1].pageX, touches[0].pageY - touches[1].pageY) || 1;
+        if (!g.startDist) { g.startDist = dist; g.startScale = modalZoomRef.current.scale; return; }
+        const nextScale = Math.max(1, Math.min(5, g.startScale * (dist / g.startDist)));
+        const next = nextScale <= 1.02 ? { scale: 1, tx: 0, ty: 0 } : { ...modalZoomRef.current, scale: nextScale };
+        modalZoomRef.current = next;
+        setModalZoom(next);
+        return;
+      }
+      if (modalZoomRef.current.scale > 1.05) {
+        const t = touches[0] || evt.nativeEvent;
+        const next = { ...modalZoomRef.current, tx: g.baseTx + (t.pageX - g.startX), ty: g.baseTy + (t.pageY - g.startY) };
+        modalZoomRef.current = next;
+        setModalZoom(next);
+      }
+    },
+    onPanResponderRelease: () => {
+      modalGestureRef.current.startDist = 0;
+    },
+  }), []);
 
   const applyScanResult = (value) => {
     const targetIdx = scanTargetRowRef.current != null ? scanTargetRowRef.current : selectedTaskIndex;
@@ -1175,7 +1448,7 @@ function UploaderScreen({
   };
 
   // ── Reset (web resetUploader: media only — the staged table survives) ─────
-  const resetUploader = () => {
+  const resetUploader = (clearOrder = false) => {
     sessionGenerationRef.current += 1;
     if (Platform.OS === 'web') {
       stopWebCamera();
@@ -1188,11 +1461,16 @@ function UploaderScreen({
     }
     setNativeScanVisible(false);
     setNativeCropVisible(false);
+    setOcrAreaMode(false);
     setSelectedTaskIndex(null);
     setIsPreviewing(false);
     setImageQueue([]); setImageIndex(0);
     setLocked(false); setRotation(0);
     setEnhancements({ brightness: 0, contrast: 0, sharpen: false, greyscale: false, bw: false });
+    if (clearOrder && !modalMode) {
+      setSelectedOrder(null);
+      setMobileOrderListCollapsed(false);
+    }
     reply('Select an order or start capture');
   };
 
@@ -1220,9 +1498,19 @@ function UploaderScreen({
     setSelectedTaskIndex(null);
     setExistingViewer(null);
     reply(`Ready. Uploading for: ${order.AWB_NUMBER || order.REFERENCE}`);
-    if (isCompactMobile) {
-      setTimeout(() => workPaneRef.current?.scrollTo?.({ y: 360, animated: true }), 120);
-    }
+    setTimeout(() => {
+      const targetRef = pickupAnchorRef.current;
+      const contentRef = workContentRef.current;
+      if (targetRef && contentRef && typeof targetRef.measureLayout === 'function') {
+        targetRef.measureLayout(
+          contentRef,
+          (_x, y) => workPaneRef.current?.scrollTo?.({ y: Math.max(0, y - 10), animated: true }),
+          () => workPaneRef.current?.scrollTo?.({ y: Math.max(0, pickupYRef.current - 10), animated: true }),
+        );
+      } else if (pickupYRef.current > 0) {
+        workPaneRef.current?.scrollTo?.({ y: Math.max(0, pickupYRef.current - 10), animated: true });
+      }
+    }, 150);
   };
 
   // ── Pickup-row inputs (web input elements per row) ────────────────────────
@@ -1408,7 +1696,7 @@ function UploaderScreen({
   const clearStagedRows = () => {
     setStagedRows([]);
     setSubmitStates({});
-    resetUploader();
+    resetUploader(true);
   };
 
   const deleteExistingUpload = (upload) => {
@@ -1443,6 +1731,111 @@ function UploaderScreen({
     const base64 = await readUriBase64(image);
     return `data:image/jpeg;base64,${base64}`;
   }));
+
+  const parseJpegHeader = (buf) => {
+    if (!buf || buf.length < 4 || buf[0] !== 0xff || buf[1] !== 0xd8) return null;
+    let pos = 2;
+    while (pos + 4 < buf.length) {
+      if (buf[pos] !== 0xff) { pos += 1; continue; }
+      while (pos < buf.length && buf[pos] === 0xff) pos += 1;
+      if (pos >= buf.length) break;
+      const marker = buf[pos];
+      pos += 1;
+      if (marker === 0xd8 || marker === 0xd9 || (marker >= 0xd0 && marker <= 0xd7) || marker === 0x01) continue;
+      if (pos + 2 > buf.length) break;
+      const segLen = (buf[pos] << 8) | buf[pos + 1];
+      if (segLen < 2 || pos + segLen > buf.length) break;
+      if ((marker >= 0xc0 && marker <= 0xc3) || (marker >= 0xc5 && marker <= 0xc7) || (marker >= 0xc9 && marker <= 0xcb) || (marker >= 0xcd && marker <= 0xcf)) {
+        if (pos + 7 < buf.length) {
+          const height = (buf[pos + 3] << 8) | buf[pos + 4];
+          const width = (buf[pos + 5] << 8) | buf[pos + 6];
+          const components = buf[pos + 7];
+          return { width, height, components };
+        }
+      }
+      pos += segLen;
+    }
+    return null;
+  };
+
+  const buildNativeJpegPdfBase64 = async (dataUrls) => {
+    const pages = [];
+    for (const rawUrl of dataUrls) {
+      let url = String(rawUrl || '');
+      if (!url.startsWith('data:image/jpeg')) {
+        const local = await dataUrlToCacheUri(url);
+        const conv = await manipulateAsync(local, [], { compress: 0.92, format: SaveFormat.JPEG, base64: true });
+        if (!conv?.base64) return '';
+        url = `data:image/jpeg;base64,${conv.base64}`;
+      }
+      const b64 = url.split(',')[1] || '';
+      const jpegBuf = Buffer.from(b64, 'base64');
+      const info = parseJpegHeader(jpegBuf);
+      if (!info || !info.width || !info.height) return '';
+      pages.push({ jpegBuf, ...info });
+    }
+    if (!pages.length) return '';
+
+    const pageW = 595.28;
+    const pageH = 841.89;
+    const margin = 8; // ~2.8mm crisp edge margin
+    const maxW = pageW - margin * 2;
+    const maxH = pageH - margin * 2;
+
+    const chunks = [Buffer.from('%PDF-1.4\n%\xFF\xFF\xFF\xFF\n', 'binary')];
+    const offsets = [0]; // 1-indexed object offsets
+    let cursor = chunks[0].length;
+    const pushObj = (id, parts) => {
+      offsets[id] = cursor;
+      const head = Buffer.from(`${id} 0 obj\n`, 'utf8');
+      const tail = Buffer.from('\nendobj\n', 'utf8');
+      chunks.push(head, ...parts, tail);
+      cursor += head.length + tail.length + parts.reduce((s, p) => s + p.length, 0);
+    };
+
+    const pageIds = [];
+    const totalPages = pages.length;
+    // Reserve IDs: 1 = Catalog, 2 = Pages, then 3*i + 3 (Page), +4 (Content), +5 (Image)
+    const kidRefs = [];
+    for (let i = 0; i < totalPages; i++) kidRefs.push(`${3 + i * 3} 0 R`);
+
+    pushObj(1, [Buffer.from('<< /Type /Catalog /Pages 2 0 R >>', 'utf8')]);
+    pushObj(2, [Buffer.from(`<< /Type /Pages /Kids [${kidRefs.join(' ')}] /Count ${totalPages} >>`, 'utf8')]);
+
+    for (let i = 0; i < totalPages; i++) {
+      const { jpegBuf, width, height, components } = pages[i];
+      const pageId = 3 + i * 3;
+      const contentId = pageId + 1;
+      const imgId = pageId + 2;
+      pageIds.push(pageId);
+
+      const scale = Math.min(maxW / width, maxH / height);
+      const drawW = width * scale;
+      const drawH = height * scale;
+      const drawX = (pageW - drawW) / 2;
+      const drawY = (pageH - drawH) / 2;
+      const cs = components === 1 ? '/DeviceGray' : components === 4 ? '/DeviceCMYK' : '/DeviceRGB';
+
+      const contentStr = `q\n${drawW.toFixed(2)} 0 0 ${drawH.toFixed(2)} ${drawX.toFixed(2)} ${drawY.toFixed(2)} cm\n/Im0 Do\nQ\n`;
+      pushObj(pageId, [Buffer.from(`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${pageW} ${pageH}] /Resources << /XObject << /Im0 ${imgId} 0 R >> >> /Contents ${contentId} 0 R >>`, 'utf8')]);
+      pushObj(contentId, [Buffer.from(`<< /Length ${contentStr.length} >>\nstream\n${contentStr}endstream`, 'utf8')]);
+      pushObj(imgId, [
+        Buffer.from(`<< /Type /XObject /Subtype /Image /Width ${width} /Height ${height} /ColorSpace ${cs} /BitsPerComponent 8 /Filter /DCTDecode /Length ${jpegBuf.length} >>\nstream\n`, 'utf8'),
+        jpegBuf,
+        Buffer.from('\nendstream', 'utf8'),
+      ]);
+    }
+
+    const xrefOffset = cursor;
+    const totalObjs = 2 + totalPages * 3;
+    let xref = `xref\n0 ${totalObjs + 1}\n0000000000 65535 f \n`;
+    for (let id = 1; id <= totalObjs; id++) {
+      xref += `${String(offsets[id]).padStart(10, '0')} 00000 n \n`;
+    }
+    xref += `trailer\n<< /Size ${totalObjs + 1} /Root 1 0 R >>\nstartxref\n${xrefOffset}\n%%EOF`;
+    chunks.push(Buffer.from(xref, 'utf8'));
+    return Buffer.concat(chunks).toString('base64');
+  };
 
   const submitRows = async () => {
     if (busy) return;
@@ -1488,9 +1881,19 @@ function UploaderScreen({
             fileData = dataUri.split(',')[1]; contentType = 'application/pdf';
           } else if (images.length > 1 && Platform.OS !== 'web') {
             const printableImages = await nativeImagesAsDataUrls(images);
-            const html = `<html><head><style>@page{size:A4;margin:10mm}html,body{margin:0;padding:0} .page{page-break-after:always;width:190mm;height:277mm;display:flex;align-items:flex-start;justify-content:center;overflow:hidden}.page:last-child{page-break-after:auto}img{max-width:190mm;max-height:277mm;object-fit:contain}</style></head><body>${printableImages.map((image) => `<div class="page"><img src="${image}" /></div>`).join('')}</body></html>`;
-            const pdf = await Print.printToFileAsync({ html, width: 794, height: 1123, base64: true, margins: { left: 38, right: 38, top: 38, bottom: 38 } });
-            fileData = pdf.base64 || (await readUriBase64(pdf.uri));
+            let nativePdfB64 = '';
+            try {
+              nativePdfB64 = await buildNativeJpegPdfBase64(printableImages);
+            } catch (_) {
+              nativePdfB64 = '';
+            }
+            if (nativePdfB64) {
+              fileData = nativePdfB64;
+            } else {
+              const html = `<html><head><style>@page{size:A4;margin:2mm}html,body{margin:0;padding:0} .page{page-break-after:always;width:206mm;height:293mm;display:flex;align-items:center;justify-content:center;overflow:hidden}.page:last-child{page-break-after:auto}img{width:100%;height:100%;object-fit:contain}</style></head><body>${printableImages.map((image) => `<div class="page"><img src="${image}" /></div>`).join('')}</body></html>`;
+              const pdf = await Print.printToFileAsync({ html, width: 1240, height: 1754, base64: true, margins: { left: 6, right: 6, top: 6, bottom: 6 } });
+              fileData = pdf.base64 || (await readUriBase64(pdf.uri));
+            }
             contentType = 'application/pdf';
           } else if (!fileData && firstImage && Platform.OS !== 'web') {
             fileData = await readUriBase64(firstImage);
@@ -1960,7 +2363,7 @@ function UploaderScreen({
   );
 
   const renderNativeCropModal = () => (
-    <Modal visible={nativeCropVisible && Platform.OS !== 'web'} animationType="none" statusBarTranslucent hardwareAccelerated onRequestClose={() => setNativeCropVisible(false)}>
+    <Modal visible={nativeCropVisible && Platform.OS !== 'web'} animationType="none" statusBarTranslucent hardwareAccelerated onRequestClose={cancelNativeCrop}>
       <View style={[styles.cropModalWrap, { paddingTop: Math.max(insets.top + 8, 32), paddingBottom: Math.max(insets.bottom + 14, 24) }]}>
         <View style={[styles.cropModalStage, { position: 'relative' }]}>
           {NativeWebView && nativeCropHtml ? (
@@ -2002,17 +2405,26 @@ function UploaderScreen({
               variant="glass"
               size="sm"
               iconOnly
+              icon="rotate-left"
+              disabled={cropBusy}
+              onPress={() => rotateNativeCrop(-90)}
+              accessibilityLabel="Rotate left"
+            />
+            <Button
+              variant="glass"
+              size="sm"
+              iconOnly
               icon="rotate-right"
               disabled={cropBusy}
-              onPress={rotateNativeCrop}
-              accessibilityLabel="Rotate image"
+              onPress={() => rotateNativeCrop(90)}
+              accessibilityLabel="Rotate right"
             />
             <Button
               variant="danger"
               size="sm"
               iconOnly
               icon="close"
-              onPress={() => setNativeCropVisible(false)}
+              onPress={cancelNativeCrop}
               accessibilityLabel="Cancel crop"
             />
           </View>
@@ -2104,7 +2516,7 @@ function UploaderScreen({
 
   // ── Render: screen ────────────────────────────────────────────────────────
   const cameraActive = Platform.OS === 'web' && webCameraActive;
-  const showPreviewControls = !!currentImage && !cameraActive && !cropMode && !nativeCropVisible && isPreviewing;
+  const showPreviewControls = !!currentImage && !cameraActive && !cropMode && !nativeCropVisible && (isPreviewing || imageQueue.length > 0);
   const showMainControls = !cropMode && !nativeCropVisible;
   const visibleTypeButtons = UPLOAD_TYPES.filter((type) => !effectiveHiddenTypes.has(type));
   const notifyItems = [
@@ -2215,7 +2627,7 @@ function UploaderScreen({
                 {(cameraActive || showPreviewControls) ? (
                   <Button variant="danger" size="sm" icon="close" label="Cancel" onPress={cancelCurrentImage} />
                 ) : null}
-                {showPreviewControls ? <Button variant="danger" size="sm" label="Cancel All" onPress={resetUploader} /> : null}
+                {showPreviewControls ? <Button variant="danger" size="sm" label="Cancel All" onPress={() => resetUploader(true)} /> : null}
               </View>
             </View>
           ) : null}
@@ -2254,17 +2666,73 @@ function UploaderScreen({
               </View>
             ) : currentImage ? (
               <View ref={webPreviewRef} style={[styles.viewArea, { position: 'relative' }]}>
-                <TouchableOpacity style={styles.viewAreaFill} onPress={() => setPreviewVisible(true)}>
-                  {isPdfItem ? (
-                    <View style={styles.pdfPreview}><Text style={styles.pdfBadge}>PDF</Text><Text style={styles.pdfPreviewText}>PDF document ready for upload</Text></View>
-                  ) : Platform.OS !== 'web' ? (
-                    <FilterImage source={{ uri: currentImage }} style={[styles.viewImage, { transform: [{ rotate: `${rotation}deg` }] }]} resizeMode="contain" filters={nativeFilters} />
-                  ) : (
-                    <Image source={{ uri: currentImage }} style={[styles.viewImage, { transform: [{ rotate: `${rotation}deg` }] }]} resizeMode="contain" />
-                  )}
-                </TouchableOpacity>
+                {Platform.OS !== 'web' && !isPdfItem ? (
+                  <View
+                    style={[styles.viewAreaFill, { overflow: 'hidden' }]}
+                    onLayout={(e) => {
+                      const { width, height } = e.nativeEvent.layout;
+                      previewLayoutRef.current = { width, height };
+                      setPreviewLayout({ width, height });
+                    }}
+                    {...inlinePreviewPanResponder.panHandlers}
+                  >
+                    <FilterImage
+                      source={{ uri: currentImage }}
+                      style={[
+                        styles.viewImage,
+                        {
+                          transform: [
+                            { translateX: previewZoom.tx },
+                            { translateY: previewZoom.ty },
+                            { scale: previewZoom.scale },
+                            { rotate: `${rotation}deg` },
+                          ],
+                        },
+                      ]}
+                      resizeMode="contain"
+                      filters={nativeFilters}
+                    />
+                    {ocrDragRect ? (
+                      <View
+                        pointerEvents="none"
+                        style={{
+                          position: 'absolute',
+                          left: ocrDragRect.x,
+                          top: ocrDragRect.y,
+                          width: ocrDragRect.w,
+                          height: ocrDragRect.h,
+                          borderWidth: 2,
+                          borderColor: '#2563eb',
+                          backgroundColor: 'rgba(37, 99, 235, 0.18)',
+                        }}
+                      />
+                    ) : null}
+                  </View>
+                ) : (
+                  <TouchableOpacity style={styles.viewAreaFill} onPress={() => setPreviewVisible(true)}>
+                    {isPdfItem ? (
+                      <View style={styles.pdfPreview}><Text style={styles.pdfBadge}>PDF</Text><Text style={styles.pdfPreviewText}>PDF document ready for upload</Text></View>
+                    ) : (
+                      <Image source={{ uri: currentImage }} style={[styles.viewImage, { transform: [{ rotate: `${rotation}deg` }] }]} resizeMode="contain" />
+                    )}
+                  </TouchableOpacity>
+                )}
+                {Platform.OS !== 'web' && !isPdfItem && previewZoom.scale > 1.05 ? (
+                  <TouchableOpacity
+                    style={{ position: 'absolute', top: 8, right: 8, zIndex: 15, backgroundColor: 'rgba(15,23,42,0.78)', paddingHorizontal: 10, paddingVertical: 5, borderRadius: 14 }}
+                    onPress={() => {
+                      const reset = { scale: 1, tx: 0, ty: 0 };
+                      previewZoomRef.current = reset;
+                      setPreviewZoom(reset);
+                    }}
+                  >
+                    <Text style={{ color: '#ffffff', fontSize: 11, fontWeight: '800' }}>{previewZoom.scale.toFixed(1)}x · Reset</Text>
+                  </TouchableOpacity>
+                ) : null}
                 {Platform.OS === 'web' ? React.createElement('canvas', { ref: webSelectionCanvasRef, style: { position: 'absolute', top: 0, left: 0, zIndex: 10, display: 'none' } }) : null}
-                <Text style={styles.viewAreaHint}>{imageQueue.length} file(s) · Tap to preview{Platform.OS === 'web' ? ' · Drag to OCR' : ''}</Text>
+                <Text style={styles.viewAreaHint}>
+                  {imageQueue.length} file(s) · {Platform.OS === 'web' ? 'Tap to preview · Drag to OCR' : (ocrAreaMode ? 'Drag box on image to OCR' : 'Tap preview · Pinch zoom · Hold & drag OCR')}
+                </Text>
               </View>
             ) : (
               <View style={styles.viewArea}><Text style={styles.viewAreaPlaceholder}>Select Camera or Upload to begin</Text></View>
@@ -2272,10 +2740,23 @@ function UploaderScreen({
 
             {Platform.OS !== 'web' && !!currentImage && !cameraActive && !cropMode && !nativeCropVisible && !isPdfItem ? (
               <View style={styles.utilityRow}>
-                <Button variant="secondary" size="sm" label="Crop" onPress={() => openNativeCrop(currentImage)} />
-                <Button variant={enhancePanelVisible ? 'primary' : 'secondary'} size="sm" label="Enhance" onPress={() => setEnhancePanelVisible((v) => !v)} />
-                <Button variant="secondary" size="sm" icon="scan" glyph label="Scan" onPress={() => scanBarcode()} />
-                <Button variant="secondary" size="sm" label="OCR" onPress={runOCR} />
+                <Button variant="secondary" size="sm" iconOnly icon="crop" onPress={() => openNativeCrop(currentImage)} accessibilityLabel="Crop" style={{ flex: 1 }} />
+                <Button variant={enhancePanelVisible ? 'primary' : 'secondary'} size="sm" iconOnly icon="wand-magic-sparkles" onPress={() => setEnhancePanelVisible((v) => !v)} accessibilityLabel="Enhance" style={{ flex: 1 }} />
+                <Button variant="secondary" size="sm" iconOnly icon="scan" glyph onPress={() => scanBarcode()} accessibilityLabel="Scan barcode" style={{ flex: 1 }} />
+                <Button variant="secondary" size="sm" iconOnly icon="file-lines" onPress={runOCR} accessibilityLabel="OCR" style={{ flex: 1 }} />
+                <Button
+                  variant={ocrAreaMode ? 'primary' : 'secondary'}
+                  size="sm"
+                  iconOnly
+                  icon="vector-square"
+                  accessibilityLabel="Area OCR"
+                  style={{ flex: 1 }}
+                  onPress={() => {
+                    const next = !ocrAreaMode;
+                    setOcrAreaMode(next);
+                    if (next) reply('Drag a box over the image to run OCR on that area.');
+                  }}
+                />
               </View>
             ) : null}
 
@@ -2319,7 +2800,13 @@ function UploaderScreen({
             {!selectedOrder ? (
               <View style={styles.dynamicInputBox}><Text style={styles.placeholder}>Select an order from the list...</Text></View>
             ) : null}
-            {isCompactMobile ? renderPickupCards() : renderPickupTable()}
+            <View
+              ref={pickupAnchorRef}
+              collapsable={false}
+              onLayout={(e) => { pickupYRef.current = e.nativeEvent.layout.y; }}
+            >
+              {isCompactMobile ? renderPickupCards() : renderPickupTable()}
+            </View>
             {isCompactMobile ? renderDataCards() : renderDataTable()}
             {selectedOrder && existingUploads.length > 0 ? (
               <View style={{ marginTop: 18 }}>
@@ -2341,15 +2828,51 @@ function UploaderScreen({
       </View>
 
       {previewVisible ? (
-      <Modal visible={previewVisible} transparent animationType="fade" onRequestClose={() => setPreviewVisible(false)}>
-        <View style={styles.modal}>
-          <TouchableOpacity onPress={() => setPreviewVisible(false)}><Text style={styles.close}>✕ Close</Text></TouchableOpacity>
+      <Modal visible={previewVisible} transparent statusBarTranslucent animationType="fade" onRequestClose={() => setPreviewVisible(false)}>
+        <View style={[styles.modal, { paddingTop: Math.max(insets.top + 8, 24), paddingBottom: Math.max(insets.bottom + 8, 20) }]}>
+          <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8 }}>
+            {Platform.OS !== 'web' && !isPdfItem ? (
+              <TouchableOpacity
+                style={{ backgroundColor: 'rgba(255,255,255,0.14)', paddingHorizontal: 12, paddingVertical: 6, borderRadius: 14 }}
+                onPress={() => {
+                  const reset = { scale: 1, tx: 0, ty: 0 };
+                  modalZoomRef.current = reset;
+                  setModalZoom(reset);
+                }}
+              >
+                <Text style={{ color: '#fff', fontSize: 12, fontWeight: '700' }}>
+                  {modalZoom.scale > 1.05 ? `${modalZoom.scale.toFixed(1)}x · Tap to reset` : 'Pinch or double-tap to zoom'}
+                </Text>
+              </TouchableOpacity>
+            ) : <View />}
+            <TouchableOpacity onPress={() => setPreviewVisible(false)}><Text style={styles.close}>✕ Close</Text></TouchableOpacity>
+          </View>
           {isPdfItem ? (
             <View style={styles.pdfLargePreview}><Text style={styles.pdfBadge}>PDF</Text><Text style={styles.pdfPreviewText}>The original PDF will be sent with this upload.</Text></View>
           ) : currentImage ? (
-            Platform.OS !== 'web'
-              ? <FilterImage source={{ uri: currentImage }} style={styles.largePreview} resizeMode="contain" filters={nativeFilters} />
-              : <Image source={{ uri: currentImage }} style={styles.largePreview} resizeMode="contain" />
+            Platform.OS !== 'web' ? (
+              <View style={{ flex: 1, overflow: 'hidden', justifyContent: 'center', alignItems: 'center' }} {...modalZoomPanResponder.panHandlers}>
+                <FilterImage
+                  source={{ uri: currentImage }}
+                  style={[
+                    styles.largePreview,
+                    {
+                      height: '100%',
+                      transform: [
+                        { translateX: modalZoom.tx },
+                        { translateY: modalZoom.ty },
+                        { scale: modalZoom.scale },
+                        { rotate: `${rotation}deg` },
+                      ],
+                    },
+                  ]}
+                  resizeMode="contain"
+                  filters={nativeFilters}
+                />
+              </View>
+            ) : (
+              <Image source={{ uri: currentImage }} style={[styles.largePreview, { transform: [{ rotate: `${rotation}deg` }] }]} resizeMode="contain" />
+            )
           ) : null}
         </View>
       </Modal>
@@ -2628,7 +3151,7 @@ const styles = StyleSheet.create({
   nativeProcessingImage: { width: '100%', height: '100%' },
 
   // Native utilities / enhancement panel
-  utilityRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, justifyContent: 'center', marginTop: 10 },
+  utilityRow: { flexDirection: 'row', flexWrap: 'nowrap', gap: 8, justifyContent: 'space-between', alignItems: 'center', marginTop: 10 },
   utilBtn: { borderWidth: 1, borderColor: '#ccc', backgroundColor: '#fff', borderRadius: 4, paddingHorizontal: 12, paddingVertical: 6 },
   utilBtnActive: { backgroundColor: '#e0e7ff', borderColor: '#c7d2fe' },
   utilBtnText: { color: '#333', fontSize: 12, fontWeight: '500' },

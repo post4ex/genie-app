@@ -95,7 +95,7 @@ export async function createPdfFromImages(images) {
     const doc = new jsPDF("p", "mm", "a4");
     const a4Width = 210;
     const a4Height = 297;
-    const margin = 10;
+    const margin = 4;
     const imgWidth = a4Width - (margin * 2);
     
     for (let i = 0; i < images.length; i++) {

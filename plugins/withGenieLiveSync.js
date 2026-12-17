@@ -120,6 +120,11 @@ class GenieSyncService : Service() {
     }
   }
 
+  private fun resolveSmallIcon(): Int {
+    val resId = resources.getIdentifier("notification_icon", "drawable", packageName)
+    return if (resId != 0) resId else applicationInfo.icon
+  }
+
   private fun buildForegroundNotification(): Notification {
     val launchIntent = packageManager.getLaunchIntentForPackage(packageName)
     val pi = if (launchIntent != null) {
@@ -130,7 +135,8 @@ class GenieSyncService : Service() {
     } else null
 
     return NotificationCompat.Builder(this, BG_CHANNEL_ID)
-      .setSmallIcon(applicationInfo.icon)
+      .setSmallIcon(resolveSmallIcon())
+      .setColor(0xFF9C2007.toInt())
       .setContentTitle("Genie Live Sync")
       .setContentText("Listening for instant updates")
       .setPriority(NotificationCompat.PRIORITY_MIN)
@@ -153,7 +159,8 @@ class GenieSyncService : Service() {
     } else null
 
     val notif = NotificationCompat.Builder(this, ALERT_CHANNEL_ID)
-      .setSmallIcon(applicationInfo.icon)
+      .setSmallIcon(resolveSmallIcon())
+      .setColor(0xFF9C2007.toInt())
       .setContentTitle(title)
       .setContentText(body)
       .setStyle(NotificationCompat.BigTextStyle().bigText(body))
