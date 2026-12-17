@@ -1,0 +1,524 @@
+{
+  "id": "f078c85b-33c9-51b2-926a-eb3bba369357",
+  "createdAt": "2026-12-17T16:43:28.000Z",
+  "runtimeVersion": "58.0.0",
+  "launchAsset": {
+    "hash": "zmT3G9kJN94_KbXUH6XybTSqHtGOwaOZ2HpBYLB3ot0",
+    "key": "b08e1761cc1d8137d5478b521a51ddf8",
+    "contentType": "application/javascript",
+    "fileExtension": ".bundle",
+    "url": "https://raw.githubusercontent.com/post4ex/genie-app/main/dist/_expo/static/js/android/index-b08e1761cc1d8137d5478b521a51ddf8.hbc"
+  },
+  "assets": [
+    {
+      "hash": "qMAnFkOz0iN-EeE-5ZACTUmzW3dgFJWOYP5hV8P1I_o",
+      "key": "da2373e271b755f87874ba215a117b4a",
+      "contentType": "font/ttf",
+      "fileExtension": ".ttf",
+      "url": "https://raw.githubusercontent.com/post4ex/genie-app/main/dist/assets/da2373e271b755f87874ba215a117b4a"
+    },
+    {
+      "hash": "GsDgBpJUjjFCENEGGd5lYiVFf9RcebVtJCzfc5z3J48",
+      "key": "985b2147a6b955ceea74741f3d70885f",
+      "contentType": "font/ttf",
+      "fileExtension": ".ttf",
+      "url": "https://raw.githubusercontent.com/post4ex/genie-app/main/dist/assets/985b2147a6b955ceea74741f3d70885f"
+    },
+    {
+      "hash": "lj13LJxEs8QBslfWk60mAG_HvVQhWVfVE1a0DjY1P4Q",
+      "key": "5cbf5cdcf7ec24681e0ea4adeadc2822",
+      "contentType": "font/ttf",
+      "fileExtension": ".ttf",
+      "url": "https://raw.githubusercontent.com/post4ex/genie-app/main/dist/assets/5cbf5cdcf7ec24681e0ea4adeadc2822"
+    },
+    {
+      "hash": "75z5nwF1vvUwuIk0vZBPz1b3c87G_U37jMr3ziu9OV4",
+      "key": "203d753a80557746c23ce95191fbf013",
+      "contentType": "font/ttf",
+      "fileExtension": ".ttf",
+      "url": "https://raw.githubusercontent.com/post4ex/genie-app/main/dist/assets/203d753a80557746c23ce95191fbf013"
+    },
+    {
+      "hash": "zRYcujo83PaK1yGSD80WTIfnt8yea61RAnjD-jeNkdI",
+      "key": "9d496514aedf5c9bb3f689de8b094cd8",
+      "contentType": "font/ttf",
+      "fileExtension": ".ttf",
+      "url": "https://raw.githubusercontent.com/post4ex/genie-app/main/dist/assets/9d496514aedf5c9bb3f689de8b094cd8"
+    },
+    {
+      "hash": "nE2zgUh1QQ59ZP3I5pZ2w7hJaLsVvzrOizlExZ-8VrY",
+      "key": "c1bd726715a688ead84c2dbf4c82f88d",
+      "contentType": "font/ttf",
+      "fileExtension": ".ttf",
+      "url": "https://raw.githubusercontent.com/post4ex/genie-app/main/dist/assets/c1bd726715a688ead84c2dbf4c82f88d"
+    },
+    {
+      "hash": "f6k9fapcL4gaZycinCEXgt5rdgCPvWNGs9dmTo_IP0M",
+      "key": "c300fff4e4ae0ca994c58ac9f6639b19",
+      "contentType": "font/ttf",
+      "fileExtension": ".ttf",
+      "url": "https://raw.githubusercontent.com/post4ex/genie-app/main/dist/assets/c300fff4e4ae0ca994c58ac9f6639b19"
+    },
+    {
+      "hash": "XPCiMTPMzjX54RW427-QQ0IBgnvCRl0S-dkbvwLPlGY",
+      "key": "8a50619755ab4ca7bc9433d892f43d49",
+      "contentType": "font/ttf",
+      "fileExtension": ".ttf",
+      "url": "https://raw.githubusercontent.com/post4ex/genie-app/main/dist/assets/8a50619755ab4ca7bc9433d892f43d49"
+    },
+    {
+      "hash": "tI5nQbmInt5P_j2Kz9o-aRfGISdTexn-cgbLoE5uu2M",
+      "key": "d414a87f1942b9c4ae40ef793f171dae",
+      "contentType": "font/ttf",
+      "fileExtension": ".ttf",
+      "url": "https://raw.githubusercontent.com/post4ex/genie-app/main/dist/assets/d414a87f1942b9c4ae40ef793f171dae"
+    },
+    {
+      "hash": "V1wt4bwS0-6TrQGk_hrKviJUzb9vV_hUdTzheIyh4zI",
+      "key": "8a84aafae4cb52c75074e12636fed0ca",
+      "contentType": "font/ttf",
+      "fileExtension": ".ttf",
+      "url": "https://raw.githubusercontent.com/post4ex/genie-app/main/dist/assets/8a84aafae4cb52c75074e12636fed0ca"
+    },
+    {
+      "hash": "h_m4FB6W4GkXBCxt5SZ9dJj7YIJHBLVm2IHim1begHc",
+      "key": "2ea0576ae2d6795e7786b364f39e54fe",
+      "contentType": "font/ttf",
+      "fileExtension": ".ttf",
+      "url": "https://raw.githubusercontent.com/post4ex/genie-app/main/dist/assets/2ea0576ae2d6795e7786b364f39e54fe"
+    },
+    {
+      "hash": "AsixSh3E8LWSA2TqfM2WZHbnRQ8i_FTgXjcP3-ZgkUE",
+      "key": "4eacf0be3abf18d7e743598b0991554e",
+      "contentType": "font/ttf",
+      "fileExtension": ".ttf",
+      "url": "https://raw.githubusercontent.com/post4ex/genie-app/main/dist/assets/4eacf0be3abf18d7e743598b0991554e"
+    },
+    {
+      "hash": "fofA-Ws5-7kZswrviZEyPQsldknzkeZFa88DwjFEj0k",
+      "key": "ba6062606d5a7342cbce5a5d4b391bc4",
+      "contentType": "font/ttf",
+      "fileExtension": ".ttf",
+      "url": "https://raw.githubusercontent.com/post4ex/genie-app/main/dist/assets/ba6062606d5a7342cbce5a5d4b391bc4"
+    },
+    {
+      "hash": "b_9blvRnmd2QPVy_mfCQHTB35bmYQ-WpK2o6Mktt2Z8",
+      "key": "426a2f39048d24a78a94737908603fe3",
+      "contentType": "font/ttf",
+      "fileExtension": ".ttf",
+      "url": "https://raw.githubusercontent.com/post4ex/genie-app/main/dist/assets/426a2f39048d24a78a94737908603fe3"
+    },
+    {
+      "hash": "-FjTlkOJpORes0DZ01wPRRXsfuNdB544AKXCLZxpfVA",
+      "key": "7e5c023c68d940a51ea9f9fcaeb711a7",
+      "contentType": "font/ttf",
+      "fileExtension": ".ttf",
+      "url": "https://raw.githubusercontent.com/post4ex/genie-app/main/dist/assets/7e5c023c68d940a51ea9f9fcaeb711a7"
+    },
+    {
+      "hash": "ABpZsPLFQQgAM7g8pt-szgMJXZnKo1lINfUbfG2c51g",
+      "key": "4a2d6e65e13b83c26996da3990d4fcd0",
+      "contentType": "font/ttf",
+      "fileExtension": ".ttf",
+      "url": "https://raw.githubusercontent.com/post4ex/genie-app/main/dist/assets/4a2d6e65e13b83c26996da3990d4fcd0"
+    },
+    {
+      "hash": "Rc6T2pb7z_VUfPCBvJec1SXDVnvXMvgw_r3o8p8r_9I",
+      "key": "1e928a19babcb4c39dc17e946e7413a3",
+      "contentType": "font/ttf",
+      "fileExtension": ".ttf",
+      "url": "https://raw.githubusercontent.com/post4ex/genie-app/main/dist/assets/1e928a19babcb4c39dc17e946e7413a3"
+    },
+    {
+      "hash": "BjDua8BpwU0ojN7J41In4UDdknLdQ9s-VKDnjqPbMFI",
+      "key": "e11421af6f75c947f1d2837f4e534611",
+      "contentType": "font/ttf",
+      "fileExtension": ".ttf",
+      "url": "https://raw.githubusercontent.com/post4ex/genie-app/main/dist/assets/e11421af6f75c947f1d2837f4e534611"
+    },
+    {
+      "hash": "zeNF0IkwnGW4gbljM6E2wryIJSXWEcqzmwtJgw77Fz4",
+      "key": "ddbb1cd55ad509e82377bd10beed6506",
+      "contentType": "font/ttf",
+      "fileExtension": ".ttf",
+      "url": "https://raw.githubusercontent.com/post4ex/genie-app/main/dist/assets/ddbb1cd55ad509e82377bd10beed6506"
+    },
+    {
+      "hash": "5Xg6Z_t3JogQzWqEdNgCoLABFAn9Ed1Q4hjZTxntre4",
+      "key": "e1f33daee21eb5998b13d3e05264d9a3",
+      "contentType": "font/ttf",
+      "fileExtension": ".ttf",
+      "url": "https://raw.githubusercontent.com/post4ex/genie-app/main/dist/assets/e1f33daee21eb5998b13d3e05264d9a3"
+    },
+    {
+      "hash": "tddwZ_WW-IafhWzlk5dchwr2dCHI7ThU6IqGGkfz9CI",
+      "key": "d2994e3dea3856e1834395ad6cce32af",
+      "contentType": "font/ttf",
+      "fileExtension": ".ttf",
+      "url": "https://raw.githubusercontent.com/post4ex/genie-app/main/dist/assets/d2994e3dea3856e1834395ad6cce32af"
+    },
+    {
+      "hash": "pBS0iqV37yxi67E1NB3e7zPuJqT13J94f5PBqrCOu1A",
+      "key": "51b6ad87261f18b6433ec52871ddfabc",
+      "contentType": "font/ttf",
+      "fileExtension": ".ttf",
+      "url": "https://raw.githubusercontent.com/post4ex/genie-app/main/dist/assets/51b6ad87261f18b6433ec52871ddfabc"
+    },
+    {
+      "hash": "8XOFdlJehtsdXPY6bBtW4KfioomLSZrJPblfLnqfnNU",
+      "key": "137ab18bace28dd0bd83eb3b8ed2bc54",
+      "contentType": "font/ttf",
+      "fileExtension": ".ttf",
+      "url": "https://raw.githubusercontent.com/post4ex/genie-app/main/dist/assets/137ab18bace28dd0bd83eb3b8ed2bc54"
+    },
+    {
+      "hash": "8w6dJXTDvsUUQ0f_ll-YQcjwaFfwtzgwAPjJSJoWGEE",
+      "key": "a5f35888d2da465de352e0dcfaf33324",
+      "contentType": "font/ttf",
+      "fileExtension": ".ttf",
+      "url": "https://raw.githubusercontent.com/post4ex/genie-app/main/dist/assets/a5f35888d2da465de352e0dcfaf33324"
+    },
+    {
+      "hash": "--gly_x0kxf1ehQz05BaqdPziHMv0puOijbzSEXjvD4",
+      "key": "6e237de4f1f413afa2fcc45c77ac343a",
+      "contentType": "font/ttf",
+      "fileExtension": ".ttf",
+      "url": "https://raw.githubusercontent.com/post4ex/genie-app/main/dist/assets/6e237de4f1f413afa2fcc45c77ac343a"
+    },
+    {
+      "hash": "G5-rlv_HvKManUzU1mDM6AuUaVkI7HYTr97OK4z4A8I",
+      "key": "6016034293c084aa0c056e83938bf1cc",
+      "contentType": "font/ttf",
+      "fileExtension": ".ttf",
+      "url": "https://raw.githubusercontent.com/post4ex/genie-app/main/dist/assets/6016034293c084aa0c056e83938bf1cc"
+    },
+    {
+      "hash": "E2F0mWftbfIqMaLzIBU6kxtBVNfjdV0F-5jtdr01y4w",
+      "key": "bcec6eda9700a81ba92c483a2f2c02c1",
+      "contentType": "font/ttf",
+      "fileExtension": ".ttf",
+      "url": "https://raw.githubusercontent.com/post4ex/genie-app/main/dist/assets/bcec6eda9700a81ba92c483a2f2c02c1"
+    },
+    {
+      "hash": "6QA6XrbExXr99G_K0Ib1ePdXnmbX6GT_azmyEHt-Jtc",
+      "key": "1b97f7df9b976cfe530c18c09598e6f6",
+      "contentType": "font/ttf",
+      "fileExtension": ".ttf",
+      "url": "https://raw.githubusercontent.com/post4ex/genie-app/main/dist/assets/1b97f7df9b976cfe530c18c09598e6f6"
+    },
+    {
+      "hash": "glPG3aXrnxg89RpiUa7q52sJgDBfmgHWzX6Slhge_ps",
+      "key": "3d0662838915a7a16d01c262735d3d29",
+      "contentType": "font/ttf",
+      "fileExtension": ".ttf",
+      "url": "https://raw.githubusercontent.com/post4ex/genie-app/main/dist/assets/3d0662838915a7a16d01c262735d3d29"
+    },
+    {
+      "hash": "KhByPcs0vRlSd6ktuFicjAsEBOdnBGh78gN6bATxCEg",
+      "key": "17f8f23a2852bfa14ce5bf590c2a0e2c",
+      "contentType": "font/ttf",
+      "fileExtension": ".ttf",
+      "url": "https://raw.githubusercontent.com/post4ex/genie-app/main/dist/assets/17f8f23a2852bfa14ce5bf590c2a0e2c"
+    },
+    {
+      "hash": "yMCeS9CN57kBtFYfFs6bsas_-kIM-u-fKkAobhQwDnU",
+      "key": "36cad9f97595b7759264b945d64502b4",
+      "contentType": "font/ttf",
+      "fileExtension": ".ttf",
+      "url": "https://raw.githubusercontent.com/post4ex/genie-app/main/dist/assets/36cad9f97595b7759264b945d64502b4"
+    },
+    {
+      "hash": "TaOlkdpICe9l0P_ACFxQqFlyPFV0qlYIwbcXXS3OM-E",
+      "key": "155406bfbfb023eb104728edfe62c0e9",
+      "contentType": "font/ttf",
+      "fileExtension": ".ttf",
+      "url": "https://raw.githubusercontent.com/post4ex/genie-app/main/dist/assets/155406bfbfb023eb104728edfe62c0e9"
+    },
+    {
+      "hash": "cN7MiEpWQaNRJtxreSYjX4iOdjNpElngB6tF0B8JYyw",
+      "key": "a349d1ac188e1a67689432f44de99849",
+      "contentType": "font/ttf",
+      "fileExtension": ".ttf",
+      "url": "https://raw.githubusercontent.com/post4ex/genie-app/main/dist/assets/a349d1ac188e1a67689432f44de99849"
+    },
+    {
+      "hash": "vMZVrL0l9E7tSJTzxl-DZQNHbbQRxUDY3VthbvYMGCU",
+      "key": "3398006c80026f0508aaaf4808950d56",
+      "contentType": "font/ttf",
+      "fileExtension": ".ttf",
+      "url": "https://raw.githubusercontent.com/post4ex/genie-app/main/dist/assets/3398006c80026f0508aaaf4808950d56"
+    },
+    {
+      "hash": "lSzMxLrfPQ6lrtfhskNCOGksGWuR-UUQ74oicaJUfxM",
+      "key": "7ca909a56537d965feef41abe58b87e0",
+      "contentType": "font/ttf",
+      "fileExtension": ".ttf",
+      "url": "https://raw.githubusercontent.com/post4ex/genie-app/main/dist/assets/7ca909a56537d965feef41abe58b87e0"
+    },
+    {
+      "hash": "m41RpkyAdygCv-FYGJP4QfdI5pnycB0f-IgFwUoUhEg",
+      "key": "d5f78c24de59ce5e4bad405e10e71941",
+      "contentType": "font/ttf",
+      "fileExtension": ".ttf",
+      "url": "https://raw.githubusercontent.com/post4ex/genie-app/main/dist/assets/d5f78c24de59ce5e4bad405e10e71941"
+    },
+    {
+      "hash": "XZzwqNWpeEeey0lcBizSEr7piNdaLIgaxwqSCwuVUck",
+      "key": "d9d54b10a2757de7f2a538e70bfbbccf",
+      "contentType": "font/ttf",
+      "fileExtension": ".ttf",
+      "url": "https://raw.githubusercontent.com/post4ex/genie-app/main/dist/assets/d9d54b10a2757de7f2a538e70bfbbccf"
+    },
+    {
+      "hash": "PiS1b9OdtAzyrOxgjw19QoUSc7YRRAgvd4SkHFACYnc",
+      "key": "049bd15488cfff46b250247d3a9ff0fa",
+      "contentType": "font/ttf",
+      "fileExtension": ".ttf",
+      "url": "https://raw.githubusercontent.com/post4ex/genie-app/main/dist/assets/049bd15488cfff46b250247d3a9ff0fa"
+    },
+    {
+      "hash": "kFBZ1K2KNALPX4l7Ly90Ibd9Ey9597Qtjejj2_2v6ZM",
+      "key": "8ee9ff11dc07be25ebf1702419182cd5",
+      "contentType": "font/ttf",
+      "fileExtension": ".ttf",
+      "url": "https://raw.githubusercontent.com/post4ex/genie-app/main/dist/assets/8ee9ff11dc07be25ebf1702419182cd5"
+    },
+    {
+      "hash": "QQHAkhK9NzMhxMVllukY0fKJck_CHTUgmyyVOldKxGY",
+      "key": "3a97b6cc36c4eaebd13d34589e47c26f",
+      "contentType": "font/ttf",
+      "fileExtension": ".ttf",
+      "url": "https://raw.githubusercontent.com/post4ex/genie-app/main/dist/assets/3a97b6cc36c4eaebd13d34589e47c26f"
+    },
+    {
+      "hash": "SSpsYtU-SwyNux9OUxErc6c2U3-2o6Yu7Cbgptv5Le4",
+      "key": "c58d668552f300091b90352ae749c897",
+      "contentType": "font/ttf",
+      "fileExtension": ".ttf",
+      "url": "https://raw.githubusercontent.com/post4ex/genie-app/main/dist/assets/c58d668552f300091b90352ae749c897"
+    },
+    {
+      "hash": "CKnVtRPPlH4i7egemoQ72Nd2OmNETNIUhL_edmLMZUM",
+      "key": "3f78af31cca60105799838a1a7a59fbd",
+      "contentType": "font/ttf",
+      "fileExtension": ".ttf",
+      "url": "https://raw.githubusercontent.com/post4ex/genie-app/main/dist/assets/3f78af31cca60105799838a1a7a59fbd"
+    },
+    {
+      "hash": "FvkimFh7qytGm8E8DfxtXRcbyhC60MkFOtFrwCO_cX0",
+      "key": "31b5ffea3daddc69dd01a1f3d6cf63c5",
+      "contentType": "font/ttf",
+      "fileExtension": ".ttf",
+      "url": "https://raw.githubusercontent.com/post4ex/genie-app/main/dist/assets/31b5ffea3daddc69dd01a1f3d6cf63c5"
+    },
+    {
+      "hash": "pcrrTTlcXjLx1aMKyzgq68Zk8brf0UkxmQfyIV5OPiY",
+      "key": "140c53a7643ea949007aa9a282153849",
+      "contentType": "font/ttf",
+      "fileExtension": ".ttf",
+      "url": "https://raw.githubusercontent.com/post4ex/genie-app/main/dist/assets/140c53a7643ea949007aa9a282153849"
+    },
+    {
+      "hash": "AriOrZGt5XENfKGO20Omllpx2TcywG8pDMB6bdJJ6Yc",
+      "key": "ca4b48e04dc1ce10bfbddb262c8b835f",
+      "contentType": "font/ttf",
+      "fileExtension": ".ttf",
+      "url": "https://raw.githubusercontent.com/post4ex/genie-app/main/dist/assets/ca4b48e04dc1ce10bfbddb262c8b835f"
+    },
+    {
+      "hash": "lNq58dWxPqB2nRJKLaDQJDPzuZ1t6loHwERqdxWBAMA",
+      "key": "b49ae8ab2dbccb02c4d11caaacf09eab",
+      "contentType": "font/ttf",
+      "fileExtension": ".ttf",
+      "url": "https://raw.githubusercontent.com/post4ex/genie-app/main/dist/assets/b49ae8ab2dbccb02c4d11caaacf09eab"
+    },
+    {
+      "hash": "qljzPyOaD7AvXHpsRcBD16msmgkzNYBmlOzW1O3A1qg",
+      "key": "b06871f281fee6b241d60582ae9369b9",
+      "contentType": "font/ttf",
+      "fileExtension": ".ttf",
+      "url": "https://raw.githubusercontent.com/post4ex/genie-app/main/dist/assets/b06871f281fee6b241d60582ae9369b9"
+    },
+    {
+      "hash": "xlG4pn0xkyBvYiw8Ow-8pKLycnEIxCErUsHiouhMmzE",
+      "key": "1f77739ca9ff2188b539c36f30ffa2be",
+      "contentType": "font/ttf",
+      "fileExtension": ".ttf",
+      "url": "https://raw.githubusercontent.com/post4ex/genie-app/main/dist/assets/1f77739ca9ff2188b539c36f30ffa2be"
+    },
+    {
+      "hash": "PQavHzHNg6znomWgFLj7Xe4Vdw7KyPelVVUZDmJ-A8I",
+      "key": "605ed7926cf39a2ad5ec2d1f9d391d3d",
+      "contentType": "font/ttf",
+      "fileExtension": ".ttf",
+      "url": "https://raw.githubusercontent.com/post4ex/genie-app/main/dist/assets/605ed7926cf39a2ad5ec2d1f9d391d3d"
+    },
+    {
+      "hash": "BvTQCSPqJGl99d8LkphBdZkdi9JXdqAtUxu0AeOT7EI",
+      "key": "3b89dd103490708d19a95adcae52210e",
+      "contentType": "font/ttf",
+      "fileExtension": ".ttf",
+      "url": "https://raw.githubusercontent.com/post4ex/genie-app/main/dist/assets/3b89dd103490708d19a95adcae52210e"
+    },
+    {
+      "hash": "ZPn7YjaB8RImHpovl4JngkOfOSXeqPRKV9Hk25W6bP0",
+      "key": "370dd5af19f8364907b6e2c41f45dbbf",
+      "contentType": "font/ttf",
+      "fileExtension": ".ttf",
+      "url": "https://raw.githubusercontent.com/post4ex/genie-app/main/dist/assets/370dd5af19f8364907b6e2c41f45dbbf"
+    },
+    {
+      "hash": "MfCZwT9uS6BfG0cb8XDLVJMklHQiKRc3LePKXPKeaho",
+      "key": "adec7d6f310bc577f05e8fe06a5daccf",
+      "contentType": "font/ttf",
+      "fileExtension": ".ttf",
+      "url": "https://raw.githubusercontent.com/post4ex/genie-app/main/dist/assets/adec7d6f310bc577f05e8fe06a5daccf"
+    },
+    {
+      "hash": "vIRLWwLT862rtRTeTgwCCCUtMSNBO9A_Yof6RGrO6Fk",
+      "key": "56c8d80832e37783f12c05db7c8849e2",
+      "contentType": "font/ttf",
+      "fileExtension": ".ttf",
+      "url": "https://raw.githubusercontent.com/post4ex/genie-app/main/dist/assets/56c8d80832e37783f12c05db7c8849e2"
+    },
+    {
+      "hash": "fh3QPdTOkLZYBSVUzXRZ3xZxZxc4mlUvpMbVal-JM-Y",
+      "key": "e20945d7c929279ef7a6f1db184a4470",
+      "contentType": "font/ttf",
+      "fileExtension": ".ttf",
+      "url": "https://raw.githubusercontent.com/post4ex/genie-app/main/dist/assets/e20945d7c929279ef7a6f1db184a4470"
+    },
+    {
+      "hash": "-iq30lV4GbK_5QCeRoRO-nFwzxd753NdQ6oqwSlfHVQ",
+      "key": "b4eb097d35f44ed943676fd56f6bdc51",
+      "contentType": "font/ttf",
+      "fileExtension": ".ttf",
+      "url": "https://raw.githubusercontent.com/post4ex/genie-app/main/dist/assets/b4eb097d35f44ed943676fd56f6bdc51"
+    },
+    {
+      "hash": "YeirpaTpgf4iz3yOi82-oAR251xiw38Bv37jM2HWhCg",
+      "key": "6e435534bd35da5fef04168860a9b8fa",
+      "contentType": "font/ttf",
+      "fileExtension": ".ttf",
+      "url": "https://raw.githubusercontent.com/post4ex/genie-app/main/dist/assets/6e435534bd35da5fef04168860a9b8fa"
+    },
+    {
+      "hash": "7xSfCL3S_wmk4shXNHa3sPP7sVtiOVSt5ZiZ5xdb7do",
+      "key": "4e85bc9ebe07e0340c9c4fc2f6c38908",
+      "contentType": "font/ttf",
+      "fileExtension": ".ttf",
+      "url": "https://raw.githubusercontent.com/post4ex/genie-app/main/dist/assets/4e85bc9ebe07e0340c9c4fc2f6c38908"
+    },
+    {
+      "hash": "m8TZ9emU53S9w--amofadJr19QuGFHPvfRzD1vgikmc",
+      "key": "871378c6eab492a3e689a9385dc45a12",
+      "contentType": "font/ttf",
+      "fileExtension": ".ttf",
+      "url": "https://raw.githubusercontent.com/post4ex/genie-app/main/dist/assets/871378c6eab492a3e689a9385dc45a12"
+    },
+    {
+      "hash": "P1Ad2wXHCCm7tRz-nKn_9X854GBFfCV7PM8l33Z_CHA",
+      "key": "d2285965fe34b05465047401b8595dd0",
+      "contentType": "font/ttf",
+      "fileExtension": ".ttf",
+      "url": "https://raw.githubusercontent.com/post4ex/genie-app/main/dist/assets/d2285965fe34b05465047401b8595dd0"
+    },
+    {
+      "hash": "3Y7kA7vL9eWLd9ykrAPrr6E6KEo9h9jqnKSQQ1qG-kg",
+      "key": "1681f34aaca71b8dfb70756bca331eb2",
+      "contentType": "font/ttf",
+      "fileExtension": ".ttf",
+      "url": "https://raw.githubusercontent.com/post4ex/genie-app/main/dist/assets/1681f34aaca71b8dfb70756bca331eb2"
+    },
+    {
+      "hash": "D_10NNJVPO9-60kY69-IrYN-_CzredhLCM4gqex09HQ",
+      "key": "161785ad250b20b46661cb4aef313e76",
+      "contentType": "image/png",
+      "fileExtension": ".png",
+      "url": "https://raw.githubusercontent.com/post4ex/genie-app/main/dist/assets/161785ad250b20b46661cb4aef313e76"
+    }
+  ],
+  "metadata": {},
+  "extra": {
+    "expoClient": {
+      "name": "Genie",
+      "slug": "genie",
+      "version": "1.2.113",
+      "orientation": "portrait",
+      "icon": "./assets/icon.png",
+      "userInterfaceStyle": "dark",
+      "splash": {
+        "image": "./assets/splash.png",
+        "resizeMode": "contain",
+        "backgroundColor": "#ffffff"
+      },
+      "ios": {
+        "supportsTablet": true
+      },
+      "android": {
+        "adaptiveIcon": {
+          "foregroundImage": "./assets/adaptive-icon.png",
+          "backgroundColor": "#ffffff"
+        },
+        "package": "com.post4ex.geniereact",
+        "googleServicesFile": "./google-services.json",
+        "versionCode": 133,
+        "permissions": [
+          "android.permission.POST_NOTIFICATIONS"
+        ],
+        "softwareKeyboardLayoutMode": "resize"
+      },
+      "web": {
+        "favicon": "./assets/favicon.png"
+      },
+      "plugins": [
+        "expo-asset",
+        "expo-font",
+        [
+          "expo-splash-screen",
+          {
+            "image": "./assets/icon.png",
+            "imageWidth": 200,
+            "resizeMode": "contain",
+            "backgroundColor": "#ffffff"
+          }
+        ],
+        "expo-sqlite",
+        [
+          "expo-camera",
+          {
+            "cameraPermission": "Allow Genie to use your camera to scan barcodes and QR codes and capture shipment documents."
+          }
+        ],
+        "expo-ocr-kit",
+        [
+          "expo-location",
+          {
+            "locationAlwaysAndWhenInUsePermission": "Allow Genie to capture branch and attendance GPS locations."
+          }
+        ],
+        [
+          "expo-notifications",
+          {
+            "icon": "./assets/notification-icon.png",
+            "color": "#9C2007"
+          }
+        ],
+        "./plugins/withGenieLiveSync"
+      ],
+      "updates": {
+        "enabled": true,
+        "checkAutomatically": "ON_LOAD",
+        "fallbackToCacheTimeout": 0,
+        "url": "https://dev.post4ex.in/api/ota/manifest"
+      },
+      "extra": {
+        "eas": {
+          "projectId": "87ffdf1c-f236-4171-aa31-e40df5f73966"
+        }
+      },
+      "runtimeVersion": "58.0.0",
+      "newArchEnabled": true
+    }
+  }
+}
