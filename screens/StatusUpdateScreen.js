@@ -10,7 +10,7 @@
 
 import React, { useMemo, useRef, useState, useEffect, useCallback } from 'react';
 import {
-  FlatList, Platform, RefreshControl, StyleSheet, Text, View, TouchableOpacity, BackHandler,
+  FlatList, Platform, RefreshControl, ScrollView, StyleSheet, Text, View, TouchableOpacity, BackHandler,
 } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import { COLORS } from '../styles/theme';
@@ -44,6 +44,7 @@ const STATE_CONFIG = {
   pending:         { label: 'Pending' },
   booked:          { label: 'Booked' },
   pickup:          { label: 'Pickup' },
+  notrace:         { label: 'No Trace' },
   deleted:         { label: 'Deleted' },
 };
 
@@ -60,14 +61,35 @@ const getOrderState = (o, shipmentsMap) => {
   return normalizeShipmentState(s?.state || s?.STATE || o?.STATE || o?.state || o?.STATUS || o?.status || 'pending');
 };
 
-// Filter dropdown options (same lists as Orders).
+// Filter dropdown options (same lists as Orders + full lifecycle states).
 const STATUS_OPTIONS = [
   { value: 'ALL', label: 'All Statuses' },
-  { value: 'delivered', label: 'Delivered' },
-  { value: 'outfordelivery', label: 'Out for Delivery' },
-  { value: 'intransit', label: 'In Transit' },
-  { value: 'exception', label: 'Exception' },
+  { value: 'notdelivered', label: 'Not Delivered' },
   { value: 'pending', label: 'Pending' },
+  { value: 'booked', label: 'Booked' },
+  { value: 'pickup', label: 'Pickup' },
+  { value: 'intransit', label: 'In Transit' },
+  { value: 'outfordelivery', label: 'Out for Delivery' },
+  { value: 'exception', label: 'Exception' },
+  { value: 'delivered', label: 'Delivered' },
+  { value: 'rto', label: 'RTO' },
+  { value: 'notrace', label: 'No Trace' },
+];
+const DOCKET_QUICK_FILTERS = [
+  { value: 'ALL', label: 'All' },
+  { value: 'notdelivered', label: 'Not Delivered' },
+  { value: 'pending', label: 'Pending' },
+  { value: 'intransit', label: 'In Transit' },
+  { value: 'outfordelivery', label: 'OFD' },
+  { value: 'exception', label: 'Exception' },
+  { value: 'delivered', label: 'Delivered' },
+  { value: 'rto', label: 'RTO' },
+  { value: 'notrace', label: 'No Trace' },
+];
+const ASSIGN_QUICK_FILTERS = [
+  { value: 'all', label: 'All' },
+  { value: 'incomplete', label: 'Incomplete' },
+  { value: 'completed', label: 'Completed' },
 ];
 const PAY_OPTIONS = [
   { value: 'ALL', label: 'All Payment Modes' },
@@ -108,6 +130,19 @@ const parseOrderDateMs = (val) => {
   if (!isNaN(num)) return num > 1e10 ? num : num * 1000;
   const d = new Date(val);
   return isNaN(d.getTime()) ? 0 : d.getTime();
+};
+
+const getLastUpdatedMs = (o, shipmentsMap = {}) => {
+  const s = shipmentsMap[o?.REFERENCE] || {};
+  return (
+    parseOrderDateMs(s?.LAST_UPDATED) ||
+    parseOrderDateMs(s?.TIME_STAMP) ||
+    parseOrderDateMs(o?.LAST_UPDATED) ||
+    parseOrderDateMs(o?.TIME_STAMP) ||
+    parseOrderDateMs(o?.ORDER_DATE) ||
+    parseOrderDateMs(o?.time) ||
+    0
+  );
 };
 
 const getAwbNumber = (o, shipmentsMap = {}) => {
@@ -240,10 +275,11 @@ const StatusUpdateScreen = React.memo(function StatusUpdateScreen({
   const [refreshing, setRefreshing] = useState(false);
   const showToast = useToast();
 
-  // Advanced filters (Status + Payment Mode — same model as Orders).
+  // Advanced filters (Status + Payment Mode — Not Delivered selected by default).
   const [filterModalVisible, setFilterModalVisible] = useState(false);
-  const [filterStatus, setFilterStatus] = useState('ALL');
+  const [filterStatus, setFilterStatus] = useState('notdelivered');
   const [filterPayMode, setFilterPayMode] = useState('ALL');
+  const [assignQuickFilter, setAssignQuickFilter] = useState('incomplete'); // 'all' | 'incomplete' | 'completed'
 
   useEffect(() => {
     if (!isActive) return undefined;
@@ -282,7 +318,11 @@ const StatusUpdateScreen = React.memo(function StatusUpdateScreen({
     const q = query.trim().toLowerCase();
     const list = orders.filter((o) => {
       const state = getOrderState(o, shipmentsMap);
-      if (filterStatus !== 'ALL' && state !== filterStatus) return false;
+      if (filterStatus === 'notdelivered') {
+        if (state === 'delivered' || state === 'likelydelivered') return false;
+      } else if (filterStatus !== 'ALL' && state !== filterStatus) {
+        return false;
+      }
       if (filterPayMode === 'TOPAY' && o.TOPAY !== 'Yes') return false;
       if (filterPayMode === 'COD' && (!o.COD || parseFloat(o.COD) <= 0)) return false;
       if (filterPayMode === 'PREPAID' && (o.TOPAY === 'Yes' || (o.COD && parseFloat(o.COD) > 0))) return false;
@@ -301,26 +341,28 @@ const StatusUpdateScreen = React.memo(function StatusUpdateScreen({
       return haystack.includes(q);
     });
 
+    const sortByDate = (a, b) => getLastUpdatedMs(b, shipmentsMap) - getLastUpdatedMs(a, shipmentsMap);
+
     if (viewMode === 'assign' && assignScope === 'global') {
       // Web Assign Global tile parity: global shipments only, unbooked intl
-      // leg (no INTL_AWB) first, then booked — both newest-first.
-      const sortByDate = (a, b) => parseOrderDateMs(b?.ORDER_DATE || b?.time) - parseOrderDateMs(a?.ORDER_DATE || a?.time);
+      // leg (no INTL_AWB) first, then booked — both newest-first by last update.
       const globalList = list.filter((s) => isGlobalShipmentOrder(s, b2b2cMap));
       const unassigned = globalList.filter((s) => !String(s?.INTL_AWB || '').trim()).sort(sortByDate);
       const assigned = globalList.filter((s) => String(s?.INTL_AWB || '').trim()).sort(sortByDate);
+      if (assignQuickFilter === 'incomplete') return unassigned;
+      if (assignQuickFilter === 'completed') return assigned;
       return [...unassigned, ...assigned];
     }
 
     if (viewMode === 'assign') {
       // Web Assign Carrier tile parity: last 30 days, falling back to the full
       // order list when the window is empty. Incomplete shipments (no carrier
-      // or no AWB, not delivered) come first; both groups newest-first.
+      // or no AWB, not delivered) come first; both groups newest-first by last update.
       const cutoff = Date.now() - 30 * 24 * 60 * 60 * 1000;
       const within30Days = list.filter((s) =>
         parseOrderDateMs(s?.ORDER_DATE || s?.time) >= cutoff
       );
       const pool = within30Days.length ? within30Days : list;
-      const sortByDate = (a, b) => parseOrderDateMs(b?.ORDER_DATE || b?.time) - parseOrderDateMs(a?.ORDER_DATE || a?.time);
       const isIncomplete = (s) => {
         const state = getOrderState(s, shipmentsMap);
         const delivered = state === 'delivered' || state === 'likelydelivered';
@@ -329,45 +371,55 @@ const StatusUpdateScreen = React.memo(function StatusUpdateScreen({
 
       const incomplete = pool.filter(isIncomplete).sort(sortByDate);
       const complete = pool.filter((s) => !isIncomplete(s)).sort(sortByDate);
+      if (assignQuickFilter === 'incomplete') return incomplete;
+      if (assignQuickFilter === 'completed') return complete;
       return [...incomplete, ...complete];
     }
 
-    return list;
-  }, [orders, query, filterStatus, filterPayMode, b2b2cMap, shipmentsMap, viewMode, assignScope]);
+    return [...list].sort(sortByDate);
+  }, [orders, query, filterStatus, filterPayMode, b2b2cMap, shipmentsMap, viewMode, assignScope, assignQuickFilter]);
 
-  const hasActiveAdvancedFilters = filterStatus !== 'ALL' || filterPayMode !== 'ALL';
-  const activeFilterCount = [filterStatus, filterPayMode].filter(v => v !== 'ALL').length;
+  const hasActiveAdvancedFilters = filterStatus !== 'notdelivered' || filterPayMode !== 'ALL';
+  const activeFilterCount = (filterStatus !== 'notdelivered' ? 1 : 0) + (filterPayMode !== 'ALL' ? 1 : 0);
   const activeFilterPills = [
-    ...(filterStatus !== 'ALL' ? [`Status: ${optionLabel(STATUS_OPTIONS, filterStatus)}`] : []),
+    ...(filterStatus !== 'notdelivered' ? [`Status: ${optionLabel(STATUS_OPTIONS, filterStatus)}`] : []),
     ...(filterPayMode !== 'ALL' ? [`Pay: ${optionLabel(PAY_OPTIONS, filterPayMode)}`] : []),
   ];
 
   const handleResetAdvancedFilters = () => {
-    setFilterStatus('ALL');
+    setFilterStatus('notdelivered');
     setFilterPayMode('ALL');
+    setAssignQuickFilter('incomplete');
   };
 
-  // Search/scan — an exact AWB_NUMBER or REFERENCE match opens the update
-  // popup instantly (no extra tap needed).
+  // Search/scan — an exact AWB_NUMBER, INTL_AWB, or REFERENCE match opens the
+  // mode-appropriate popup instantly (no extra tap needed).
   const handleQueryChange = (q) => {
     setQuery(q);
     const t = String(q || '').trim().toUpperCase();
     if (!t) return;
     const hit = orders.find((o) =>
-      String(o?.AWB_NUMBER || '').trim().toUpperCase() === t ||
+      getAwbNumber(o, shipmentsMap).toUpperCase() === t ||
+      String(o?.INTL_AWB || '').trim().toUpperCase() === t ||
       String(o?.REFERENCE || '').trim().toUpperCase() === t
     );
     if (hit) {
       autoOpenedRef.current = true;
-      setTarget(hit);
+      if (isGlobalScope) setGlobalTarget(hit);
+      else if (viewMode === 'assign') setAssignTarget(hit);
+      else if (viewMode === 'docket') setTarget(hit);
     }
   };
 
-  const closeModal = () => {
+  const clearAutoQuery = () => {
     if (autoOpenedRef.current) {
       autoOpenedRef.current = false;
       setQuery('');
     }
+  };
+
+  const closeModal = () => {
+    clearAutoQuery();
     setTarget(null);
   };
 
@@ -409,8 +461,8 @@ const StatusUpdateScreen = React.memo(function StatusUpdateScreen({
     </View>
   ) : null;
 
-  return (
-    <View style={styles.container}>
+  const topHeader = (
+    <>
       <PageHeader
         title="Update Status"
         subtitle="Assign shipments, update docket lifecycle & generate manifests"
@@ -432,116 +484,157 @@ const StatusUpdateScreen = React.memo(function StatusUpdateScreen({
           />
         </View>
       ) : null}
+    </>
+  );
 
+  const listHeader = (
+    <>
+      {topHeader}
+      {/* Search + filter — same row as the Orders page */}
+      <View style={styles.searchFilterRow}>
+        <SearchBar
+          placeholder="Search AWB, Ref, Client..."
+          hints={['Scan or type an AWB…', 'Try a reference…', 'Try a consignee…', 'Try a city…']}
+          value={query}
+          onChangeText={handleQueryChange}
+          onFilterPress={() => setFilterModalVisible(true)}
+          filterActive={hasActiveAdvancedFilters}
+          filterCount={activeFilterCount}
+          style={styles.searchFilterInput}
+        />
+      </View>
+
+      {/* Quick filter chips */}
+      <ScrollView
+        horizontal
+        showsHorizontalScrollIndicator={false}
+        contentContainerStyle={styles.quickFilterRow}
+      >
+        {(viewMode === 'assign' ? ASSIGN_QUICK_FILTERS : DOCKET_QUICK_FILTERS).map((chip) => {
+          const active = viewMode === 'assign'
+            ? assignQuickFilter === chip.value
+            : filterStatus === chip.value;
+          return (
+            <TouchableOpacity
+              key={chip.value}
+              activeOpacity={0.8}
+              onPress={() => (
+                viewMode === 'assign'
+                  ? setAssignQuickFilter(chip.value)
+                  : setFilterStatus(chip.value)
+              )}
+              style={[styles.quickChip, active && styles.quickChipActive]}
+            >
+              <Text style={[styles.quickChipText, active && styles.quickChipTextActive]}>
+                {chip.label}
+              </Text>
+            </TouchableOpacity>
+          );
+        })}
+      </ScrollView>
+
+      <FilterBar pills={activeFilterPills} onReset={handleResetAdvancedFilters} />
+      {recentBlock}
+
+      <View style={styles.listSectionHeader}>
+        <GradientIcon
+          name={isGlobalScope ? 'earth' : viewMode === 'assign' ? 'truck-check' : 'status'}
+          size={28}
+          iconSize={14}
+          colors={PAGE_GRAD}
+        />
+        <GradientText colors={PAGE_GRAD} style={styles.listSectionTitle}>
+          {isGlobalScope
+            ? `Assign Global (${filtered.length})`
+            : viewMode === 'assign'
+              ? `Assign Carrier (${filtered.length})`
+              : `Shipments (${filtered.length})`}
+        </GradientText>
+      </View>
+    </>
+  );
+
+  return (
+    <View style={styles.container}>
       {viewMode === 'docket' || viewMode === 'assign' ? (
-        <>
-          {/* Search + filter — same row as the Orders page */}
-          <View style={styles.searchFilterRow}>
-            <SearchBar
-              placeholder="Search AWB, Ref, Client..."
-              hints={['Scan or type an AWB…', 'Try a reference…', 'Try a consignee…', 'Try a city…']}
-              value={query}
-              onChangeText={handleQueryChange}
-              onFilterPress={() => setFilterModalVisible(true)}
-              filterActive={hasActiveAdvancedFilters}
-              filterCount={activeFilterCount}
-              style={styles.searchFilterInput}
+        <FlatList
+          data={filtered}
+          keyExtractor={(o, i) => o?.REFERENCE || o?.AWB_NUMBER || String(i)}
+          initialNumToRender={10}
+          maxToRenderPerBatch={10}
+          windowSize={7}
+          removeClippedSubviews={Platform.OS === 'android'}
+          renderItem={({ item }) =>
+            isGlobalScope ? (
+              <AssignGlobalRow
+                order={item}
+                b2b2cMap={b2b2cMap}
+                onSelect={setGlobalTarget}
+              />
+            ) : viewMode === 'assign' ? (
+              <AssignRow
+                order={item}
+                b2b2cMap={b2b2cMap}
+                shipmentsMap={shipmentsMap}
+                onSelect={setAssignTarget}
+              />
+            ) : (
+              <StatusRow
+                order={item}
+                b2b2cMap={b2b2cMap}
+                modesMap={modesMap}
+                shipmentsMap={shipmentsMap}
+                isAssignMode={false}
+                onSelect={setTarget}
+              />
+            )
+          }
+          ListHeaderComponent={listHeader}
+          ListEmptyComponent={
+            <View style={styles.empty}>
+              <GradientGlyph name={orders.length ? 'magnify-close' : 'clipboard-alert-outline'} size={30} colors={['#cbd5e1', '#94a3b8']} />
+              <Text style={styles.emptyTitle}>
+                {orders.length
+                  ? 'No shipments match your search'
+                  : isGlobalScope ? 'No global shipments synced yet' : 'No shipments synced yet'}
+              </Text>
+              <Text style={styles.emptySub}>
+                {orders.length
+                  ? isGlobalScope
+                    ? 'Try a different intl AWB, reference, client or country.'
+                    : 'Try a different reference, AWB, consignee or city.'
+                  : 'Pull down to refresh, or wait for the background sync.'}
+              </Text>
+            </View>
+          }
+          refreshControl={
+            <RefreshControl
+              refreshing={refreshing}
+              onRefresh={handleRefresh}
+              tintColor={COLORS.primary}
+              colors={[COLORS.primary]}
             />
-          </View>
-
-          <FilterBar pills={activeFilterPills} onReset={handleResetAdvancedFilters} />
-
-          {/* ── Tray-wrapped list (centralized Tray — same as Orders) ── */}
-          <Tray
-            title={
-              isGlobalScope
-                ? `Assign Global (${filtered.length})`
-                : viewMode === 'assign'
-                  ? `Assign Carrier (${filtered.length})`
-                  : `Shipments (${filtered.length})`
-            }
-            icon={isGlobalScope ? 'earth' : viewMode === 'assign' ? 'truck-check' : 'status'}
-            iconColors={PAGE_GRAD}
-            headerStyle={styles.listTrayHeader}
-            style={styles.listTrayFill}
-          >
-            <FlatList
-              data={filtered}
-              keyExtractor={(o, i) => o?.REFERENCE || o?.AWB_NUMBER || String(i)}
-              initialNumToRender={10}
-              maxToRenderPerBatch={10}
-              windowSize={7}
-              removeClippedSubviews={Platform.OS === 'android'}
-              renderItem={({ item }) =>
-                isGlobalScope ? (
-                  <AssignGlobalRow
-                    order={item}
-                    b2b2cMap={b2b2cMap}
-                    onSelect={setGlobalTarget}
-                  />
-                ) : viewMode === 'assign' ? (
-                  <AssignRow
-                    order={item}
-                    b2b2cMap={b2b2cMap}
-                    shipmentsMap={shipmentsMap}
-                    onSelect={setAssignTarget}
-                  />
-                ) : (
-                  <StatusRow
-                    order={item}
-                    b2b2cMap={b2b2cMap}
-                    modesMap={modesMap}
-                    shipmentsMap={shipmentsMap}
-                    isAssignMode={false}
-                    onSelect={setTarget}
-                  />
-                )
-              }
-              ListHeaderComponent={recentBlock}
-              ListEmptyComponent={
-                <View style={styles.empty}>
-                  <GradientGlyph name={orders.length ? 'magnify-close' : 'clipboard-alert-outline'} size={30} colors={['#cbd5e1', '#94a3b8']} />
-                  <Text style={styles.emptyTitle}>
-                    {orders.length
-                      ? 'No shipments match your search'
-                      : isGlobalScope ? 'No global shipments synced yet' : 'No shipments synced yet'}
-                  </Text>
-                  <Text style={styles.emptySub}>
-                    {orders.length
-                      ? isGlobalScope
-                        ? 'Try a different intl AWB, reference, client or country.'
-                        : 'Try a different reference, AWB, consignee or city.'
-                      : 'Pull down to refresh, or wait for the background sync.'}
-                  </Text>
-                </View>
-              }
-              refreshControl={
-                <RefreshControl
-                  refreshing={refreshing}
-                  onRefresh={handleRefresh}
-                  tintColor={COLORS.primary}
-                  colors={[COLORS.primary]}
-                />
-              }
-              contentContainerStyle={styles.listContent}
-              keyboardShouldPersistTaps="handled"
-              automaticallyAdjustKeyboardInsets={true}
-              showsVerticalScrollIndicator={false}
-            />
-          </Tray>
-        </>
+          }
+          contentContainerStyle={styles.listContent}
+          keyboardShouldPersistTaps="handled"
+          automaticallyAdjustKeyboardInsets={true}
+          showsVerticalScrollIndicator={false}
+        />
       ) : (
         /* ── Runsheet / Manifest module — not implemented yet ── */
-        <Tray title={modeCfg.label} icon={modeCfg.icon} iconColors={PAGE_GRAD}>
-          <View style={styles.placeholder}>
-            <GradientGlyph name="tools" size={40} colors={['#cbd5e1', '#94a3b8']} />
-            <Text style={styles.placeholderTitle}>{modeCfg.label} module coming soon</Text>
-            <Text style={styles.placeholderSub}>
-              Status updates currently cover Docket shipments only. The {modeCfg.label}
-              flow isn't implemented yet.
-            </Text>
-          </View>
-        </Tray>
+        <ScrollView contentContainerStyle={styles.listContent} showsVerticalScrollIndicator={false}>
+          {topHeader}
+          <Tray title={modeCfg.label} icon={modeCfg.icon} iconColors={PAGE_GRAD}>
+            <View style={styles.placeholder}>
+              <GradientGlyph name="tools" size={40} colors={['#cbd5e1', '#94a3b8']} />
+              <Text style={styles.placeholderTitle}>{modeCfg.label} module coming soon</Text>
+              <Text style={styles.placeholderSub}>
+                Status updates currently cover Docket shipments only. The {modeCfg.label}
+                flow isn't implemented yet.
+              </Text>
+            </View>
+          </Tray>
+        </ScrollView>
       )}
 
       {filterModalVisible ? (
@@ -577,7 +670,7 @@ const StatusUpdateScreen = React.memo(function StatusUpdateScreen({
       {assignTarget ? (
         <AssignCarrierModal
           visible={!!assignTarget}
-          onClose={() => setAssignTarget(null)}
+          onClose={() => { clearAutoQuery(); setAssignTarget(null); }}
           order={assignTarget}
           token={token}
           apiBase={apiBase}
@@ -593,7 +686,7 @@ const StatusUpdateScreen = React.memo(function StatusUpdateScreen({
       {globalTarget ? (
         <AssignGlobalModal
           visible={!!globalTarget}
-          onClose={() => setGlobalTarget(null)}
+          onClose={() => { clearAutoQuery(); setGlobalTarget(null); }}
           order={globalTarget}
           token={token}
           apiBase={apiBase}
@@ -648,10 +741,38 @@ const styles = StyleSheet.create({
   // Search + filter row — same as the Orders page.
   searchFilterRow: { flexDirection: 'row', gap: 8, marginBottom: 10, alignItems: 'flex-start' },
   searchFilterInput: { flex: 1 },
+  quickFilterRow: { flexDirection: 'row', gap: 7, paddingBottom: 10, paddingRight: 4 },
+  quickChip: {
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 999,
+    borderWidth: 1,
+    borderColor: '#cbd5e1',
+    backgroundColor: '#ffffff',
+  },
+  quickChipActive: {
+    backgroundColor: '#9C2007',
+    borderColor: '#9C2007',
+  },
+  quickChipText: { fontSize: 11.5, fontWeight: '700', color: '#475569' },
+  quickChipTextActive: { color: '#ffffff' },
 
   // Tray-wrapped list — flex fill + tighter header (shell lives in components/Tray.js).
   listTrayFill: { flex: 1 },
   listTrayHeader: { marginBottom: 8 },
+  listSectionHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    backgroundColor: '#ffffff',
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: '#e2e8f0',
+    marginBottom: 10,
+  },
+  listSectionTitle: { fontSize: 13.5, fontWeight: '900', letterSpacing: -0.2 },
 
   // Recently Updated block (list header — success-green, not a nested tray).
   recentBox: {

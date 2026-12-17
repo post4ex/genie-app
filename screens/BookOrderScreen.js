@@ -14,6 +14,7 @@ import Dropdown from '../components/Dropdown';
 import DatePickerModal from '../components/DatePickerModal';
 import SegmentedToggle from '../components/SegmentedToggle';
 import { useOtpGate } from '../components/OtpGate';
+import { useToast } from '../components/Toast';
 import StyledTable from '../components/StyledTable';
 import SearchBar from '../components/SearchBar';
 import ListItem from '../components/ListItem';
@@ -336,6 +337,7 @@ export default memo(function BookOrderScreen({
   onOpenUploader = null, onBackHome = null, isActive = true
 }) {
   const insets = useSafeAreaInsets();
+  const showToast = useToast();
   const otpGate = useOtpGate({ apiBase, token, user });
 
   // --- 1. Top Section Local States ---
@@ -2523,9 +2525,12 @@ export default memo(function BookOrderScreen({
       if (onContactCreated) onContactCreated(record);
       if (addContactType === 'sender') handleSelectSender(record);
       else handleSelectReceiver(record);
+      showToast({ title: acEditingContact ? 'Contact Updated' : 'Contact Added', msg: `${record.NAME} saved.`, tone: 'success' });
       setAddContactVisible(false);
     } catch (err) {
-      setAcError(err.message || 'Failed to save contact.');
+      const m = err.message || 'Failed to save contact.';
+      setAcError(m);
+      showToast({ title: 'Contact Error', msg: m, tone: 'error' });
     } finally {
       setAcSaving(false);
     }
@@ -2537,6 +2542,13 @@ export default memo(function BookOrderScreen({
     if (bookingMsgTimerRef.current) clearTimeout(bookingMsgTimerRef.current);
     setBookingMessage(msg);
     setBookingMessageKind(kind);
+    if (msg) {
+      showToast({
+        title: kind === 'error' ? 'Booking Error' : kind === 'success' ? 'Booking' : 'Notice',
+        msg,
+        tone: kind === 'error' ? 'error' : kind === 'success' ? 'success' : 'info',
+      });
+    }
     if (duration > 0) {
       bookingMsgTimerRef.current = setTimeout(() => {
         setBookingMessage('');
@@ -2729,8 +2741,9 @@ export default memo(function BookOrderScreen({
             const json = await res.json();
             if (json.status === 'error') throw new Error(json.message);
             setLastBookedOrder(null);
-            Alert.alert('Deleted', `Order ${ref} deleted.`);
+            showToast({ title: 'Order Deleted', msg: `Order ${ref} deleted.`, tone: 'success' });
           } catch (err) {
+            showToast({ title: 'Delete Failed', msg: err.message, tone: 'error' });
             Alert.alert('Delete Failed', err.message);
           }
         }

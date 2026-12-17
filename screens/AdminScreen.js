@@ -34,6 +34,7 @@ import Icon, { GradientGlyph, GradientIcon } from '../components/icons';
 import GradientText from '../components/GradientText';
 import PageHeader from '../components/PageHeader';
 import { useOtpGate } from '../components/OtpGate';
+import { useToast } from '../components/Toast';
 import { FieldValidation, InputValidator } from '../utils/input-validator';
 import { fmtDate } from '../utils/formatIST';
 
@@ -441,6 +442,12 @@ function AdminScreen({
   const [wpGroupsLoading, setWpGroupsLoading] = useState(false);
   const [wpGroupsStatus, setWpGroupsStatus] = useState('');
   const [message, setMessage] = useState('');
+  const showToast = useToast();
+  useEffect(() => {
+    if (!message) return;
+    const isErr = /fail|error|invalid|denied|required|unable|rejected|not found/i.test(message);
+    showToast({ title: isErr ? 'Admin Error' : 'Admin', msg: message, tone: isErr ? 'error' : 'success' });
+  }, [message]);
   const [form, setForm] = useState({});
   const [showForm, setShowForm] = useState(false);
   const [editingRates, setEditingRates] = useState(false);

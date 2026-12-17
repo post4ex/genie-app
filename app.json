@@ -18,6 +18,7 @@
     "backgroundColor": "#ffffff"
    },
       "package": "com.post4ex.geniereact",
+      "googleServicesFile": "./google-services.json",
       "versionCode": 18,
       "permissions": ["android.permission.POST_NOTIFICATIONS"],
       "softwareKeyboardLayoutMode": "resize"

@@ -19,6 +19,7 @@ import Button from './Button';
 import Dropdown from './Dropdown';
 import GradientText from './GradientText';
 import Icon, { GradientGlyph } from './icons';
+import { useToast } from './Toast';
 import { fmtDate } from '../utils/formatIST';
 import { INTL_SHIPMENT_TYPES, INTL_DOC_TYPES, intlShipmentTypeId } from '../utils/intl-order';
 
@@ -48,6 +49,7 @@ export default function AssignGlobalModal({
   onSuccess,
 }) {
   const insets = useSafeAreaInsets();
+  const showToast = useToast();
   const reference = order?.REFERENCE || '';
   const cnor = b2b2cMap[order?.CONSIGNOR] || {};
   const cnee = b2b2cMap[order?.CONSIGNEE] || {};
@@ -208,6 +210,7 @@ export default function AssignGlobalModal({
       Keyboard.dismiss();
     } catch (err) {
       setResponse({ tone: 'error', message: `Error: ${err.message || 'Request failed'}` });
+      showToast({ title: 'Global Assign Failed', msg: err.message || 'Request failed', tone: 'error' });
     } finally {
       setLoading(false);
     }

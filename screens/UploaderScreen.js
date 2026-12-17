@@ -22,6 +22,7 @@ import PdfPageImageModule from 'expo-pdf-page-image';
 import { FilterImage } from 'react-native-svg/filter-image';
 import Dropdown from '../components/Dropdown';
 import { useOtpGate } from '../components/OtpGate';
+import { useToast } from '../components/Toast';
 import PageHeader from '../components/PageHeader';
 import Tray from '../components/Tray';
 import Button from '../components/Button';
@@ -137,6 +138,7 @@ function UploaderScreen({
     () => normalizeUploaderData({ orders, b2b2c: b2b2cMap, products: productsMap, uploads: uploadsMap }),
     [orders, b2b2cMap, productsMap, uploadsMap],
   );
+  const showToast = useToast();
   const otpGate = useOtpGate({ apiBase, token, user });
 
   // ── State (web globals) ───────────────────────────────────────────────────
@@ -237,7 +239,16 @@ function UploaderScreen({
   const cropSourceSizeRef = useRef(null);
   const scanTargetRowRef = useRef(null);
 
-  const reply = (message, error = false) => { setStatus(message); setStatusError(error); };
+  const reply = (message, error = false) => {
+    setStatus(message);
+    setStatusError(error);
+    if (!message) return;
+    if (error) {
+      showToast({ title: 'Uploader Error', msg: message, tone: 'error' });
+    } else if (/(submitted|deleted|saved|ocr|matched|filled|cleared|staged|complete|copied|ready\.)/i.test(message)) {
+      showToast({ title: 'Uploader', msg: message, tone: 'success' });
+    }
+  };
 
   const scrollNodeAboveKeyboard = (node) => {
     if (!node || !workContentRef.current || !workPaneRef.current || typeof node.measureLayout !== 'function') return;

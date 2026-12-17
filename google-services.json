@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "1064152497645",
+    "project_id": "post4ex-e5477",
+    "storage_bucket": "post4ex-e5477.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:1064152497645:android:5d601226bbbd71139c3be4",
+        "android_client_info": {
+          "package_name": "com.post4ex.geniereact"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyDfp3JiJ04diqM2tjklJzvNS--viNZHK6U"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

@@ -114,9 +114,14 @@ export async function presentNativeNotification(notification) {
  * Start native Android Foreground Service for instant Firebase-free notifications
  * (survives swiping the app out of Recents). No-op on Web and Expo Go.
  */
-export async function startNativeLiveSync(sessionToken, lastStamp = 0) {
+export async function startNativeLiveSync(sessionToken, lastStamp = 0, force = false) {
   if (Platform.OS !== 'android' || !sessionToken) return;
   try {
+    if (!force) {
+      const AsyncStorage = require('@react-native-async-storage/async-storage').default;
+      const mode = await AsyncStorage.getItem('@genie_live_sync_mode');
+      if (mode !== 'live') return;
+    }
     const mod = NativeModules?.GenieSync;
     if (!mod?.startSync) return;
     await configureNativeNotifications();
@@ -148,6 +153,22 @@ export function stopNativeLiveSync() {
   } catch (_) {}
 }
 
+export async function dismissAllNativeNotifications() {
+  if (Platform.OS === 'web') return;
+  try {
+    const Notifications = getNotificationsModule();
+    if (Notifications) {
+      await Notifications.dismissAllNotificationsAsync?.();
+      await Notifications.cancelAllScheduledNotificationsAsync?.();
+    }
+  } catch (_) {}
+  if (Platform.OS === 'android') {
+    try {
+      NativeModules?.GenieSync?.clearAlerts?.();
+    } catch (_) {}
+  }
+}
+
 /**
  * Register device's Expo Push Token with FastAPI backend
  */
@@ -161,8 +182,15 @@ export async function registerPushTokenWithServer(sessionToken) {
     const allowed = await configureNativeNotifications();
     if (!allowed) return;
 
-    const tokenData = await Notifications.getExpoPushTokenAsync().catch(() => null);
-    if (!tokenData?.data) return;
+    let pushToken = '';
+    const deviceToken = await Notifications.getDevicePushTokenAsync?.().catch(() => null);
+    if (deviceToken?.data && Platform.OS === 'android') {
+      pushToken = `fcm:${deviceToken.data}`;
+    } else {
+      const expoToken = await Notifications.getExpoPushTokenAsync().catch(() => null);
+      if (expoToken?.data) pushToken = expoToken.data;
+    }
+    if (!pushToken) return;
 
     const { API_BASE } = require('./config');
     await fetch(`${API_BASE}/api/registerPushToken`, {
@@ -172,11 +200,11 @@ export async function registerPushTokenWithServer(sessionToken) {
         'Authorization': `Bearer ${sessionToken}`,
       },
       body: JSON.stringify({
-        push_token: tokenData.data,
+        push_token: pushToken,
         platform: Platform.OS,
       }),
     });
-    console.log('[Notifications] Push token registered with backend:', tokenData.data.slice(0, 25) + '...');
+    console.log('[Notifications] Push token registered with backend:', pushToken.slice(0, 25) + '...');
   } catch (e) {
     console.warn('[Notifications] Push token register error:', e?.message || e);
   }

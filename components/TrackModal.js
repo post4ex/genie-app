@@ -4,10 +4,10 @@
 // carriers, and the shared PincodeResult. Result renders through TrackingPane.
 // Fully static — no Animated (crash-safe pattern).
 
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   StyleSheet, Modal, View, Text, TouchableOpacity, Alert,
-  ScrollView, Platform, Keyboard, KeyboardAvoidingView, Pressable
+  ScrollView, Platform, Keyboard, KeyboardAvoidingView, Pressable, useWindowDimensions
 } from 'react-native';
 import { ROLE_LEVELS } from '../core/config';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -66,6 +66,8 @@ function normaliseTracking(data) {
 
 export default function TrackModal({ visible, onClose, token, apiBase, orders = [], shipmentsMap = {}, role = 'STAFF', otpOpen }) {
   const insets = useSafeAreaInsets();
+  const { height: winHeight } = useWindowDimensions();
+  const [keyboardHeight, setKeyboardHeight] = useState(0);
   const [activeTab, setActiveTab] = useState('default');
   const [trackRef, setTrackRef] = useState('');
   const [pincode, setPincode] = useState('');
@@ -269,9 +271,32 @@ export default function TrackModal({ visible, onClose, token, apiBase, orders = 
     { l: 'Destination', v: shipment?.carrier_destination || shipment?.destination || localOrder?.DEST_CITY },
   ].filter(row => row.v !== null && row.v !== undefined && row.v !== '' && row.v !== 'N/A');
 
+  useEffect(() => {
+    if (!visible) { setKeyboardHeight(0); return undefined; }
+    const showSub = Keyboard.addListener('keyboardDidShow', (e) => {
+      setKeyboardHeight(e?.endCoordinates?.height || 0);
+    });
+    const hideSub = Keyboard.addListener('keyboardDidHide', () => {
+      setKeyboardHeight(0);
+    });
+    return () => { showSub.remove(); hideSub.remove(); };
+  }, [visible]);
+
+  const keyboardOpen = keyboardHeight > 0;
+  const androidSheetHeight = Platform.OS === 'android' && keyboardOpen
+    ? Math.max(240, Math.min(winHeight * 0.9, winHeight - keyboardHeight - Math.max(insets.top, 20)))
+    : undefined;
+
   return (
-    <Modal visible={visible} transparent animationType="slide" onRequestClose={close}>
-      <View style={styles.overlay}>
+    <Modal visible={visible} transparent statusBarTranslucent animationType="slide" onRequestClose={close}>
+      <View
+        style={[
+          styles.overlay,
+          Platform.OS === 'android' && keyboardOpen
+            ? { paddingBottom: keyboardHeight, paddingTop: Math.max(insets.top, 20) }
+            : null,
+        ]}
+      >
         <TouchableOpacity
           activeOpacity={1}
           style={styles.backdrop}
@@ -281,9 +306,14 @@ export default function TrackModal({ visible, onClose, token, apiBase, orders = 
         />
         <KeyboardAvoidingView
           behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-          style={styles.sheetContainer}
+          style={[
+            styles.sheetContainer,
+            Platform.OS === 'android' && keyboardOpen && androidSheetHeight
+              ? { height: '100%', maxHeight: androidSheetHeight, flexShrink: 1 }
+              : null,
+          ]}
         >
-          <View style={[styles.sheet, { paddingBottom: Math.max(insets.bottom, 12) }]}>
+          <View style={[styles.sheet, { paddingBottom: keyboardOpen ? 4 : Math.max(insets.bottom, 12) }]}>
             {/* Header */}
             <View style={styles.header}>
               <View style={styles.headerTitleRow}>

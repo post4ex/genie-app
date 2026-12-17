@@ -37,7 +37,7 @@ const STATUS_LABEL = {
 };
 
 function Header({
-  user, onHome, onRefresh, onNotif, onLogout, onTrack,
+  user, onHome, onRefresh, onSyncLongPress, onNotif, onLogout, onTrack,
   unreadCount = 0, syncStatus = 'idle', refreshing = false,
 }) {
   const insets = useSafeAreaInsets();
@@ -91,10 +91,12 @@ function Header({
               <GradientIcon name="track" size={34} iconSize={15} />
             </TouchableOpacity>
 
-            {/* Sync Icon — spins while syncing, dot shows connection status */}
+            {/* Sync Icon — tap to refresh, touch & hold to toggle Live Sync / 15-min Background Sync */}
             <TouchableOpacity
               style={styles.iconBtn}
               onPress={onRefresh}
+              onLongPress={onSyncLongPress}
+              delayLongPress={450}
               accessibilityLabel={STATUS_LABEL[syncStatus] || 'Sync'}
             >
               <Animated.View style={{ transform: [{ rotate }] }}>

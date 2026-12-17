@@ -8,6 +8,7 @@ import SegmentedToggle from '../components/SegmentedToggle';
 import GradientText from '../components/GradientText';
 import PageHeader from '../components/PageHeader';
 import Icon from '../components/icons';
+import { useToast } from '../components/Toast';
 
 const COMPLAINT_API_URL = 'https://script.google.com/macros/s/AKfycbwdEPTko2RsIDO4T3-11nwsCUcVR3jtzC8Xpya5FTqZo13aNWfn1uNhZQ9Zfw_r7hk4aQ/exec';
 const CATEGORIES = ['', 'Delay in Delivery', 'Damaged Consignment', 'Incorrect Status', 'Lost Consignment', 'Billing Issue', 'Other'];
@@ -39,7 +40,18 @@ export default function ComplaintScreen({ onBackHome = null, isActive = true }) 
   const [message, setMessage] = useState('');
   const [messageKind, setMessageKind] = useState('error');
 
-  const showMessage = (text, kind = 'error') => { setMessage(text); setMessageKind(kind); };
+  const showToast = useToast();
+  const showMessage = (text, kind = 'error') => {
+    setMessage(text);
+    setMessageKind(kind);
+    if (text) {
+      showToast({
+        title: kind === 'success' ? 'Complaint Submitted' : 'Complaint',
+        msg: text,
+        tone: kind === 'success' ? 'success' : 'error',
+      });
+    }
+  };
 
   useEffect(() => {
     if (!isActive) return undefined;

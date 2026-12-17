@@ -14,6 +14,7 @@ import DatePickerModal from './DatePickerModal';
 import SearchBar from './SearchBar';
 import GradientText from './GradientText';
 import Icon, { GradientGlyph } from './icons';
+import { useToast } from './Toast';
 import { fmtDate } from '../utils/formatIST';
 
 const BRAND = ['#9C2007', '#f59e0b'];
@@ -53,12 +54,19 @@ export default function AssignCarrierModal({
   onSuccess
 }) {
   const insets = useSafeAreaInsets();
+  const showToast = useToast();
   const [carrier, setCarrier] = useState('');
   const [awb, setAwb] = useState('');
   const [orderDate, setOrderDate] = useState('');
   const [transitDate, setTransitDate] = useState('');
   const [loading, setLoading] = useState(false);
   const [response, setResponse] = useState(null); // { tone: 'success' | 'error', message }
+  useEffect(() => {
+    if (!response?.message) return;
+    if (response.tone === 'error') {
+      showToast({ title: 'Assign Carrier Failed', msg: response.message, tone: 'error' });
+    }
+  }, [response]);
   const [fieldErrors, setFieldErrors] = useState({ carrier: '', awb: '' });
   const [notifyOpts, setNotifyOpts] = useState(DEFAULT_NOTIFY);
 

@@ -11,12 +11,14 @@ import {
 } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import Button from './Button';
 import Dropdown from './Dropdown';
 import DatePickerModal from './DatePickerModal';
 import GradientText from './GradientText';
 import { GradientGlyph } from './icons';
 import OtpCodeModal from './OtpGate';
+import { useToast } from './Toast';
 import { fmtDate, parseDate } from '../utils/formatIST';
 
 const BRAND = ['#9C2007', '#f59e0b'];   // brand maroon → amber
@@ -182,6 +184,16 @@ const QUICK_REMARKS = [
   'Phone Unreachable'
 ];
 
+const RECENT_REMARKS_KEY = '@genie_status_recent_remarks';
+const STATUS_QUICK_PRESETS = [
+  { label: 'Delivered', primary: 'Delivered', sub: 'Delivered to Recipient' },
+  { label: 'OFD', primary: 'Out for Delivery', sub: 'Out for Delivery (Attempt 1)' },
+  { label: 'Arrived Hub', primary: 'In Transit', sub: 'Arrived at Destination Hub' },
+  { label: 'Departed', primary: 'In Transit', sub: 'Departed Hub' },
+  { label: 'Unavailable', primary: 'Delivery Exception', sub: 'Customer Unavailable' },
+  { label: 'RTO', primary: 'RTO Initiated', sub: 'RTO Initiated' },
+];
+
 // Switchable gradient chip — active option gets the brand maroon→amber fill
 // with a soft glow (TrackModal segmented-control language).
 function ChoiceChip({ label, active, onPress }) {
@@ -231,6 +243,7 @@ export default function UpdateStatusModal({
   onSuccess
 }) {
   const insets = useSafeAreaInsets();
+  const showToast = useToast();
   const [primaryStatus, setPrimaryStatus] = useState('In Transit');
   const [subStatus, setSubStatus] = useState('');
   const [personName, setPersonName] = useState('');
@@ -244,9 +257,24 @@ export default function UpdateStatusModal({
   const [datePickerVisible, setDatePickerVisible] = useState(false);
   const [customRemark, setCustomRemark] = useState('');
   const [errorMsg, setErrorMsg] = useState('');
+  useEffect(() => {
+    if (!errorMsg) return;
+    showToast({ title: 'Status Update Failed', msg: errorMsg, tone: 'error' });
+  }, [errorMsg]);
   const [otpPromptVisible, setOtpPromptVisible] = useState(false);
   const [otpCode, setOtpCode] = useState('');
   const [loading, setLoading] = useState(false);
+  const [recentRemarks, setRecentRemarks] = useState([]);
+
+  useEffect(() => {
+    AsyncStorage.getItem(RECENT_REMARKS_KEY)
+      .then((raw) => {
+        if (!raw) return;
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) setRecentRemarks(parsed.filter(Boolean).slice(0, 6));
+      })
+      .catch(() => {});
+  }, []);
 
   const reference = order?.REFERENCE || order?.AWB_NUMBER || '';
   const isClientRole = (role || '').toUpperCase() === 'CLIENT';
@@ -350,9 +378,11 @@ export default function UpdateStatusModal({
     }
     const finalRemark = remarkTokens.join(' - ');
 
-    // Compute status timestamp from Event Date & Time (web parity)
+    // Compute status timestamp from Event Date & Time (preserve exact ms if same minute as now)
     let statusTimeMs = Date.now();
-    if (eventDate) {
+    const nowDt = new Date(statusTimeMs);
+    const isCurrentMinute = eventDate === formatYmd(nowDt) && eventTime === formatTimeHhMm(nowDt);
+    if (eventDate && !isCurrentMinute) {
       const p = eventDate.split('-');
       if (p.length === 3) {
         const yr = Number(p[0]);
@@ -406,6 +436,15 @@ export default function UpdateStatusModal({
         throw new Error(errData.detail || errData.message || 'Failed to update shipment status');
       }
       setOtpPromptVisible(false);
+
+      const trimmedRemark = customRemark.trim();
+      if (trimmedRemark) {
+        setRecentRemarks((prev) => {
+          const next = [trimmedRemark, ...prev.filter((r) => r !== trimmedRemark)].slice(0, 6);
+          AsyncStorage.setItem(RECENT_REMARKS_KEY, JSON.stringify(next)).catch(() => {});
+          return next;
+        });
+      }
 
       setLoading(false);
       Keyboard.dismiss();
@@ -487,6 +526,37 @@ export default function UpdateStatusModal({
               {errorMsg ? (
                 <View style={styles.errorBanner}>
                   <Text style={styles.errorBannerText}>⚠️ {errorMsg}</Text>
+                </View>
+              ) : null}
+
+              {!isClientRole ? (
+                <View style={{ marginBottom: 12 }}>
+                  <Text style={[styles.fieldLabel, { marginBottom: 6 }]}>QUICK PRESETS</Text>
+                  <ScrollView
+                    horizontal
+                    showsHorizontalScrollIndicator={false}
+                    contentContainerStyle={{ gap: 6 }}
+                    keyboardShouldPersistTaps="always"
+                  >
+                    {STATUS_QUICK_PRESETS.map((preset) => {
+                      const active = primaryStatus === preset.primary && subStatus === preset.sub;
+                      return (
+                        <TouchableOpacity
+                          key={preset.label}
+                          activeOpacity={0.75}
+                          onPress={() => {
+                            setPrimaryStatus(preset.primary);
+                            setSubStatus(preset.sub);
+                          }}
+                          style={[styles.presetChip, active && styles.presetChipActive]}
+                        >
+                          <Text style={[styles.presetChipText, active && styles.presetChipTextActive]}>
+                            {preset.label}
+                          </Text>
+                        </TouchableOpacity>
+                      );
+                    })}
+                  </ScrollView>
                 </View>
               ) : null}
 
@@ -667,28 +737,36 @@ export default function UpdateStatusModal({
                   <Text style={styles.remarkCount}>{customRemark.length}/200</Text>
                 </View>
 
-                {/* Quick Preset Chips */}
+                {/* Quick Preset + Auto-Suggest Chips (recent remarks first, filtered while typing) */}
                 <ScrollView
                   horizontal
                   showsHorizontalScrollIndicator={false}
                   contentContainerStyle={styles.presetScrollContent}
                   keyboardShouldPersistTaps="always"
                 >
-                  {QUICK_REMARKS.map((preset) => {
-                    const active = customRemark === preset;
-                    return (
-                      <TouchableOpacity
-                        key={preset}
-                        style={[styles.presetChip, active && styles.presetChipActive]}
-                        onPress={() => setCustomRemark(active ? '' : preset)}
-                        activeOpacity={0.7}
-                      >
-                        <Text style={[styles.presetChipText, active && styles.presetChipTextActive]}>
-                          {active ? '✓ ' : '+ '}{preset}
-                        </Text>
-                      </TouchableOpacity>
-                    );
-                  })}
+                  {(() => {
+                    const combined = [...new Set([...recentRemarks, ...QUICK_REMARKS])];
+                    const needle = customRemark.trim().toLowerCase();
+                    const list = needle
+                      ? combined.filter((p) => p.toLowerCase().includes(needle) && p.toLowerCase() !== needle)
+                      : combined;
+                    return (list.length ? list : combined).map((preset) => {
+                      const active = customRemark === preset;
+                      const isRecent = recentRemarks.includes(preset);
+                      return (
+                        <TouchableOpacity
+                          key={preset}
+                          activeOpacity={0.75}
+                          onPress={() => setCustomRemark(preset)}
+                          style={[styles.presetChip, active && styles.presetChipActive]}
+                        >
+                          <Text style={[styles.presetChipText, active && styles.presetChipTextActive]}>
+                            {isRecent ? `↺ ${preset}` : preset}
+                          </Text>
+                        </TouchableOpacity>
+                      );
+                    });
+                  })()}
                 </ScrollView>
               </View>
             </ScrollView>

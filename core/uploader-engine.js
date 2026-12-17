@@ -132,10 +132,11 @@ export const buildDynamicTasks = (order, contacts, productMap, uploadMap, select
   const selected = Array.isArray(selectedTypes) ? selectedTypes : [];
   const showAll = selected.length === 0;
   const isActive = (type) => showAll || selected.includes(type);
-  // Web parity: an existing POD ends the task list only when POD is actually
-  // available to this caller. BookOrder/other contexts may intentionally hide
-  // POD, in which case the remaining visible task types must still render.
-  if (status.pod && !hidden.has('POD')) {
+  const level = { GUEST: 0, CLIENT: 1, STAFF: 10, MANAGER: 50, ACCOUNTANT: 60, AUDITOR: 70, ADMIN: 90, MASTER: 100 }[String(role || '').toUpperCase()] || 0;
+  const isManagerPlus = level >= 50;
+  // Web parity: an existing POD ends the task list for non-manager callers
+  // when POD is visible. Manager+ can still upload/update docs after POD.
+  if (status.pod && !hidden.has('POD') && !isManagerPlus) {
     return [{ type: 'complete', ref: order.REFERENCE, message: 'POD already uploaded for this order. No further tasks available.' }];
   }
   const details = { ref: order.REFERENCE, awb: order.AWB_NUMBER || '' };

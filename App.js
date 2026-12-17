@@ -36,17 +36,20 @@ import { SSEListener } from './core/sse';
 import { auditAndReconcile } from './core/reconcile';
 import {
   configureNativeNotifications,
+  dismissAllNativeNotifications,
   presentNativeNotification,
   registerPushTokenWithServer,
   setupPushWakeListener,
+  startNativeLiveSync,
   stopNativeLiveSync,
   updateNativeSyncStamp,
 } from './core/native-notifications';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import { registerBackgroundSync, unregisterBackgroundSync } from './core/background-sync';
 
 import Header from './components/Header';
 import BottomMenuSheet from './components/BottomMenuSheet';
-import { ToastProvider } from './components/Toast';
+import { ToastProvider, useToast } from './components/Toast';
 
 import LoginScreen from './screens/LoginScreen';
 import DashboardScreen from './screens/DashboardScreen';
@@ -67,6 +70,7 @@ import NotificationsPanel from './components/NotificationsPanel';
 import { useOtpGate } from './components/OtpGate';
 
 function MainApp() {
+  const showToast = useToast();
   const [user, setUser] = useState(null);
   const [token, setToken] = useState('');
   const [activeTab, _setActiveTab] = useState('dashboard'); // 'dashboard' | 'orders' | 'book' | 'track' | 'pincode' | 'zipfinder' | 'complaint' | 'uploader' | 'vault' | 'status' | 'scan' | 'admin' | 'menu'
@@ -201,6 +205,37 @@ function MainApp() {
   const [trackModalVisible, setTrackModalVisible] = useState(false);
   const [syncStatus, setSyncStatus] = useState('idle'); // idle | streaming | live | reconnecting
   const [sessionRestoring, setSessionRestoring] = useState(true);
+  const seenToastNotifIdsRef = useRef(new Set());
+
+  const handleSyncModeToggle = async () => {
+    try {
+      const cur = (await AsyncStorage.getItem('@genie_live_sync_mode')) || 'fcm';
+      const next = cur === 'live' ? 'fcm' : 'live';
+      await AsyncStorage.setItem('@genie_live_sync_mode', next);
+      if (next === 'live') {
+        await startNativeLiveSync(tokenRef.current || token, 0, true);
+        showToast({
+          title: 'Live Sync ON',
+          msg: 'Instant SSE foreground sync enabled.',
+          tone: 'success',
+        });
+      } else {
+        stopNativeLiveSync();
+        await registerBackgroundSync();
+        showToast({
+          title: 'FCM Push Sync',
+          msg: 'Switched to battery-free FCM push mode.',
+          tone: 'info',
+        });
+      }
+    } catch (err) {
+      showToast({
+        title: 'Sync Mode Error',
+        msg: err?.message || 'Could not switch sync mode.',
+        tone: 'error',
+      });
+    }
+  };
 
   // ── 1. Startup: Restore Saved Session & Hydrate Local Data ───────────────
   useEffect(() => {
@@ -604,6 +639,17 @@ function MainApp() {
         // Web uses the service worker for OS alerts; native uses the Expo
         // notification channel while the same event remains in the panel.
         presentNativeNotification({ ...notif, IS_READ: false }).catch(() => {});
+        if (!seenToastNotifIdsRef.current.has(String(nid))) {
+          seenToastNotifIdsRef.current.add(String(nid));
+          const lvl = String(notif?.LEVEL || notif?.type || 'INFO').toUpperCase();
+          const toastTone = lvl === 'CRITICAL' || lvl === 'ERROR' ? 'error' : lvl === 'WARN' || lvl === 'WARNING' ? 'warn' : lvl === 'SUCCESS' ? 'success' : 'info';
+          showToast({
+            title: lvl === 'CRITICAL' ? 'Genie Critical Alert' : `Genie ${lvl.charAt(0) + lvl.slice(1).toLowerCase()}`,
+            msg: String(notif?.MESSAGE || notif?.message || 'New notification'),
+            tone: toastTone,
+            duration: lvl === 'CRITICAL' ? 6000 : 4000,
+          });
+        }
       }
       await loadNotifications(false);
       return;
@@ -699,6 +745,7 @@ function MainApp() {
         await deleteFromSheet('NOTIFICATIONS', ids);
         _postNotif('/api/notifclear', ids, true);
       }
+      await dismissAllNativeNotifications();
       await loadNotifications(false);
     } catch (error) {
       console.warn('[Notif] clear all failed:', error.message);
@@ -1241,6 +1288,7 @@ function MainApp() {
         onHome={() => navigateTab('dashboard')}
         onTrack={handleOpenTrackModal}
         onRefresh={onRefresh}
+        onSyncLongPress={handleSyncModeToggle}
         onNotif={openNotifModal}
         onLogout={handleLogout}
         unreadCount={unreadCount}

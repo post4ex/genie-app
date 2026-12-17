@@ -21,6 +21,7 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
+import android.app.NotificationManager
 import android.content.Context
 import android.content.Intent
 import android.os.Build
@@ -45,7 +46,7 @@ class GenieSyncService : Service() {
 
     private const val BG_CHANNEL_ID = "genie-sync-bg"
     private const val ALERT_CHANNEL_ID = "genie-updates"
-    private const val FG_NOTIF_ID = 41001
+    const val FG_NOTIF_ID = 41001
   }
 
   private val running = AtomicBoolean(false)
@@ -303,6 +304,7 @@ class GenieSyncService : Service() {
 const GENIE_BOOT_RECEIVER_KT = `package ${PACKAGE_NAME}
 
 import android.content.BroadcastReceiver
+import android.app.NotificationManager
 import android.content.Context
 import android.content.Intent
 import android.os.Build
@@ -328,6 +330,7 @@ class GenieBootReceiver : BroadcastReceiver() {
 
 const GENIE_SYNC_MODULE_KT = `package ${PACKAGE_NAME}
 
+import android.app.NotificationManager
 import android.content.Context
 import android.content.Intent
 import android.os.Build
@@ -374,6 +377,27 @@ class GenieSyncModule(private val reactCtx: ReactApplicationContext) : ReactCont
     val prefs = reactCtx.getSharedPreferences(GenieSyncService.PREFS_NAME, Context.MODE_PRIVATE)
     prefs.edit().putBoolean(GenieSyncService.KEY_ENABLED, false).remove(GenieSyncService.KEY_TOKEN).apply()
     reactCtx.stopService(Intent(reactCtx, GenieSyncService::class.java))
+  }
+
+  @ReactMethod
+  fun clearAlerts() {
+    try {
+      val nm = reactCtx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+        val active = nm.activeNotifications
+        var hasFg = false
+        for (sbn in active) {
+          if (sbn.id == GenieSyncService.FG_NOTIF_ID) {
+            hasFg = true
+          } else {
+            nm.cancel(sbn.tag, sbn.id)
+          }
+        }
+        if (!hasFg) nm.cancelAll()
+      } else {
+        nm.cancelAll()
+      }
+    } catch (_: Throwable) {}
   }
 }
 `;

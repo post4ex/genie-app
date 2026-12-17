@@ -13,6 +13,7 @@ import GradientText from '../components/GradientText';
 import PageHeader from '../components/PageHeader';
 import { accentSparkle } from '../components/Tile';
 import Icon, { GradientGlyph } from '../components/icons';
+import { useToast } from '../components/Toast';
 
 // ── Ledger modules (one JS component per web tile) ──────────────────────────
 import VAULT_TILES from './vault';
@@ -131,6 +132,16 @@ function VaultScreen({ token = '', apiBase = '', user = {}, onEditOrder = null, 
   const [query, setQuery] = useState('');
   const [branch, setBranch] = useState('');
   const [message, setMessage] = useState('');
+  const showToast = useToast();
+  useEffect(() => {
+    if (!message) return;
+    const isErr = /fail|error|invalid|denied|required|unable|rejected/i.test(message);
+    showToast({ title: isErr ? 'Ledger Error' : 'Ledger', msg: message, tone: isErr ? 'error' : 'success' });
+  }, [message]);
+  useEffect(() => {
+    if (!loadError) return;
+    showToast({ title: 'Ledger Error', msg: loadError, tone: 'error' });
+  }, [loadError]);
   const [coaCategory, setCoaCategory] = useState('ALL');
   const [coaAddOpen, setCoaAddOpen] = useState(false);
   const [tbExcludeZero, setTbExcludeZero] = useState(true);
