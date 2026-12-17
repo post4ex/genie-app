@@ -740,15 +740,28 @@ function MainApp() {
   const clearAllNotifs = async () => {
     try {
       const raw = await getSheet('NOTIFICATIONS');
-      const ids = Object.keys(raw || {}).filter(k => raw[k]?.LEVEL !== 'CRITICAL');
+      const isAdminPlus = (ROLE_LEVELS[user?.ROLE] || 0) >= (ROLE_LEVELS.ADMIN || 90);
+      const allKeys = Object.keys(raw || {});
+      const ids = allKeys.filter(k => isAdminPlus || raw[k]?.LEVEL !== 'CRITICAL');
       if (ids.length) {
         await deleteFromSheet('NOTIFICATIONS', ids);
-        _postNotif('/api/notifclear', ids, true);
       }
+      if (!isAdminPlus) {
+        const critUpdates = {};
+        allKeys.forEach((k) => {
+          if (raw[k]?.LEVEL === 'CRITICAL' && !raw[k]?.IS_READ) {
+            critUpdates[k] = { ...raw[k], IS_READ: true };
+          }
+        });
+        if (Object.keys(critUpdates).length) await putSheet('NOTIFICATIONS', critUpdates);
+      }
+      _postNotif('/api/notifclear', ids, true);
       await dismissAllNativeNotifications();
       await loadNotifications(false);
+      showToast({ title: 'Notifications Cleared', msg: isAdminPlus ? 'All notifications cleared.' : 'Cleared (critical alerts marked read).', tone: 'success' });
     } catch (error) {
       console.warn('[Notif] clear all failed:', error.message);
+      showToast({ title: 'Clear Failed', msg: error.message || 'Could not clear notifications.', tone: 'error' });
     }
   };
 
