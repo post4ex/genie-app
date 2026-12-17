@@ -67,7 +67,7 @@ console.log("✅ Updated package.json");
 // 5. Update app.json
 if (appJson.expo) {
   appJson.expo.version = newVer;
-  appJson.expo.runtimeVersion = newVer;
+  if (!appJson.expo.runtimeVersion) appJson.expo.runtimeVersion = "58.0.0";
   if (!appJson.expo.android) appJson.expo.android = {};
   appJson.expo.android.versionCode = newCode;
 }

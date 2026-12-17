@@ -98,6 +98,7 @@ export default function AboutAppPanel({ visible, onClose }) {
   const insets = useSafeAreaInsets();
   const [checking, setChecking] = useState(false);
   const [latestRelease, setLatestRelease] = useState(null);
+  const [liveHistory, setLiveHistory] = useState([]);
   const [statusMsg, setStatusMsg] = useState(null);
 
   useEffect(() => {
@@ -108,29 +109,53 @@ export default function AboutAppPanel({ visible, onClose }) {
 
   const checkGitHubReleases = async () => {
     try {
-      const res = await fetch('https://api.github.com/repos/post4ex/genie-app/releases/latest');
+      const res = await fetch('https://api.github.com/repos/post4ex/genie-app/releases?per_page=10');
       if (res.ok) {
-        const data = await res.json();
-        const tag = data.tag_name || 'v1.0.3';
-        const apkAsset = (data.assets || []).find(a => a.name.endsWith('.apk')) || data.assets[0];
-        setLatestRelease({
-          tag,
-          name: data.name || tag,
-          url: apkAsset ? apkAsset.browser_download_url : data.html_url,
-          publishedAt: data.published_at,
-          isNewer: tag !== CURRENT_VERSION,
-        });
+        const list = await res.json();
+        if (Array.isArray(list) && list.length > 0) {
+          const mapped = list.map((rel) => {
+            const bodyLines = String(rel.body || '')
+              .split('\n')
+              .map((l) => l.replace(/^[-*•]\s*/, '').trim())
+              .filter((l) => l && !l.startsWith('**Full Changelog'));
+            return {
+              version: rel.tag_name || rel.name || 'Release',
+              date: rel.published_at
+                ? new Date(rel.published_at).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' })
+                : '',
+              type: 'GitHub Release',
+              tagColor: '#0284c7',
+              tagBg: '#e0f2fe',
+              changes: bodyLines.length ? bodyLines.slice(0, 6) : ['Updated APK & OTA bundle'],
+            };
+          });
+          setLiveHistory(mapped);
+          const data = list[0];
+          const tag = data.tag_name || CURRENT_VERSION;
+          const assets = Array.isArray(data.assets) ? data.assets : [];
+          const apkAsset = assets.find(a => String(a?.name || '').endsWith('.apk')) || assets[0];
+          const relObj = {
+            tag,
+            name: data.name || tag,
+            url: apkAsset ? apkAsset.browser_download_url : data.html_url,
+            publishedAt: data.published_at,
+            isNewer: tag !== CURRENT_VERSION,
+          };
+          setLatestRelease(relObj);
+          return relObj;
+        }
       }
     } catch (e) {
       console.log('GitHub Release check error:', e);
     }
+    return null;
   };
 
   const handleCheckUpdates = async () => {
     setChecking(true);
     setStatusMsg(null);
     try {
-      await checkGitHubReleases();
+      const fetchedRelease = await checkGitHubReleases();
 
       // Also check Expo OTA updates
       if (Updates.isEnabled) {
@@ -155,8 +180,8 @@ export default function AboutAppPanel({ visible, onClose }) {
         }
       }
 
-      if (latestRelease && latestRelease.isNewer) {
-        setStatusMsg({ type: 'highlight', text: `New Release ${latestRelease.tag} available on GitHub!` });
+      if (fetchedRelease && fetchedRelease.isNewer) {
+        setStatusMsg({ type: 'highlight', text: `New Release ${fetchedRelease.tag} available on GitHub!` });
       } else {
         setStatusMsg({ type: 'success', text: `Genie is running the latest release (${CURRENT_VERSION}).` });
       }
@@ -179,6 +204,7 @@ export default function AboutAppPanel({ visible, onClose }) {
     <Modal
       visible={visible}
       transparent
+      statusBarTranslucent
       animationType="slide"
       onRequestClose={onClose}
     >
@@ -191,7 +217,7 @@ export default function AboutAppPanel({ visible, onClose }) {
               <Text style={styles.logoBadgeIcon}>🧞</Text>
               <View>
                 <Text style={styles.title}>About Genie App</Text>
-                <Text style={styles.subtitle}>Installed: {CURRENT_VERSION} • Expo SDK 54</Text>
+                <Text style={styles.subtitle}>Installed: {CURRENT_VERSION} • Expo SDK 58</Text>
               </View>
             </View>
             <TouchableOpacity style={styles.closeBtn} onPress={onClose}>
@@ -244,7 +270,7 @@ export default function AboutAppPanel({ visible, onClose }) {
 
             {/* Updates History Section */}
             <Text style={styles.sectionHeader}>UPDATES & CHANGELOG HISTORY</Text>
-            {UPDATE_HISTORY.map((item, idx) => (
+            {(liveHistory.length ? liveHistory : UPDATE_HISTORY).map((item, idx) => (
               <View key={idx} style={styles.historyCard}>
                 <View style={styles.historyHeader}>
                   <View style={styles.versionBadgeRow}>

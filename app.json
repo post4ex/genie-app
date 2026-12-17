@@ -65,7 +65,7 @@
       "enabled": true,
       "checkAutomatically": "ON_LOAD",
       "fallbackToCacheTimeout": 0,
-      "url": "https://raw.githubusercontent.com/post4ex/genie-app/main/dist/android-index.json"
+      "url": "https://dev.post4ex.in/api/ota/manifest"
     },
     "extra": {
       "eas": {

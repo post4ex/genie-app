@@ -7,6 +7,12 @@ on:
     branches:
       - main
   workflow_dispatch:
+    inputs:
+      ota_only:
+        description: 'Publish OTA JS bundle only (skip 17-min Gradle APK build)'
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: write
@@ -37,28 +43,53 @@ jobs:
       - name: Install Dependencies
         run: npm install --legacy-peer-deps
 
-      - name: Extract Release Version
+      - name: Extract & Sync Release Version
         id: get_version
         run: |
-          VERSION=$(node -p "require('./package.json').version")
-          if [[ "${{ github.ref }}" == refs/tags/* ]]; then
-            TAG_NAME="${{ github.ref_name }}"
-          else
-            TAG_NAME="v$VERSION"
-          fi
-          echo "TAG_NAME=$TAG_NAME" >> $GITHUB_OUTPUT
-          echo "VERSION=v$VERSION" >> $GITHUB_OUTPUT
-          echo "Building Genie release $TAG_NAME"
+          node -e '
+            const fs = require("fs");
+            const pkg = JSON.parse(fs.readFileSync("./package.json", "utf8"));
+            const app = JSON.parse(fs.readFileSync("./app.json", "utf8"));
+            const ref = process.env.GITHUB_REF || "";
+            const refName = process.env.GITHUB_REF_NAME || "";
+            const runNum = Number(process.env.GITHUB_RUN_NUMBER || "1");
+            const [maj, min] = String(pkg.version || "1.2.0").split(".");
+            const buildVer = ref.startsWith("refs/tags/v") ? refName.slice(1) : `${maj}.${min}.${runNum}`;
+            const tagName = ref.startsWith("refs/tags/") ? refName : `v${buildVer}`;
+            const versionCode = 20 + runNum;
+            pkg.version = buildVer;
+            app.expo.version = buildVer;
+            app.expo.android = app.expo.android || {};
+            app.expo.android.versionCode = versionCode;
+            fs.writeFileSync("./package.json", JSON.stringify(pkg, null, 2) + "\n");
+            fs.writeFileSync("./app.json", JSON.stringify(app, null, 2) + "\n");
+            fs.appendFileSync(process.env.GITHUB_OUTPUT, `TAG_NAME=${tagName}\nVERSION=v${buildVer}\nVERSION_CODE=${versionCode}\n`);
+            console.log(`Synced version=${buildVer} (versionCode=${versionCode}), tag=${tagName}`);
+          '
 
       - name: Export JS Bundle & Generate OTA Manifest
         run: |
+          rm -rf dist
           npx expo export --platform android
           python3 generate_ota_manifest.py
 
+      - name: Sync Version & OTA Bundle to Git
+        if: github.ref == 'refs/heads/main'
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add package.json app.json dist/
+          if ! git diff --cached --quiet; then
+            git commit -m "chore(release): ${{ steps.get_version.outputs.VERSION }} OTA bundle [skip ci]"
+            git push origin HEAD:main
+          fi
+
       - name: Prebuild Native Android Project
+        if: ${{ !inputs.ota_only && !contains(github.event.head_commit.message, '[ota]') }}
         run: npx expo prebuild --clean --platform android --no-install
 
       - name: Build Release APK with Gradle
+        if: ${{ !inputs.ota_only && !contains(github.event.head_commit.message, '[ota]') }}
         env:
           GRADLE_OPTS: "-Dorg.gradle.jvmargs='-Xmx4096m -XX:MaxMetaspaceSize=1024m -XX:+UseG1GC'"
         run: |
@@ -67,17 +98,21 @@ jobs:
           ./gradlew assembleRelease --no-daemon
 
       - name: Upload APK Artifact
+        if: ${{ !inputs.ota_only && !contains(github.event.head_commit.message, '[ota]') }}
         uses: actions/upload-artifact@v7
         with:
           name: Genie-Release-APK
           path: android/app/build/outputs/apk/release/*.apk
 
       - name: Create GitHub Release & Attach APK
+        if: ${{ !inputs.ota_only && !contains(github.event.head_commit.message, '[ota]') }}
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.get_version.outputs.TAG_NAME }}
+          target_commitish: ${{ github.sha }}
           name: Release ${{ steps.get_version.outputs.TAG_NAME }}
           files: android/app/build/outputs/apk/release/*.apk
+          overwrite_files: true
           generate_release_notes: true
           make_latest: true
         env:
