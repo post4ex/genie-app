@@ -871,7 +871,7 @@ function MainApp() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const handleLoginSuccess = async (userObj, jwtToken, refreshToken = '', sessionExpiresAt = 0) => {
+  const handleLoginSuccess = async (userObj, jwtToken, refreshToken = '', sessionExpiresAt = 0, expiresIn = 0) => {
     // User-switch guard (web login.js): wipe local data when a DIFFERENT user
     // logs in, so nobody sees another account's cached sheets.
     const saved = await getSession();
@@ -898,14 +898,17 @@ function MainApp() {
       Alert.alert('Local data error', 'Could not secure local cache ownership. Please try again.');
       return;
     }
-    // Access token is valid for 8 hours; the refresh token is bounded by the
-    // server-provided absolute session expiry. Persist credentials before
-    // committing in-memory auth state so a storage failure cannot create a
-    // UI-only login that disappears on restart.
+    // Respect server-provided expiresIn (45 days for native app, 8 hours for web),
+    // falling back to sessionExpiresAt or 8 hours if omitted.
+    const ttlMs = Number(expiresIn) > 0
+      ? Number(expiresIn) * 1000
+      : (Number(sessionExpiresAt) > Date.now()
+          ? Number(sessionExpiresAt) - Date.now()
+          : 8 * 60 * 60 * 1000);
     const persisted = await saveSession(
       userObj,
       jwtToken,
-      Date.now() + 8 * 60 * 60 * 1000,
+      Date.now() + ttlMs,
       refreshToken,
       Number(sessionExpiresAt || 0),
     );

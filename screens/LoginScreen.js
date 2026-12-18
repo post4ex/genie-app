@@ -157,6 +157,7 @@ export default function LoginScreen({ onLoginSuccess }) {
           data.sessionId,
           data.refreshToken || '',
           data.sessionExpiresAt || 0,
+          data.expiresIn || 0,
         );
       } else {
         setAuthError(data.message || data.detail || 'Invalid username or password');
