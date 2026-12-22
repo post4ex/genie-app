@@ -345,7 +345,7 @@ export default memo(function BookOrderScreen({
   const [orderDateModalVisible, setOrderDateModalVisible] = useState(false);
 
   const [clientCode, setClientCode] = useState(bookForm.code || '');
-  const { width: windowWidth } = useWindowDimensions();
+  const { width: windowWidth, height: windowHeight } = useWindowDimensions();
   const isCompactMobile = windowWidth < 640;
 
   // Web starts both selectors empty. In particular, do not treat App's legacy
@@ -542,6 +542,7 @@ export default memo(function BookOrderScreen({
   const [buyCostVisible, setBuyCostVisible] = useState(false); // Manager+ carrier cost breakdown
   const [addContactVisible, setAddContactVisible] = useState(false);
   const [acKeyboardOpen, setAcKeyboardOpen] = useState(false);
+  const [acKeyboardHeight, setAcKeyboardHeight] = useState(0);
   const [addContactType, setAddContactType] = useState('sender'); // 'sender' | 'receiver'
   const [acSaving, setAcSaving] = useState(false);
   const [acError, setAcError] = useState('');
@@ -1071,18 +1072,21 @@ export default memo(function BookOrderScreen({
     if (!addContactVisible) {
       acFocusedInputRef.current = null;
       setAcKeyboardOpen(false);
+      setAcKeyboardHeight(0);
       return undefined;
     }
     const showEv = Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow';
     const hideEv = Platform.OS === 'ios' ? 'keyboardWillHide' : 'keyboardDidHide';
-    const subShow = Keyboard.addListener(showEv, () => {
+    const subShow = Keyboard.addListener(showEv, (e) => {
       setAcKeyboardOpen(true);
+      setAcKeyboardHeight(e?.endCoordinates?.height || 0);
       if (acFocusedInputRef.current) {
         setTimeout(() => ensureAcInputVisible(acFocusedInputRef.current), 60);
       }
     });
     const subHide = Keyboard.addListener(hideEv, () => {
       setAcKeyboardOpen(false);
+      setAcKeyboardHeight(0);
     });
     return () => {
       subShow.remove();
@@ -4497,8 +4501,15 @@ export default memo(function BookOrderScreen({
 
       {/* ── ADD / EDIT CONTACT MODAL (Web: jawaS/book-order-add-contact.js) ── */}
       {addContactVisible ? (
-      <Modal visible={addContactVisible} animationType="slide" transparent onRequestClose={() => setAddContactVisible(false)}>
-        <View style={styles.acOverlay}>
+      <Modal visible={addContactVisible} animationType="slide" transparent statusBarTranslucent onRequestClose={() => setAddContactVisible(false)}>
+        <View
+          style={[
+            styles.acOverlay,
+            Platform.OS === 'android' && acKeyboardOpen && acKeyboardHeight > 0
+              ? { paddingBottom: acKeyboardHeight, paddingTop: Math.max(insets.top, 20) }
+              : null,
+          ]}
+        >
           <TouchableOpacity
             activeOpacity={1}
             style={styles.acBackdrop}
@@ -4507,8 +4518,17 @@ export default memo(function BookOrderScreen({
             accessibilityLabel="Dismiss add contact modal backdrop"
           />
           <KeyboardAvoidingView
-            behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
-            style={styles.acSheetContainer}
+            behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+            style={[
+              styles.acSheetContainer,
+              Platform.OS === 'android' && acKeyboardOpen && acKeyboardHeight > 0
+                ? {
+                    height: '100%',
+                    maxHeight: Math.max(240, Math.min(windowHeight * 0.9, windowHeight - acKeyboardHeight - Math.max(insets.top, 20))),
+                    flexShrink: 1,
+                  }
+                : null,
+            ]}
           >
             <View style={[styles.acSheet, { paddingBottom: acKeyboardOpen ? 4 : Math.max(insets.bottom, 12) }]}>
               {/* Header */}
