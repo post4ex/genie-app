@@ -11,6 +11,19 @@ import LoadingOverlay from './LoadingOverlay';
 
 const CURRENT_VERSION = `v${packageJson.version}`;
 
+const _parseVer = (v) => String(v || '').replace(/^v/i, '').split('.').map((n) => parseInt(n, 10) || 0);
+const _isNewerVersion = (candidate, current) => {
+  const a = _parseVer(candidate);
+  const b = _parseVer(current);
+  const len = Math.max(a.length, b.length, 3);
+  for (let i = 0; i < len; i++) {
+    const av = a[i] || 0;
+    const bv = b[i] || 0;
+    if (av !== bv) return av > bv;
+  }
+  return false;
+};
+
 // Updates History / Changelog Timeline
 const UPDATE_HISTORY = [
   {
@@ -99,6 +112,7 @@ export default function AboutAppPanel({ visible, onClose }) {
   const insets = useSafeAreaInsets();
   const [checking, setChecking] = useState(false);
   const [latestRelease, setLatestRelease] = useState(null);
+  const [latestOtaVersion, setLatestOtaVersion] = useState(null);
   const [liveHistory, setLiveHistory] = useState([]);
   const [statusMsg, setStatusMsg] = useState(null);
 
@@ -110,6 +124,14 @@ export default function AboutAppPanel({ visible, onClose }) {
 
   const checkGitHubReleases = async () => {
     try {
+      fetch('https://raw.githubusercontent.com/post4ex/genie-app/main/dist/android-index.json')
+        .then((r) => (r.ok ? r.json() : null))
+        .then((m) => {
+          const otaVer = m?.extra?.expoClient?.version;
+          if (otaVer) setLatestOtaVersion(`v${otaVer}`);
+        })
+        .catch(() => {});
+
       const res = await fetch('https://api.github.com/repos/post4ex/genie-app/releases?per_page=10');
       if (res.ok) {
         const list = await res.json();
@@ -140,7 +162,7 @@ export default function AboutAppPanel({ visible, onClose }) {
             name: data.name || tag,
             url: apkAsset ? apkAsset.browser_download_url : data.html_url,
             publishedAt: data.published_at,
-            isNewer: tag !== CURRENT_VERSION,
+            isNewer: _isNewerVersion(tag, CURRENT_VERSION),
           };
           setLatestRelease(relObj);
           return relObj;
@@ -234,7 +256,9 @@ export default function AboutAppPanel({ visible, onClose }) {
                 <View style={{ flex: 1, marginRight: 8 }}>
                   <Text style={styles.otaTitle}>GitHub & OTA Updates</Text>
                   <Text style={styles.otaSubtitle}>
-                    {latestRelease ? `Latest GitHub Release: ${latestRelease.tag}` : 'Checking GitHub Releases...'}
+                    {latestRelease
+                      ? `Latest OTA: ${latestOtaVersion || CURRENT_VERSION} • APK Release: ${latestRelease.tag}`
+                      : 'Checking GitHub Releases & OTA...'}
                   </Text>
                 </View>
                 <TouchableOpacity
