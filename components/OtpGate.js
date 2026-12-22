@@ -14,6 +14,7 @@ import React, { useState, useCallback, useRef } from 'react';
 import {
   Modal, View, Text, TextInput, TouchableOpacity, ActivityIndicator, StyleSheet, Platform,
 } from 'react-native';
+import LoadingOverlay from './LoadingOverlay';
 
 const BRAND_RED = '#9C2007';
 const BRAND_GRAY = '#374151';
@@ -483,6 +484,7 @@ export default function OtpCodeModal({
               <Text style={styles.secondaryText}>Cancel</Text>
             </TouchableOpacity>
           </View>
+          <LoadingOverlay visible={busy} text="Verifying..." />
         </View>
       </View>
     </Modal>

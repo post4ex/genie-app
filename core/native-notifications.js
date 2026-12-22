@@ -105,7 +105,12 @@ export async function presentNativeNotification(notification) {
       content: {
         title,
         body: String(notification?.MESSAGE || notification?.message || 'New Genie notification'),
-        data: { notifId: notification?.NOTIF_ID || notification?.id || '' },
+        data: {
+          notifId: notification?.NOTIF_ID || notification?.id || '',
+          reference: notification?.REFERENCE || notification?.reference || '',
+          awb: notification?.AWB_NUMBER || notification?.awb || '',
+          tileId: notification?.TILE_ID || notification?.tileId || '',
+        },
       },
       trigger: null,
     });
@@ -248,6 +253,48 @@ export function setupPushWakeListener(onWakeCallback) {
 
     return () => {
       subscription.remove();
+    };
+  } catch (_) {
+    return () => {};
+  }
+}
+
+/**
+ * Listen for notification shade taps (both warm/foreground and cold-start launch)
+ * and forward order reference/AWB/body so App can open the order + focus tracking.
+ */
+export function setupNotificationTapListener(onTapCallback) {
+  if (Platform.OS === 'web' || typeof onTapCallback !== 'function') return () => {};
+  try {
+    const Notifications = getNotificationsModule();
+    if (!Notifications) return () => {};
+
+    const handledIds = new Set();
+    const emitFromResponse = (response) => {
+      const req = response?.notification?.request;
+      if (!req) return;
+      const reqId = req.identifier || '';
+      if (reqId && handledIds.has(reqId)) return;
+      if (reqId) handledIds.add(reqId);
+      const content = req.content || {};
+      const data = content.data || {};
+      onTapCallback({
+        notifId: String(data.notifId || ''),
+        reference: String(data.reference || data.ref || ''),
+        awb: String(data.awb || ''),
+        tileId: String(data.tileId || ''),
+        body: String(content.body || ''),
+        title: String(content.title || ''),
+      });
+    };
+
+    const sub = Notifications.addNotificationResponseReceivedListener(emitFromResponse);
+    Notifications.getLastNotificationResponseAsync?.()
+      .then((last) => { if (last) emitFromResponse(last); })
+      .catch(() => {});
+
+    return () => {
+      sub?.remove?.();
     };
   } catch (_) {
     return () => {};

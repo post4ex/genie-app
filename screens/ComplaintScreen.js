@@ -9,6 +9,7 @@ import GradientText from '../components/GradientText';
 import PageHeader from '../components/PageHeader';
 import Icon from '../components/icons';
 import { useToast } from '../components/Toast';
+import { useLoadingOverlay } from '../components/LoadingOverlay';
 
 const COMPLAINT_API_URL = 'https://script.google.com/macros/s/AKfycbwdEPTko2RsIDO4T3-11nwsCUcVR3jtzC8Xpya5FTqZo13aNWfn1uNhZQ9Zfw_r7hk4aQ/exec';
 const CATEGORIES = ['', 'Delay in Delivery', 'Damaged Consignment', 'Incorrect Status', 'Lost Consignment', 'Billing Issue', 'Other'];
@@ -33,6 +34,19 @@ export default function ComplaintScreen({ onBackHome = null, isActive = true }) 
   const [consignment, setConsignment] = useState(null);
   const [searchLoading, setSearchLoading] = useState(false);
   const [submitLoading, setSubmitLoading] = useState(false);
+  const { showOverlay, hideOverlay } = useLoadingOverlay();
+
+  useEffect(() => {
+    if (submitLoading) {
+      showOverlay('Submitting complaint...', 15000);
+    } else if (searchLoading) {
+      showOverlay('Searching consignment...', 10000);
+    } else {
+      const raf = requestAnimationFrame(() => hideOverlay());
+      return () => cancelAnimationFrame(raf);
+    }
+    return undefined;
+  }, [searchLoading, submitLoading, showOverlay, hideOverlay]);
   const [category, setCategory] = useState('');
   const [mobile, setMobile] = useState('');
   const [email, setEmail] = useState('');

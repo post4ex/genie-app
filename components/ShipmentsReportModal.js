@@ -19,6 +19,7 @@ import Button from './Button';
 import GradientText from './GradientText';
 import Icon, { GradientGlyph } from './icons';
 import { useToast } from './Toast';
+import LoadingOverlay from './LoadingOverlay';
 import { API_BASE } from '../core/config';
 import { fmtDate, parseDate } from '../utils/formatIST';
 import * as docgen from '../utils/docgen.js';
@@ -734,6 +735,7 @@ export default function ShipmentsReportModal({
             <Button variant="tint" size="sm" iconOnly icon="close" onPress={onClose} accessibilityLabel="Close reports" />
           </View>
 
+          <View style={{ flex: 1, position: 'relative' }}>
           <ScrollView style={styles.body} contentContainerStyle={styles.bodyContent} keyboardShouldPersistTaps="handled">
             <Dropdown label="REPORT TYPE" value={tile} options={tileOptions} onChange={setTile} searchable />
 
@@ -1074,6 +1076,8 @@ export default function ShipmentsReportModal({
               </View>
             )}
           </ScrollView>
+          <LoadingOverlay visible={!!busy} text={busy === 'send' ? 'Sending report...' : 'Exporting report...'} />
+          </View>
         </View>
       </KeyboardAvoidingView>
       <DatePickerModal

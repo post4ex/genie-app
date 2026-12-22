@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useEffect, useRef } from 'react';
+import React, { useState, useMemo, useEffect, useRef, useCallback } from 'react';
 import {
   StyleSheet, Text, View, ScrollView, FlatList, TextInput,
   TouchableOpacity, RefreshControl, Modal, Alert, Clipboard, Linking, ActivityIndicator, Share, Platform, BackHandler,
@@ -32,6 +32,7 @@ import { useOtpGate } from '../components/OtpGate';
 import DocCenterPane from '../components/DocCenterPane';
 import ShipmentDetailsPane from '../components/ShipmentDetailsPane';
 import TrackingPane from '../components/TrackingPane';
+import { useLoadingOverlay } from '../components/LoadingOverlay';
 import PartiesPane from '../components/PartiesPane';
 import PackagingsPane from '../components/PackagingsPane';
 import { LinearGradient } from 'expo-linear-gradient';
@@ -157,7 +158,7 @@ function OrdersScreen({
   orders = [], searchQuery, setSearchQuery, refreshing, onRefresh,
   b2b2cMap = {}, b2bList = [], carriersMap = {}, modesMap = {}, productsMap = {}, multiboxMap = {}, uploadsMap = {}, shipmentsMap = {},
   branchesMap = {}, token = '', apiBase = '', user = null, onEditOrder = null, onOpenUploader = null, role = 'STAFF', navigationRequest = null,
-  onBackHome = null, isActive = true
+  onNavigationComplete = null, onBackHome = null, isActive = true
 }) {
   const requestedOrder = navigationRequest?.type === 'detail' && navigationRequest.reference != null
     ? orders.find((order) => String(order?.REFERENCE) === String(navigationRequest.reference)) || null
@@ -201,7 +202,22 @@ function OrdersScreen({
 
   // Tracking API State
   const [liveTracking, setLiveTracking] = useState(null);
+  const { showOverlay, hideOverlay } = useLoadingOverlay();
   const [trackingLoading, setTrackingLoading] = useState(false);
+
+  const transitionLayer = useCallback((label, applyFn) => {
+    showOverlay(label || 'Loading...', 1500);
+    requestAnimationFrame(() => {
+      applyFn?.();
+    });
+  }, [showOverlay]);
+
+  useEffect(() => {
+    const raf = requestAnimationFrame(() => {
+      hideOverlay();
+    });
+    return () => cancelAnimationFrame(raf);
+  }, [currentView, selectedTile, selectedOrder?.REFERENCE, hideOverlay]);
   const [podImageUrl, setPodImageUrl] = useState(null); // Active upload viewer URI
   const [podViewerTitle, setPodViewerTitle] = useState('Upload preview');
   const [podViewerIsPdf, setPodViewerIsPdf] = useState(false);
@@ -225,6 +241,21 @@ function OrdersScreen({
   const tilesScrollOffsetRef = useRef(0);
   const flatListRef = useRef(null);
   const listScrollOffsetRef = useRef(0);
+  const detailScrollRef = useRef(null);
+  const trackingSectionYRef = useRef(0);
+  const pendingTrackFocusRef = useRef(false);
+
+  const scrollToTrackingSection = useCallback(() => {
+    if (!detailScrollRef.current || trackingSectionYRef.current <= 0) return;
+    pendingTrackFocusRef.current = false;
+    setTimeout(() => {
+      detailScrollRef.current?.scrollTo({
+        y: Math.max(0, trackingSectionYRef.current - 12),
+        animated: true,
+      });
+      onNavigationComplete?.();
+    }, 120);
+  }, [onNavigationComplete]);
 
   useEffect(() => {
     if (!navigationRequest) return;
@@ -235,17 +266,30 @@ function OrdersScreen({
       setTatQuickFilter(null);
       setCurrentView('list');
       setSearchQuery?.('');
+      setTimeout(() => onNavigationComplete?.(), 80);
       return;
     }
 
-    if (navigationRequest.type === 'detail' && navigationRequest.reference != null) {
-      const target = orders.find((order) => String(order?.REFERENCE) === String(navigationRequest.reference));
+    if (navigationRequest.type === 'detail' && (navigationRequest.reference != null || navigationRequest.awb != null)) {
+      const target = orders.find((order) =>
+        (navigationRequest.reference != null && String(order?.REFERENCE) === String(navigationRequest.reference)) ||
+        (navigationRequest.awb != null && String(order?.AWB_NUMBER || '').trim() === String(navigationRequest.awb).trim())
+      );
       if (target) {
+        const sameOrder = String(selectedOrder?.REFERENCE || '') === String(target.REFERENCE) && currentView === 'detail';
         setSelectedOrder(target);
         setCurrentView('detail');
+        if (navigationRequest.focusSection === 'tracking') {
+          pendingTrackFocusRef.current = true;
+          if (sameOrder && trackingSectionYRef.current > 0) {
+            scrollToTrackingSection();
+          }
+        } else {
+          setTimeout(() => onNavigationComplete?.(), 80);
+        }
       }
     }
-  }, [navigationRequest, orders]);
+  }, [navigationRequest, orders, scrollToTrackingSection, onNavigationComplete]);
 
   useEffect(() => {
     listScrollOffsetRef.current = 0;
@@ -305,14 +349,18 @@ function OrdersScreen({
         return true;
       }
       if (currentView === 'detail') {
-        setSelectedOrder(null);
-        setCurrentView('list');
+        transitionLayer('Loading list...', () => {
+          setSelectedOrder(null);
+          setCurrentView('list');
+        });
         return true;
       }
       if (currentView === 'list' || currentView === 'assign' || currentView === 'assign-carrier') {
-        setSelectedOrder(null);
-        setAssignSelectedOrder(null);
-        setCurrentView('tiles');
+        transitionLayer('Loading tiles...', () => {
+          setSelectedOrder(null);
+          setAssignSelectedOrder(null);
+          setCurrentView('tiles');
+        });
         return true;
       }
       if (currentView === 'tiles') {
@@ -701,6 +749,7 @@ function OrdersScreen({
   const fetchTrackingHistory = async (ref, live = false) => {
     if (!ref) return;
     setTrackingLoading(true);
+    if (live) showOverlay('Fetching live tracking...', 15000);
     try {
       // Web parity (app-api.js): non-live = cached movements via /api/movements,
       // live = forced carrier scrape via /api/track?live=true
@@ -718,6 +767,7 @@ function OrdersScreen({
       console.log('Tracking fetch error:', e);
     } finally {
       setTrackingLoading(false);
+      if (live) hideOverlay();
     }
   };
 
@@ -767,16 +817,20 @@ function OrdersScreen({
       Alert.alert('Access denied', 'Staff+ permission is required.');
       return;
     }
-    setSelectedTile(tileId);
-    setTatQuickFilter(null);
-    setAssignMessage('');
-    if (tileId === 'assign-carrier') {
-      setAssignSearch('');
-      setAssignSelectedOrder(null);
-      setCurrentView('assign-carrier');
-    } else {
-      setCurrentView('list');
-    }
+    const tileObj = TILES.find(t => t.id === tileId);
+    const label = tileObj ? `Loading ${tileObj.label}...` : 'Loading shipments...';
+    transitionLayer(label, () => {
+      setSelectedTile(tileId);
+      setTatQuickFilter(null);
+      setAssignMessage('');
+      if (tileId === 'assign-carrier') {
+        setAssignSearch('');
+        setAssignSelectedOrder(null);
+        setCurrentView('assign-carrier');
+      } else {
+        setCurrentView('list');
+      }
+    });
   };
 
   // ── Web-parity Mail / WhatsApp / Delete actions (real API calls) ─────────────
@@ -1114,9 +1168,11 @@ function OrdersScreen({
   const closeUpload = () => { setUploadVisible(false); setUploadTarget(null); };
 
   const handleSelectOrder = React.useCallback((order) => {
-    setSelectedOrder(order);
-    setCurrentView('detail');
-  }, []);
+    transitionLayer('Opening shipment...', () => {
+      setSelectedOrder(order);
+      setCurrentView('detail');
+    });
+  }, [transitionLayer]);
 
   const renderOrderItem = React.useCallback(({ item }) => (
     <WebShipmentListItem
@@ -1643,7 +1699,7 @@ function OrdersScreen({
 
         {/* STAGE 3: DETAIL VIEW */}
         {currentView === 'detail' && selectedOrder ? (
-          <ScrollView style={styles.container} contentContainerStyle={{ paddingBottom: 30 }}>
+          <ScrollView ref={detailScrollRef} style={styles.container} contentContainerStyle={{ paddingBottom: 30 }}>
             {/* Navigation Header — premium breadcrumb */}
             <View style={styles.navHeader}>
               <View style={styles.navTitleBlock}>
@@ -1728,10 +1784,20 @@ function OrdersScreen({
             </View>
 
             {/* ── CARD 6/7: Tracking Status + History (centralized TrackingPane) ── */}
+            <View
+              collapsable={false}
+              onLayout={(e) => {
+                trackingSectionYRef.current = e.nativeEvent.layout.y;
+                if (pendingTrackFocusRef.current) {
+                  scrollToTrackingSection();
+                }
+              }}
+            >
             <TrackingPane
               shipment={shipment}
               movements={movements}
               title="Tracking and History"
+              loading={trackingLoading}
               infoRows={[
                 { l: 'AWB Number', v: o.AWB_NUMBER || shipment.awb_number || 'N/A' },
                 { l: 'Order Date', v: formattedOrderDate },
@@ -1750,6 +1816,7 @@ function OrdersScreen({
                 ? () => openUploadViewer(shipment.pod_image, `POD — ${o.AWB_NUMBER || o.REFERENCE}`)
                 : null}
             />
+            </View>
 
             {/* ── Mini-uploader adapter (web mini-uploader.setReference parity) ── */}
             {uploadVisible ? (

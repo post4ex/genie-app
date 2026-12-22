@@ -15,6 +15,7 @@ import SearchBar from './SearchBar';
 import GradientText from './GradientText';
 import Icon, { GradientGlyph } from './icons';
 import { useToast } from './Toast';
+import LoadingOverlay from './LoadingOverlay';
 import { fmtDate } from '../utils/formatIST';
 
 const BRAND = ['#9C2007', '#f59e0b'];
@@ -214,6 +215,7 @@ export default function AssignCarrierModal({
             </View>
 
             {/* Form Scroll Area */}
+            <View style={{ flex: 1, position: 'relative' }}>
             <ScrollView
               style={styles.body}
               contentContainerStyle={styles.bodyContent}
@@ -322,6 +324,8 @@ export default function AssignCarrierModal({
                 </View>
               ) : null}
             </ScrollView>
+            <LoadingOverlay visible={loading} text="Assigning carrier..." />
+            </View>
 
             {/* DatePickerModal Integration */}
             <DatePickerModal

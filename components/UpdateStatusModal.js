@@ -19,6 +19,7 @@ import GradientText from './GradientText';
 import { GradientGlyph } from './icons';
 import OtpCodeModal from './OtpGate';
 import { useToast } from './Toast';
+import LoadingOverlay from './LoadingOverlay';
 import { fmtDate, parseDate } from '../utils/formatIST';
 
 const BRAND = ['#9C2007', '#f59e0b'];   // brand maroon → amber
@@ -515,6 +516,7 @@ export default function UpdateStatusModal({
             </View>
 
             {/* Form Scroll Area */}
+            <View style={{ flex: 1, position: 'relative' }}>
             <ScrollView
               style={styles.body}
               contentContainerStyle={styles.bodyContent}
@@ -770,6 +772,8 @@ export default function UpdateStatusModal({
                 </ScrollView>
               </View>
             </ScrollView>
+            <LoadingOverlay visible={loading} text="Updating status..." />
+            </View>
 
             {/* Footer Actions */}
             <View style={styles.footer}>

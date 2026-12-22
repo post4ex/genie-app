@@ -35,6 +35,7 @@ import GradientText from '../components/GradientText';
 import PageHeader from '../components/PageHeader';
 import { useOtpGate } from '../components/OtpGate';
 import { useToast } from '../components/Toast';
+import { useLoadingOverlay } from '../components/LoadingOverlay';
 import { FieldValidation, InputValidator } from '../utils/input-validator';
 import { fmtDate } from '../utils/formatIST';
 
@@ -467,6 +468,23 @@ function AdminScreen({
   const [serviceStatuses, setServiceStatuses] = useState({});
   const [serviceLog, setServiceLog] = useState(null);
   const [serviceLogLoading, setServiceLogLoading] = useState(false);
+  const { showOverlay, hideOverlay } = useLoadingOverlay();
+
+  useEffect(() => {
+    if (loading || saving || serviceLogLoading || wpGroupsLoading) {
+      showOverlay(saving ? 'Saving changes...' : 'Loading Admin...', 15000);
+    } else {
+      const raf = requestAnimationFrame(() => hideOverlay());
+      return () => cancelAnimationFrame(raf);
+    }
+    return undefined;
+  }, [loading, saving, serviceLogLoading, wpGroupsLoading, showOverlay, hideOverlay]);
+
+  useEffect(() => {
+    if (loading || saving || serviceLogLoading || wpGroupsLoading) return undefined;
+    const raf = requestAnimationFrame(() => hideOverlay());
+    return () => cancelAnimationFrame(raf);
+  }, [activeTile, mobileDetailVisible, loading, saving, serviceLogLoading, wpGroupsLoading, hideOverlay]);
   const [pinResult, setPinResult] = useState(null);
   const [pinLoading, setPinLoading] = useState(false);
   const [locationLoading, setLocationLoading] = useState(false);
@@ -637,6 +655,8 @@ function AdminScreen({
 
   const openTile = async (tile) => {
     if (!can(role, TILE_MIN_ROLE[tile])) return;
+    const label = tileById(tile)?.label || 'Admin';
+    showOverlay(`Loading ${label}...`, 15000);
     setActiveTile(tile);
     setSelected(null);
     setMobileDetailVisible(false);

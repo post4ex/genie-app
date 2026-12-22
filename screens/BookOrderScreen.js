@@ -15,6 +15,7 @@ import DatePickerModal from '../components/DatePickerModal';
 import SegmentedToggle from '../components/SegmentedToggle';
 import { useOtpGate } from '../components/OtpGate';
 import { useToast } from '../components/Toast';
+import LoadingOverlay, { useLoadingOverlay } from '../components/LoadingOverlay';
 import StyledTable from '../components/StyledTable';
 import SearchBar from '../components/SearchBar';
 import ListItem from '../components/ListItem';
@@ -338,6 +339,22 @@ export default memo(function BookOrderScreen({
 }) {
   const insets = useSafeAreaInsets();
   const showToast = useToast();
+  const { showOverlay, hideOverlay } = useLoadingOverlay();
+
+  useEffect(() => {
+    const raf = requestAnimationFrame(() => hideOverlay());
+    return () => cancelAnimationFrame(raf);
+  }, [bookingType, editRef, hideOverlay]);
+
+  useEffect(() => {
+    if (acSaving) {
+      showOverlay('Saving contact...', 15000);
+    } else {
+      const raf = requestAnimationFrame(() => hideOverlay());
+      return () => cancelAnimationFrame(raf);
+    }
+    return undefined;
+  }, [acSaving, showOverlay, hideOverlay]);
   const otpGate = useOtpGate({ apiBase, token, user });
 
   // --- 1. Top Section Local States ---
@@ -2683,6 +2700,7 @@ export default memo(function BookOrderScreen({
       payload.deleteProducts = true;
     }
     setBookForm(payload);
+    showOverlay(editRef ? 'Updating order...' : 'Booking order...', 30000);
     try {
       const result = await onBookOrder(payload);
       const ref = result?.reference || editRef || payload.order.AWB_NUMBER;
@@ -2718,6 +2736,8 @@ export default memo(function BookOrderScreen({
     } catch (e) {
       showBookingMessage(`Booking failed: ${e.message}`, 'error', 8000);
       recordBookingTxn({ id: `${Date.now()}-err2`, ts: Date.now(), status: 'error', ref: editRef || payload.order.AWB_NUMBER, message: e.message });
+    } finally {
+      hideOverlay();
     }
   };
 
@@ -2817,8 +2837,12 @@ export default memo(function BookOrderScreen({
       prodName.trim() || prodDocNo.trim() || prodAmount.trim() || boxEntryRef.current?.hasDraft?.()
     );
     const applySwitch = () => {
-      handleClearAll();
-      setBookingType(nextType);
+      const label = nextType === 'global' ? 'Loading Global Booking...' : nextType === 'edit' ? 'Loading Edit Orders...' : 'Loading Domestic Booking...';
+      showOverlay(label, 1500);
+      requestAnimationFrame(() => {
+        handleClearAll();
+        setBookingType(nextType);
+      });
     };
     if (!hasDirty) {
       applySwitch();
@@ -2857,13 +2881,16 @@ export default memo(function BookOrderScreen({
       return;
     }
     setEditListError('');
+    showOverlay(`Loading order ${order.REFERENCE}...`, 1500);
     // Prefill exactly like Web prefillEditOrder: order row + its MULTIBOX /
     // PRODUCTS rows, so the form reopens with every box and product. The order's
     // global flag decides whether the screen lands on the Global form.
-    startEditFromPayload({
-      order,
-      boxes: multiboxMap?.[order.REFERENCE] || [],
-      products: productsMap?.[order.REFERENCE] || [],
+    requestAnimationFrame(() => {
+      startEditFromPayload({
+        order,
+        boxes: multiboxMap?.[order.REFERENCE] || [],
+        products: productsMap?.[order.REFERENCE] || [],
+      });
     });
   };
 
@@ -4555,6 +4582,7 @@ export default memo(function BookOrderScreen({
               </View>
 
               {/* Body */}
+              <View style={{ flex: 1, position: 'relative' }}>
               <ScrollView
                 ref={acScrollViewRef}
                 style={styles.acBody}
@@ -5035,6 +5063,8 @@ export default memo(function BookOrderScreen({
                   </View>
                 ) : null}
               </ScrollView>
+              <LoadingOverlay visible={acSaving} text="Saving contact..." />
+              </View>
 
               {/* Footer Actions */}
               {!acKeyboardOpen ? (

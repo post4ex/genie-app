@@ -7,6 +7,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import * as Updates from 'expo-updates';
 import packageJson from '../package.json';
 import { COLORS } from '../styles/theme';
+import LoadingOverlay from './LoadingOverlay';
 
 const CURRENT_VERSION = `v${packageJson.version}`;
 
@@ -225,6 +226,7 @@ export default function AboutAppPanel({ visible, onClose }) {
             </TouchableOpacity>
           </View>
 
+          <View style={{ flex: 1, position: 'relative' }}>
           <ScrollView style={styles.contentScroll} showsVerticalScrollIndicator={false}>
             {/* GitHub Live Release & OTA Action Card */}
             <View style={styles.otaCard}>
@@ -298,6 +300,8 @@ export default function AboutAppPanel({ visible, onClose }) {
               <Text style={styles.footerSpecsText}>Package: com.post4ex.geniereact</Text>
             </View>
           </ScrollView>
+          <LoadingOverlay visible={checking} text="Checking for updates..." />
+          </View>
         </View>
       </View>
     </Modal>

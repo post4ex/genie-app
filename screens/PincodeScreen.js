@@ -17,6 +17,7 @@ import SegmentedToggle from '../components/SegmentedToggle';
 import GradientText from '../components/GradientText';
 import PageHeader from '../components/PageHeader';
 import { GradientIcon } from '../components/icons';
+import { useLoadingOverlay } from '../components/LoadingOverlay';
 
 const PIN_GRAD = ['#3b82f6', '#06b6d4'];
 
@@ -59,6 +60,17 @@ export default function PincodeScreen({ onBackHome = null, isActive = true }) {
   const [searchType, setSearchType] = useState('pincode');
   const [query, setQuery] = useState('');
   const [loading, setLoading] = useState(false);
+  const { showOverlay, hideOverlay } = useLoadingOverlay();
+
+  useEffect(() => {
+    if (loading) {
+      showOverlay('Searching pincode...', 10000);
+    } else {
+      const raf = requestAnimationFrame(() => hideOverlay());
+      return () => cancelAnimationFrame(raf);
+    }
+    return undefined;
+  }, [loading, showOverlay, hideOverlay]);
   const [message, setMessage] = useState('');
   const [messageError, setMessageError] = useState(false);
   const [pincodeResult, setPincodeResult] = useState(null);

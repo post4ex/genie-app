@@ -3,8 +3,8 @@
 // shell with floating gradient title chip, sparkle border, tinted action
 // buttons, GradientText section headers and the shared hairline detail table.
 
-import React, { useMemo, useRef, useState } from 'react';
-import { Platform, StyleSheet, Text, View } from 'react-native';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { Animated, Clipboard, Platform, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import Tray from './Tray';
 import IconTray from './IconTray';
@@ -223,6 +223,29 @@ export default function TrackingPane({
   const rows = infoRows || defaultInfoRows(shipment);
   const paneRef = useRef(null);
   const showToast = useToast();
+  const prevLoadingRef = useRef(loading);
+  const transitionAnim = useRef(new Animated.Value(1)).current;
+
+  // Smooth fade + subtle slide transition when new tracking data finishes loading
+  useEffect(() => {
+    if (prevLoadingRef.current && !loading) {
+      transitionAnim.setValue(0);
+      Animated.timing(transitionAnim, {
+        toValue: 1,
+        duration: 280,
+        useNativeDriver: true,
+      }).start();
+    }
+    prevLoadingRef.current = loading;
+  }, [loading, transitionAnim]);
+
+  const heroRow = rows.find(r => /^awb|reference/i.test(r.l));
+  const heroVal = heroRow ? String(heroRow.v || '').trim() : '';
+  const handleCopyAwb = () => {
+    if (!heroVal || heroVal === 'N/A') return;
+    Clipboard.setString(heroVal);
+    showToast({ title: 'Copied', msg: `${heroRow.l}: ${heroVal}`, tone: 'success' });
+  };
 
   // Capture this whole pane card as a PNG and share/download it. Uses the
   // global utils/capture.js (view-shot + expo-sharing): native opens the OS
@@ -238,7 +261,22 @@ export default function TrackingPane({
   };
 
   return (
-    <View ref={paneRef} collapsable={false} style={styles.shareWrap}>
+    <Animated.View
+      ref={paneRef}
+      collapsable={false}
+      style={[
+        styles.shareWrap,
+        {
+          opacity: transitionAnim,
+          transform: [{
+            translateY: transitionAnim.interpolate({
+              inputRange: [0, 1],
+              outputRange: [8, 0],
+            }),
+          }],
+        },
+      ]}
+    >
     <Tray
       title={title}
       colors={PANE_GRAD}
@@ -263,17 +301,30 @@ export default function TrackingPane({
 
       {/* ── Shipment details — spec sheet (hero + route + tiles + fallback) ── */}
       <View style={styles.specSheet}>
-        {/* Hero strip — AWB badge + date chip */}
-        {(rows.find(r => /^awb|reference/i.test(r.l))) ? (
+        {/* Hero strip — AWB badge + copy button + date chip */}
+        {heroRow ? (
           <View style={styles.specHero}>
             <LinearGradient colors={HERO_GRAD} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={styles.specHeroBadge}>
               <GradientGlyph name="scan" size={16} colors={['#ffffff', '#ffffff']} />
             </LinearGradient>
             <View style={styles.specHeroBody}>
-              <Text style={styles.specHeroLabel}>{rows.find(r => /^awb|reference/i.test(r.l)).l}</Text>
-              <GradientText colors={HERO_GRAD} style={styles.specHeroValue} numberOfLines={1}>
-                {String(rows.find(r => /^awb|reference/i.test(r.l)).v)}
-              </GradientText>
+              <Text style={styles.specHeroLabel}>{heroRow.l}</Text>
+              <View style={styles.specHeroValueRow}>
+                <GradientText colors={HERO_GRAD} style={styles.specHeroValue} numberOfLines={1}>
+                  {heroVal}
+                </GradientText>
+                {heroVal && heroVal !== 'N/A' ? (
+                  <TouchableOpacity
+                    onPress={handleCopyAwb}
+                    style={styles.specCopyBtn}
+                    hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                    accessibilityRole="button"
+                    accessibilityLabel={`Copy ${heroRow.l}`}
+                  >
+                    <GradientGlyph name="copy" size={14} colors={HERO_GRAD} />
+                  </TouchableOpacity>
+                ) : null}
+              </View>
             </View>
             {(rows.find(r => /^(order|booked).*date|date$/i.test(r.l))) ? (
               <View style={styles.specDateChip}>
@@ -349,7 +400,7 @@ export default function TrackingPane({
         <Timeline movements={sortedMovements} splitByType={splitByType} title={historyTitle} />
       </View>
     </Tray>
-    </View>
+    </Animated.View>
   );
 }
 
@@ -425,7 +476,18 @@ const styles = StyleSheet.create({
   },
   specHeroBody: { flex: 1, minWidth: 0 },
   specHeroLabel: { fontSize: 8.5, fontWeight: '800', color: '#94a3b8', textTransform: 'uppercase', letterSpacing: 0.6 },
-  specHeroValue: { fontSize: 15, fontWeight: '900', letterSpacing: 0.2, marginTop: 1 },
+  specHeroValueRow: { flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 1 },
+  specHeroValue: { fontSize: 15, fontWeight: '900', letterSpacing: 0.2, flexShrink: 1 },
+  specCopyBtn: {
+    width: 24,
+    height: 24,
+    borderRadius: 7,
+    backgroundColor: 'rgba(245, 158, 11, 0.14)',
+    borderWidth: 1,
+    borderColor: 'rgba(245, 158, 11, 0.32)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   specDateChip: {
     borderRadius: 999,
     borderWidth: 1,

@@ -24,6 +24,7 @@ import SegmentedToggle from '../components/SegmentedToggle';
 import Tray from '../components/Tray';
 import { GradientGlyph, GradientIcon } from '../components/icons';
 import { useToast } from '../components/Toast';
+import { useLoadingOverlay } from '../components/LoadingOverlay';
 import UpdateStatusModal from '../components/UpdateStatusModal';
 import AssignCarrierModal from '../components/AssignCarrierModal';
 import AssignGlobalModal from '../components/AssignGlobalModal';
@@ -274,6 +275,25 @@ const StatusUpdateScreen = React.memo(function StatusUpdateScreen({
   const [recent, setRecent] = useState([]);
   const [refreshing, setRefreshing] = useState(false);
   const showToast = useToast();
+  const { showOverlay, hideOverlay } = useLoadingOverlay();
+
+  const handleViewModeChange = useCallback((nextMode) => {
+    if (nextMode === viewMode) return;
+    const cfg = VIEW_MODES.find((m) => m.key === nextMode);
+    showOverlay(`Loading ${cfg?.label || 'view'}...`, 1200);
+    requestAnimationFrame(() => setViewMode(nextMode));
+  }, [viewMode, showOverlay]);
+
+  const handleAssignScopeChange = useCallback((nextScope) => {
+    if (nextScope === assignScope) return;
+    showOverlay(nextScope === 'global' ? 'Loading Global shipments...' : 'Loading Domestic shipments...', 1200);
+    requestAnimationFrame(() => setAssignScope(nextScope));
+  }, [assignScope, showOverlay]);
+
+  useEffect(() => {
+    const raf = requestAnimationFrame(() => hideOverlay());
+    return () => cancelAnimationFrame(raf);
+  }, [viewMode, assignScope, hideOverlay]);
 
   // Advanced filters (Status + Payment Mode — Not Delivered selected by default).
   const [filterModalVisible, setFilterModalVisible] = useState(false);
@@ -469,7 +489,7 @@ const StatusUpdateScreen = React.memo(function StatusUpdateScreen({
       />
       {/* ── Assign / Docket / Runsheet / Manifest mode switch ── */}
       <View style={styles.viewToggleRow}>
-        <SegmentedToggle options={VIEW_MODES} value={viewMode} onChange={setViewMode} colors={PAGE_GRAD} size="md" />
+        <SegmentedToggle options={VIEW_MODES} value={viewMode} onChange={handleViewModeChange} colors={PAGE_GRAD} size="md" />
       </View>
 
       {/* ── Assign scope: Domestic (Assign Carrier) / Global (Assign Global) ── */}
@@ -478,7 +498,7 @@ const StatusUpdateScreen = React.memo(function StatusUpdateScreen({
           <SegmentedToggle
             options={ASSIGN_SCOPES}
             value={assignScope}
-            onChange={setAssignScope}
+            onChange={handleAssignScopeChange}
             colors={PAGE_GRAD}
             size="sm"
           />

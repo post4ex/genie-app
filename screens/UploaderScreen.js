@@ -23,6 +23,7 @@ import { FilterImage } from 'react-native-svg/filter-image';
 import Dropdown from '../components/Dropdown';
 import { useOtpGate } from '../components/OtpGate';
 import { useToast } from '../components/Toast';
+import { useLoadingOverlay } from '../components/LoadingOverlay';
 import PageHeader from '../components/PageHeader';
 import Tray from '../components/Tray';
 import Button from '../components/Button';
@@ -158,6 +159,24 @@ function UploaderScreen({
   const [rotation, setRotation] = useState(0);                  // web currentRotation
   const [busy, setBusy] = useState(false);
   const [processingImage, setProcessingImage] = useState(false); // web isProcessingImage
+  const { showOverlay, hideOverlay } = useLoadingOverlay();
+
+  useEffect(() => {
+    if (busy) {
+      showOverlay('Uploading document...', 30000);
+    } else if (processingImage) {
+      showOverlay('Processing image...', 30000);
+    } else {
+      const raf = requestAnimationFrame(() => hideOverlay());
+      return () => cancelAnimationFrame(raf);
+    }
+    return undefined;
+  }, [busy, processingImage, showOverlay, hideOverlay]);
+
+  useEffect(() => {
+    const raf = requestAnimationFrame(() => hideOverlay());
+    return () => cancelAnimationFrame(raf);
+  }, [selectedOrder?.REFERENCE, mobileOrderListCollapsed, hideOverlay]);
   const [status, setStatus] = useState('Select an order or start capture');
   const [statusError, setStatusError] = useState(false);
   const [enhancements, setEnhancements] = useState({ brightness: 0, contrast: 0, sharpen: false, greyscale: false, bw: false });
@@ -1503,25 +1522,28 @@ function UploaderScreen({
 
   // ── Order selection (web li click: only the order + list highlight change) ─
   const selectOrder = (order) => {
-    setSelectedOrder(order);
-    setDeletedUploadIds(new Set());
-    setMobileOrderListCollapsed(true);
-    setSelectedTaskIndex(null);
-    setExistingViewer(null);
-    reply(`Ready. Uploading for: ${order.AWB_NUMBER || order.REFERENCE}`);
-    setTimeout(() => {
-      const targetRef = pickupAnchorRef.current;
-      const contentRef = workContentRef.current;
-      if (targetRef && contentRef && typeof targetRef.measureLayout === 'function') {
-        targetRef.measureLayout(
-          contentRef,
-          (_x, y) => workPaneRef.current?.scrollTo?.({ y: Math.max(0, y - 10), animated: true }),
-          () => workPaneRef.current?.scrollTo?.({ y: Math.max(0, pickupYRef.current - 10), animated: true }),
-        );
-      } else if (pickupYRef.current > 0) {
-        workPaneRef.current?.scrollTo?.({ y: Math.max(0, pickupYRef.current - 10), animated: true });
-      }
-    }, 150);
+    showOverlay(`Opening ${order.AWB_NUMBER || order.REFERENCE}...`, 1500);
+    requestAnimationFrame(() => {
+      setSelectedOrder(order);
+      setDeletedUploadIds(new Set());
+      setMobileOrderListCollapsed(true);
+      setSelectedTaskIndex(null);
+      setExistingViewer(null);
+      reply(`Ready. Uploading for: ${order.AWB_NUMBER || order.REFERENCE}`);
+      setTimeout(() => {
+        const targetRef = pickupAnchorRef.current;
+        const contentRef = workContentRef.current;
+        if (targetRef && contentRef && typeof targetRef.measureLayout === 'function') {
+          targetRef.measureLayout(
+            contentRef,
+            (_x, y) => workPaneRef.current?.scrollTo?.({ y: Math.max(0, y - 10), animated: true }),
+            () => workPaneRef.current?.scrollTo?.({ y: Math.max(0, pickupYRef.current - 10), animated: true }),
+          );
+        } else if (pickupYRef.current > 0) {
+          workPaneRef.current?.scrollTo?.({ y: Math.max(0, pickupYRef.current - 10), animated: true });
+        }
+      }, 150);
+    });
   };
 
   // ── Pickup-row inputs (web input elements per row) ────────────────────────

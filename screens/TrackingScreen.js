@@ -11,6 +11,7 @@ import Dropdown from '../components/Dropdown';
 import GradientText from '../components/GradientText';
 import PageHeader from '../components/PageHeader';
 import Icon from '../components/icons';
+import { useLoadingOverlay } from '../components/LoadingOverlay';
 
 const CUSTOM_CARRIERS = [
   { value: 'jetline',    label: 'Jetline'         },
@@ -48,6 +49,17 @@ function TrackingScreen({ token, apiBase, orders, shipmentsMap, onBackHome = nul
   const [carrier, setCarrier] = useState('');
   const [subCarrier, setSubCarrier] = useState('');
   const [loading, setLoading] = useState(false);
+  const { showOverlay, hideOverlay } = useLoadingOverlay();
+
+  useEffect(() => {
+    if (loading) {
+      showOverlay('Fetching tracking...', 15000);
+    } else {
+      const raf = requestAnimationFrame(() => hideOverlay());
+      return () => cancelAnimationFrame(raf);
+    }
+    return undefined;
+  }, [loading, showOverlay, hideOverlay]);
   const [trackResult, setTrackResult] = useState(null);
   const [pincodeResult, setPincodeResult] = useState(null);
   const [error, setError] = useState('');

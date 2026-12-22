@@ -14,6 +14,7 @@ import PageHeader from '../components/PageHeader';
 import { accentSparkle } from '../components/Tile';
 import Icon, { GradientGlyph } from '../components/icons';
 import { useToast } from '../components/Toast';
+import { useLoadingOverlay } from '../components/LoadingOverlay';
 
 // ── Ledger modules (one JS component per web tile) ──────────────────────────
 import VAULT_TILES from './vault';
@@ -127,6 +128,23 @@ function VaultScreen({ token = '', apiBase = '', user = {}, onEditOrder = null, 
   const [datasets, setDatasets] = useState({});
   const [tileCounts, setTileCounts] = useState({ counts: {}, summary: null });
   const [loading, setLoading] = useState(false);
+  const { showOverlay, hideOverlay } = useLoadingOverlay();
+
+  useEffect(() => {
+    if (loading) {
+      showOverlay(`Loading ${TILE_BY_ID[selectedTile]?.label || 'Ledger'}...`, 15000);
+    } else {
+      const raf = requestAnimationFrame(() => hideOverlay());
+      return () => cancelAnimationFrame(raf);
+    }
+    return undefined;
+  }, [loading, selectedTile, showOverlay, hideOverlay]);
+
+  useEffect(() => {
+    if (loading) return undefined;
+    const raf = requestAnimationFrame(() => hideOverlay());
+    return () => cancelAnimationFrame(raf);
+  }, [currentView, selectedTile, selected, loading, hideOverlay]);
   const [loadError, setLoadError] = useState('');
   const [refreshing, setRefreshing] = useState(false);
   const [query, setQuery] = useState('');
@@ -1294,18 +1312,25 @@ function VaultScreen({ token = '', apiBase = '', user = {}, onEditOrder = null, 
 
   const openTile = (tileId) => {
     if (!canTile(role, tileId)) return;
-    setSelectedTile(tileId);
-    setSelected(tileId === 'summary' ? { id: 'summary' } : null);
-    setQuery('');
-    setCurrentView('list');
-    loadTileData(tileId);
+    const label = TILE_BY_ID[tileId]?.label || 'Ledger';
+    showOverlay(`Loading ${label}...`, 15000);
+    requestAnimationFrame(() => {
+      setSelectedTile(tileId);
+      setSelected(tileId === 'summary' ? { id: 'summary' } : null);
+      setQuery('');
+      setCurrentView('list');
+      loadTileData(tileId);
+    });
   };
 
   const backToTiles = () => {
-    setSelectedTile(null);
-    setSelected(null);
-    setQuery('');
-    setCurrentView('tiles');
+    showOverlay('Loading Ledger tiles...', 1500);
+    requestAnimationFrame(() => {
+      setSelectedTile(null);
+      setSelected(null);
+      setQuery('');
+      setCurrentView('tiles');
+    });
   };
 
   useEffect(() => {
@@ -1328,7 +1353,7 @@ function VaultScreen({ token = '', apiBase = '', user = {}, onEditOrder = null, 
     if (!TileMod?.Row) return null;
     return (
       <TileMod.Row
-        key={`${selectedTile}-${row.id ?? selected.CODE ?? row.key ?? index}`}
+        key={`${selectedTile}-${row?.id ?? row?.CODE ?? row?.key ?? row?.financial_year ?? index}`}
         item={row}
         tileId={selectedTile}
         summary={summary}

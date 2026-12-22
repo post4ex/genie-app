@@ -20,6 +20,7 @@ import Dropdown from './Dropdown';
 import GradientText from './GradientText';
 import Icon, { GradientGlyph } from './icons';
 import { useToast } from './Toast';
+import LoadingOverlay from './LoadingOverlay';
 import { fmtDate } from '../utils/formatIST';
 import { INTL_SHIPMENT_TYPES, INTL_DOC_TYPES, intlShipmentTypeId } from '../utils/intl-order';
 
@@ -260,6 +261,7 @@ export default function AssignGlobalModal({
               </View>
             </View>
 
+            <View style={{ flex: 1, position: 'relative' }}>
             <ScrollView
               style={styles.body}
               contentContainerStyle={styles.bodyContent}
@@ -474,6 +476,8 @@ export default function AssignGlobalModal({
                 </View>
               ) : null}
             </ScrollView>
+            <LoadingOverlay visible={loading} text="Saving international leg..." />
+            </View>
 
             {/* Footer — Preview Payload + Post/Save Intl AWB */}
             <View style={styles.footer}>

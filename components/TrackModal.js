@@ -22,6 +22,7 @@ import Button from './Button';
 import GradientText from './GradientText';
 import SegmentedToggle from './SegmentedToggle';
 import { GradientGlyph } from './icons';
+import LoadingOverlay from './LoadingOverlay';
 
 const MODE_GRAD = ['#9C2007', '#f59e0b'];   // brand maroon → amber
 
@@ -328,6 +329,7 @@ export default function TrackModal({ visible, onClose, token, apiBase, orders = 
               </TouchableOpacity>
             </View>
 
+            <View style={{ flex: 1, position: 'relative' }}>
             <ScrollView
               style={styles.body}
               keyboardShouldPersistTaps="handled"
@@ -460,6 +462,8 @@ export default function TrackModal({ visible, onClose, token, apiBase, orders = 
               {/* Pincode result */}
               {pincodeResult && <PincodeResult data={pincodeResult} />}
             </ScrollView>
+            <LoadingOverlay visible={loading} text={isPincode ? 'Checking pincode...' : 'Fetching tracking...'} />
+            </View>
           </View>
         </KeyboardAvoidingView>
       </View>

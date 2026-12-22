@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef, useCallback, startTransition } from 'react';
+import React, { useState, useEffect, useRef, useCallback, useMemo, startTransition } from 'react';
 import { StatusBar } from 'expo-status-bar';
 import { StyleSheet, View, Text, TouchableOpacity, ActivityIndicator, Alert, AppState, Modal, BackHandler } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
@@ -40,6 +40,7 @@ import {
   presentNativeNotification,
   registerPushTokenWithServer,
   setupPushWakeListener,
+  setupNotificationTapListener,
   startNativeLiveSync,
   stopNativeLiveSync,
   updateNativeSyncStamp,
@@ -50,6 +51,7 @@ import { registerBackgroundSync, unregisterBackgroundSync } from './core/backgro
 import Header from './components/Header';
 import BottomMenuSheet from './components/BottomMenuSheet';
 import { ToastProvider, useToast } from './components/Toast';
+import LoadingOverlay, { LoadingOverlayProvider } from './components/LoadingOverlay';
 
 import LoginScreen from './screens/LoginScreen';
 import DashboardScreen from './screens/DashboardScreen';
@@ -74,27 +76,133 @@ function MainApp() {
   const [user, setUser] = useState(null);
   const [token, setToken] = useState('');
   const [activeTab, _setActiveTab] = useState('dashboard'); // 'dashboard' | 'orders' | 'book' | 'track' | 'pincode' | 'zipfinder' | 'complaint' | 'uploader' | 'vault' | 'status' | 'scan' | 'admin' | 'menu'
+  const activeTabRef = useRef('dashboard');
+  useEffect(() => { activeTabRef.current = activeTab; }, [activeTab]);
   const [visitedTabs, setVisitedTabs] = useState(() => new Set(['dashboard']));
 
-  const setActiveTab = useCallback((tab) => {
-    setVisitedTabs((prev) => {
-      if (prev.has(tab)) return prev;
-      const next = new Set(prev);
-      next.add(tab);
-      return next;
-    });
-    _setActiveTab(tab);
-  }, []);
+  const TAB_LOAD_LABELS = useMemo(() => ({
+    dashboard: 'Loading Dashboard...',
+    orders: 'Loading Shipments...',
+    book: 'Loading Booking...',
+    track: 'Loading Tracking...',
+    pincode: 'Loading Pincode...',
+    zipfinder: 'Loading Zip Finder...',
+    complaint: 'Loading Complaints...',
+    uploader: 'Loading Uploader...',
+    vault: 'Loading Vault...',
+    status: 'Loading Status Update...',
+    scan: 'Loading Scanner...',
+    admin: 'Loading Admin...',
+    menu: 'Loading Menu...',
+  }), []);
+
   const [ordersNavigation, setOrdersNavigation] = useState(null);
+  const [navLoadingOverlay, setNavLoadingOverlay] = useState(false);
+  const [navLoadingText, setNavLoadingText] = useState('Opening shipment...');
+  const navOverlayTimerRef = useRef(null);
+  const ordersNavPendingRef = useRef(false);
+
+  const showNavLoadingOverlay = useCallback((label = 'Loading...', timeoutMs = 2000) => {
+    setNavLoadingText(label);
+    setNavLoadingOverlay(true);
+    if (navOverlayTimerRef.current) clearTimeout(navOverlayTimerRef.current);
+    navOverlayTimerRef.current = setTimeout(() => {
+      ordersNavPendingRef.current = false;
+      setNavLoadingOverlay(false);
+    }, timeoutMs);
+  }, []);
+
+  const hideNavLoadingOverlay = useCallback(() => {
+    ordersNavPendingRef.current = false;
+    if (navOverlayTimerRef.current) {
+      clearTimeout(navOverlayTimerRef.current);
+      navOverlayTimerRef.current = null;
+    }
+    setNavLoadingOverlay(false);
+  }, []);
+
+  const setActiveTab = useCallback((tab) => {
+    if (tab && tab !== activeTabRef.current) {
+      showNavLoadingOverlay(TAB_LOAD_LABELS[tab] || 'Loading...', 2000);
+    }
+    requestAnimationFrame(() => {
+      setVisitedTabs((prev) => {
+        if (prev.has(tab)) return prev;
+        const next = new Set(prev);
+        next.add(tab);
+        return next;
+      });
+      _setActiveTab(tab);
+    });
+  }, [showNavLoadingOverlay, TAB_LOAD_LABELS]);
+
+  useEffect(() => {
+    if (ordersNavPendingRef.current) return undefined;
+    const raf = requestAnimationFrame(() => {
+      hideNavLoadingOverlay();
+    });
+    return () => cancelAnimationFrame(raf);
+  }, [activeTab, hideNavLoadingOverlay]);
 
   const [orders, setOrders] = useState([]);
+  const ordersRef = useRef([]);
+  useEffect(() => { ordersRef.current = orders; }, [orders]);
+  const pendingNotifTapRef = useRef(null);
   const [refreshing, setRefreshing] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
 
   const openOrdersFromDashboard = useCallback((request) => {
+    ordersNavPendingRef.current = true;
+    showNavLoadingOverlay(request?.type === 'tile' ? 'Loading Shipments...' : 'Opening shipment...', 6000);
     setOrdersNavigation({ ...request, requestId: Date.now() });
     setActiveTab('orders');
-  }, [setActiveTab]);
+  }, [setActiveTab, showNavLoadingOverlay]);
+
+  const resolveOrderFromNotifTap = useCallback((tap, list) => {
+    if (!tap || !Array.isArray(list) || list.length === 0) return null;
+    const ref = String(tap.reference || '').trim();
+    const awb = String(tap.awb || '').trim();
+    if (ref) {
+      const byRef = list.find((o) => String(o?.REFERENCE || '').trim() === ref);
+      if (byRef) return byRef;
+    }
+    if (awb) {
+      const byAwb = list.find((o) => String(o?.AWB_NUMBER || '').trim() === awb);
+      if (byAwb) return byAwb;
+    }
+    const body = String(tap.body || '').trim();
+    if (body) {
+      // Match AWB or REFERENCE tokens in notification body (e.g. "93003396782 · Name · City: ...")
+      const matched = list.find((o) => {
+        const oRef = String(o?.REFERENCE || '').trim();
+        const oAwb = String(o?.AWB_NUMBER || '').trim();
+        return (oAwb && body.includes(oAwb)) || (oRef && body.includes(oRef));
+      });
+      if (matched) return matched;
+    }
+    return null;
+  }, []);
+
+  useEffect(() => {
+    if (!token || !pendingNotifTapRef.current) return;
+    const tap = pendingNotifTapRef.current;
+    if (tap.tileId || /TAT Overdue shipment/i.test(String(tap.body || ''))) {
+      pendingNotifTapRef.current = null;
+      openOrdersFromDashboard({ type: 'tile', tileId: tap.tileId || 'overduetat' });
+      return;
+    }
+    if (!orders.length) return;
+    const target = resolveOrderFromNotifTap(tap, orders);
+    if (target) {
+      pendingNotifTapRef.current = null;
+      openOrdersFromDashboard({
+        type: 'detail',
+        reference: target.REFERENCE,
+        awb: target.AWB_NUMBER,
+        focusSection: 'tracking',
+      });
+    }
+  }, [token, orders, resolveOrderFromNotifTap, openOrdersFromDashboard]);
 
   const handleOpenOrderTile = useCallback((tileId) => openOrdersFromDashboard({ type: 'tile', tileId }), [openOrdersFromDashboard]);
   const handleOpenOrder = useCallback((order) => openOrdersFromDashboard({ type: 'detail', reference: order?.REFERENCE }), [openOrdersFromDashboard]);
@@ -300,10 +408,37 @@ function MainApp() {
         runDeltaCatchup(tokenRef.current, sinceMs);
       }
     });
+    const cleanupTap = setupNotificationTapListener((tap) => {
+      const isTileTap = Boolean(tap.tileId || /TAT Overdue shipment/i.test(String(tap.body || '')));
+      ordersNavPendingRef.current = true;
+      showNavLoadingOverlay(isTileTap ? 'Loading Overdue TAT...' : 'Opening shipment...', 6000);
+      if (!tokenRef.current) {
+        pendingNotifTapRef.current = tap;
+        return;
+      }
+      if (isTileTap) {
+        pendingNotifTapRef.current = null;
+        openOrdersFromDashboard({ type: 'tile', tileId: tap.tileId || 'overduetat' });
+        return;
+      }
+      const target = resolveOrderFromNotifTap(tap, ordersRef.current);
+      if (target) {
+        pendingNotifTapRef.current = null;
+        openOrdersFromDashboard({
+          type: 'detail',
+          reference: target.REFERENCE,
+          awb: target.AWB_NUMBER,
+          focusSection: 'tracking',
+        });
+      } else {
+        pendingNotifTapRef.current = tap;
+      }
+    });
     return () => {
       if (sseRef.current) sseRef.current.stop();
       if (reloadTimerRef.current) clearTimeout(reloadTimerRef.current);
       cleanupWake();
+      cleanupTap();
     };
   }, []);
 
@@ -1280,9 +1415,9 @@ function MainApp() {
   if (!user) {
     if (sessionRestoring) {
       return (
-        <View style={[styles.webBody, { justifyContent: 'center', alignItems: 'center', backgroundColor: '#0f172a' }]}>
-          <StatusBar style="light" />
-          <ActivityIndicator size="large" color="#38bdf8" />
+        <View style={{ flex: 1, position: 'relative', backgroundColor: '#ffffff' }}>
+          <StatusBar style="dark" />
+          <LoadingOverlay visible text="Loading Genie..." />
         </View>
       );
     }
@@ -1340,6 +1475,10 @@ function MainApp() {
       {otpGate.gate}
 
       <View style={styles.mainContent}>
+        <LoadingOverlayProvider
+          forceVisible={sessionRestoring || navLoadingOverlay}
+          forceText={sessionRestoring ? 'Loading Genie...' : navLoadingText}
+        >
         {visitedTabs.has('dashboard') && (
           <View style={activeTab === 'dashboard' ? styles.screenContainer : styles.screenContainerHidden}>
             <DashboardScreen
@@ -1381,6 +1520,7 @@ function MainApp() {
               onOpenUploader={openOrdersUploader}
               role={user?.ROLE || 'STAFF'}
               navigationRequest={ordersNavigation}
+              onNavigationComplete={hideNavLoadingOverlay}
               onBackHome={handleBackToDashboard}
               isActive={activeTab === 'orders'}
             />
@@ -1526,6 +1666,7 @@ function MainApp() {
             />
           </View>
         )}
+        </LoadingOverlayProvider>
       </View>
 
       {/* Bottom Navigation Bar */}
