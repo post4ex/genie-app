@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useRef, useCallback, useMemo, startTransition } from 'react';
 import { StatusBar } from 'expo-status-bar';
-import { StyleSheet, View, Text, TouchableOpacity, ActivityIndicator, Alert, AppState, Modal, BackHandler } from 'react-native';
+import { StyleSheet, View, Text, TouchableOpacity, ActivityIndicator, Alert, AppState, Modal, BackHandler, Platform } from 'react-native';
+import * as Updates from 'expo-updates';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import {
   useFonts,
@@ -120,6 +121,58 @@ function MainApp() {
     }
     setNavLoadingOverlay(false);
   }, []);
+
+  // ── Idle OTA Update Check (startup settle + foreground resume >= 15m) ──
+  const otaPromptedRef = useRef(false);
+  const lastOtaCheckRef = useRef(0);
+
+  const checkOtaWhenIdle = useCallback(async () => {
+    if (Platform.OS === 'web' || !Updates?.isEnabled) return;
+    if (otaPromptedRef.current) return;
+    const now = Date.now();
+    if (now - lastOtaCheckRef.current < 15 * 60 * 1000) return;
+    lastOtaCheckRef.current = now;
+    try {
+      const update = await Updates.checkForUpdateAsync();
+      if (update?.isAvailable && !otaPromptedRef.current) {
+        otaPromptedRef.current = true;
+        Alert.alert(
+          '🚀 Update Available',
+          'A new Genie update is available. Update and restart app now?',
+          [
+            { text: 'Later', style: 'cancel' },
+            {
+              text: 'Update & Restart',
+              onPress: async () => {
+                try {
+                  showNavLoadingOverlay('Updating Genie...', 30000);
+                  await Updates.fetchUpdateAsync();
+                  await Updates.reloadAsync();
+                } catch (e) {
+                  hideNavLoadingOverlay();
+                  Alert.alert('Update Failed', e?.message || 'Could not download update.');
+                }
+              },
+            },
+          ]
+        );
+      }
+    } catch (_) {}
+  }, [showNavLoadingOverlay, hideNavLoadingOverlay]);
+
+  useEffect(() => {
+    if (sessionRestoring || !user) return undefined;
+    const timer = setTimeout(() => {
+      checkOtaWhenIdle();
+    }, 4500);
+    const sub = AppState.addEventListener('change', (nextState) => {
+      if (nextState === 'active') checkOtaWhenIdle();
+    });
+    return () => {
+      clearTimeout(timer);
+      sub?.remove?.();
+    };
+  }, [sessionRestoring, user, checkOtaWhenIdle]);
 
   const setActiveTab = useCallback((tab) => {
     if (tab && tab !== activeTabRef.current) {
