@@ -263,7 +263,11 @@ export function Detail({
           <View style={{ flex: 1 }}>
             <Text style={styles.cardTitle}>Running Ledger Statement ({entries.length})</Text>
             <Text style={styles.profileSub}>
-              {startDate || endDate ? `${startDate || 'Start'} → ${endDate || 'Present'}` : 'All Time'}
+              {(startDate || endDate)
+                ? `${startDate || 'Start'} → ${endDate || 'Present'}`
+                : (statement?.start_date || statement?.end_date)
+                  ? `${statement.start_date || 'Start'} → ${statement.end_date || 'Present'} (Current FY)`
+                  : 'Current FY'}
             </Text>
           </View>
           <View style={{ flexDirection: 'row', gap: 6, alignItems: 'center' }}>
@@ -283,8 +287,22 @@ export function Detail({
         </View>
         {loading ? (
           <ActivityIndicator size="small" color="#10b981" style={{ marginVertical: 14 }} />
-        ) : entries.length > 0 ? (
-          entries.map((e, idx) => {
+        ) : (entries.length > 0 || openingBal !== 0) ? (
+          <>
+            <View style={[styles.txRow, { backgroundColor: '#f8fafc', paddingHorizontal: 8, borderRadius: 8 }]}>
+              <View style={{ flex: 1 }}>
+                <Text style={styles.txNo}>OPENING BALANCE B/F</Text>
+                <Text style={styles.txNarration}>
+                  {statement?.start_date ? `Carried forward before ${statement.start_date}` : 'Opening balance'}
+                </Text>
+              </View>
+              <View style={{ alignItems: 'flex-end' }}>
+                <Text style={[styles.txAmount, { color: openingBal > 0 ? '#dc2626' : openingBal < 0 ? '#16a34a' : '#0f172a' }]}>
+                  {balText(openingBal)}
+                </Text>
+              </View>
+            </View>
+            {entries.map((e, idx) => {
             const dr = Number(e.debit || 0);
             const cr = Number(e.credit || 0);
             const isCr = cr > 0 && dr === 0;
@@ -305,7 +323,8 @@ export function Detail({
                 </View>
               </View>
             );
-          })
+          })}
+          </>
         ) : (
           <Text style={styles.hintText}>No statement postings found for this period.</Text>
         )}

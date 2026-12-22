@@ -17,6 +17,7 @@ import { shareViewAsImage } from '../utils/capture';
 import UpdateStatusModal from '../components/UpdateStatusModal';
 import AssignCarrierModal from '../components/AssignCarrierModal';
 import ShipmentsReportModal from '../components/ShipmentsReportModal';
+import ShipmentsAnalyticsModal from '../components/ShipmentsAnalyticsModal';
 import SearchBar from '../components/SearchBar';
 import FilterBar from '../components/FilterBar';
 import FilterModal from '../components/FilterModal';
@@ -60,6 +61,7 @@ const TILES = [
   { id: 'delivered',     label: 'Delivered',        icon: 'check-circle',          grad: ['#16a34a', '#22c55e'], bg: '#f0fdf4', border: '#86efac' },
   { id: 'intransit',     label: 'In Transit',       icon: 'truck-delivery',        grad: ['#ea580c', '#f59e0b'], bg: '#fffbeb', border: '#fde68a' },
   { id: 'reports',       label: 'Reports',          icon: 'chart-bar',             grad: ['#6366f1', '#8b5cf6'], bg: '#f5f3ff', border: '#ddd6fe' },
+  { id: 'analytics',     label: 'Analytics',        icon: 'chart-line',            grad: ['#0ea5e9', '#6366f1'], bg: '#eff6ff', border: '#c7d2fe' },
 ];
 
 const STATE_CONFIG = {
@@ -229,6 +231,8 @@ function OrdersScreen({
   // Web parity: Reports tile opens the tile-specific report sheet
   const [reportVisible, setReportVisible] = useState(false);
   const [reportTile, setReportTile] = useState('all');
+  const [analyticsVisible, setAnalyticsVisible] = useState(false);
+  const [analyticsTile, setAnalyticsTile] = useState('all');
 
   // Web parity (_applyRoleVisibility / canDelete / buy cost): role levels.
   const roleLevel = ROLE_LEVELS[String(role || '').toUpperCase()] || 0;
@@ -320,6 +324,10 @@ function OrdersScreen({
   useEffect(() => {
     if (!isActive || (Platform.OS === 'android' && !BackHandler?.addEventListener)) return undefined;
     const handleBack = () => {
+      if (analyticsVisible) {
+        setAnalyticsVisible(false);
+        return true;
+      }
       if (reportVisible) {
         setReportVisible(false);
         return true;
@@ -373,7 +381,7 @@ function OrdersScreen({
     return () => sub.remove();
   }, [
     isActive, currentView, filterModalVisible, updateStatusTargetOrder, assignTargetOrder,
-    uploadVisible, chargesOrder, reportVisible, podImageUrl, onBackHome
+    uploadVisible, chargesOrder, reportVisible, analyticsVisible, podImageUrl, onBackHome
   ]);
 
   // Web parity — state comes from the SHIPMENTS sheet first (shipmentsDataMap),
@@ -1344,7 +1352,8 @@ function OrdersScreen({
           <View style={styles.tileGrid}>
             {TILES.map(tile => {
               const isReports = tile.id === 'reports';
-              const count = isReports ? null : (tileCounts[tile.id] ?? 0);
+              const isAnalytics = tile.id === 'analytics';
+              const count = (isReports || isAnalytics) ? null : (tileCounts[tile.id] ?? 0);
               const isSel = selectedTile === tile.id;
               return (
                 <TouchableOpacity
@@ -1353,8 +1362,13 @@ function OrdersScreen({
                   style={[styles.gridTile, { backgroundColor: tile.bg }, accentSparkle(tile.grad[0], isSel)]}
                   onPress={() => {
                     if (isReports) {
-                      setReportTile(selectedTile !== 'reports' ? selectedTile : 'all');
+                      setReportTile(selectedTile !== 'reports' && selectedTile !== 'analytics' ? selectedTile : 'all');
                       setReportVisible(true);
+                      return;
+                    }
+                    if (isAnalytics) {
+                      setAnalyticsTile(selectedTile !== 'reports' && selectedTile !== 'analytics' ? selectedTile : 'all');
+                      setAnalyticsVisible(true);
                       return;
                     }
                     handleSelectTile(tile.id);
@@ -1660,16 +1674,29 @@ function OrdersScreen({
             headerStyle={styles.listTrayHeader}
             style={styles.listTrayFill}
             right={
-              <Button
-                variant="secondary"
-                size="sm"
-                icon="chart-bar"
-                label="Reports"
-                onPress={() => {
-                  setReportTile(selectedTile || 'all');
-                  setReportVisible(true);
-                }}
-              />
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  icon="chart-bar"
+                  label="Reports"
+                  onPress={() => {
+                    setReportTile(selectedTile || 'all');
+                    setReportVisible(true);
+                  }}
+                />
+                <Button
+                  variant="tint"
+                  size="sm"
+                  iconOnly
+                  icon="chart-line"
+                  accessibilityLabel="Analytics"
+                  onPress={() => {
+                    setAnalyticsTile(selectedTile || 'all');
+                    setAnalyticsVisible(true);
+                  }}
+                />
+              </View>
             }
           >
             <FlatList
@@ -2129,6 +2156,31 @@ return (
         canSeeCost={isManagerPlus}
         token={token}
         apiBase={apiBase}
+      />
+    ) : null}
+
+    {analyticsVisible ? (
+      <ShipmentsAnalyticsModal
+        visible={analyticsVisible}
+        onClose={() => setAnalyticsVisible(false)}
+        initialTile={analyticsTile}
+        orders={orders}
+        b2b2cMap={b2b2cMap}
+        uploadsMap={uploadsMap}
+        shipmentsMap={shipmentsMap}
+        branchesMap={branchesMap}
+        carriersMap={carriersMap}
+        modesMap={modesMap}
+        isStaffPlus={isStaffPlus}
+        onOpenTile={(tileId) => {
+          setAnalyticsVisible(false);
+          handleSelectTile(tileId);
+        }}
+        onOpenReport={(tileId) => {
+          setAnalyticsVisible(false);
+          setReportTile(tileId || selectedTile || 'all');
+          setReportVisible(true);
+        }}
       />
     ) : null}
 
