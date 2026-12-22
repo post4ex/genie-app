@@ -2,7 +2,7 @@
   "expo": {
     "name": "Genie",
     "slug": "genie",
-    "version": "1.2.116",
+    "version": "1.2.117",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "dark",
@@ -21,7 +21,7 @@
       },
       "package": "com.post4ex.geniereact",
       "googleServicesFile": "./google-services.json",
-      "versionCode": 136,
+      "versionCode": 137,
       "permissions": [
         "android.permission.POST_NOTIFICATIONS"
       ],
