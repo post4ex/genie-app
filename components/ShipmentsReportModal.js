@@ -342,7 +342,8 @@ export default function ShipmentsReportModal({
           : del ? 'delivered'
           : (state === 'booked' || state === 'outfordelivery' || state === 'exception') ? state
           : 'intransit';
-        if (!statusFilters.includes(bucket)) continue;
+        const matchesUndelivered = statusFilters.includes('undelivered') && !del;
+        if (!matchesUndelivered && !statusFilters.includes(bucket)) continue;
       }
       const weight = parseFloat(o.WEIGHT || 0);
       const value = parseFloat(o.VALUE || 0);
@@ -850,6 +851,7 @@ export default function ShipmentsReportModal({
                   { key: 'outfordelivery', label: 'OFD' },
                   { key: 'exception', label: 'Exception' },
                   { key: 'delivered', label: 'Delivered' },
+                  { key: 'undelivered', label: 'Undelivered' },
                 ].map((st) => {
                   const checked = statusFilters.includes(st.key);
                   return (
