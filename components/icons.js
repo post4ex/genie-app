@@ -42,6 +42,7 @@ export const ICONS = {
   scans: 'box-open',
   reports: 'chart-pie',
   status: 'clipboard-check',
+  'truck-check': 'truck-fast',
   scan: 'barcode',
 
   // Public/content pages (web main.html parity)
