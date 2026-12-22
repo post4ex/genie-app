@@ -53,7 +53,6 @@ const TILES = [
   { id: 'topay',         label: 'To Pay',           icon: 'cash',                  grad: ['#f59e0b', '#ea580c'], bg: '#fffbeb', border: '#fde68a' },
   { id: 'cod',           label: 'COD',              icon: 'credit-card',           grad: ['#8b5cf6', '#6d28d9'], bg: '#f5f3ff', border: '#ddd6fe' },
   { id: 'ofd',           label: 'Out for Delivery', icon: 'truck-fast',            grad: ['#3b82f6', '#06b6d4'], bg: '#eff6ff', border: '#bfdbfe' },
-  { id: 'new-bookings',  label: 'New Bookings',     icon: 'calendar-month',        grad: ['#ca8a04', '#f59e0b'], bg: '#fefce8', border: '#fde047' },
   { id: 'tat',           label: 'TAT Due',          icon: 'timer-outline',         grad: ['#ef4444', '#dc2626'], bg: '#fef2f2', border: '#fca5a5' },
   { id: 'heavy',         label: 'Heavy (>25 kg)',   icon: 'weight-lifter',         grad: ['#059669', '#10b981'], bg: '#ecfdf5', border: '#a7f3d0' },
   { id: 'highvalue',     label: 'High Value (>1L)', icon: 'diamond-stone',         grad: ['#1d4ed8', '#3b82f6'], bg: '#eff6ff', border: '#93c5fd' },
@@ -104,14 +103,6 @@ const _isOverdueTat = (o, state) => {
   if (!(dueMs < today.getTime() && dueMs >= monthAgo.getTime())) return false;
   if (isDeliveredState(state)) return false;
   return true;
-};
-
-const _isNewBooking = (o) => {
-  // New Bookings = no carrier/awb AND order date within 24 hours
-  if (o?.CARRIER && o?.AWB_NUMBER) return false;
-  if (!o?.ORDER_DATE) return false;
-  const msSince = Date.now() - _orderMs(o);
-  return msSince >= 0 && msSince <= 86400000;
 };
 
 // Shipment state values arrive from different carriers with spaces, hyphens, or
@@ -559,7 +550,7 @@ function OrdersScreen({
     filterStartDate, filterEndDate, searchQuery, b2b2cMap, shipmentsMap]);
 
   const tileCounts = useMemo(() => {
-    const counts = { all: tileBaseOrders.length, topay: 0, cod: 0, tat: 0, overduetat: 0, heavy: 0, highvalue: 0, exceptions: 0, ofd: 0, 'pending-pod': 0, 'new-bookings': 0, fov: 0, delivered: 0, intransit: 0, 'assign-carrier': 0 };
+    const counts = { all: tileBaseOrders.length, topay: 0, cod: 0, tat: 0, overduetat: 0, heavy: 0, highvalue: 0, exceptions: 0, ofd: 0, 'pending-pod': 0, fov: 0, delivered: 0, intransit: 0, 'assign-carrier': 0 };
 
     tileBaseOrders.forEach(o => {
       const state = getOrderState(o);
@@ -578,7 +569,6 @@ function OrdersScreen({
       if (state === 'outfordelivery') counts.ofd++;
       if (isDelivered) counts.delivered++;
       if (state === 'intransit') counts.intransit++;
-      if (_isNewBooking(o)) counts['new-bookings']++;
       if (o.FOV === 'Yes' && !isDelivered) counts.fov++;
       if (isDelivered && !hasPodUpload(o.REFERENCE)) counts['pending-pod']++;
     });
@@ -686,7 +676,6 @@ function OrdersScreen({
       if (selectedTile === 'pending-pod' && (!isDelivered || hasPodUpload(o.REFERENCE))) return false;
       if (selectedTile === 'intransit' && state !== 'intransit') return false;
       if (selectedTile === 'fov' && (o.FOV !== 'Yes' || isDelivered)) return false;
-      if (selectedTile === 'new-bookings' && !_isNewBooking(o)) return false;
       if (selectedTile === 'tat') {
         if (!_isTatDue(o)) return false;
         if (tatQuickFilter) {
@@ -2273,7 +2262,7 @@ const styles = StyleSheet.create({
 
   // Stage 1: Tiles Grid View
   tileGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 10, paddingBottom: 20 },
-  gridTile: { width: '48%', borderRadius: 16, borderWidth: 1.5, padding: 14, alignItems: 'center', justifyContent: 'center', gap: 6 },
+  gridTile: { width: '48%', minHeight: 116, borderRadius: 16, borderWidth: 1.5, padding: 14, alignItems: 'center', justifyContent: 'center', gap: 6 },
   gridTileCount: { fontSize: 20, fontWeight: '900', letterSpacing: -0.5 },
   gridTileLabel: { fontSize: 10, fontWeight: '800', textTransform: 'uppercase', marginTop: 2, color: '#475569', textAlign: 'center', letterSpacing: 0.5 },
 

@@ -1145,7 +1145,7 @@ function MainApp() {
     setNotifications([]);
     setUnreadCount(0);
     setNotifModalVisible(false);
-    closeBookUploader();
+    setUploaderLaunch(null);
     setSyncStatus('idle');
     await removeSession();
   };
