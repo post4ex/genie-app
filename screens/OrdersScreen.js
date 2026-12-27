@@ -18,6 +18,7 @@ import { useToast } from '../components/Toast';
 import { shareViewAsImage } from '../utils/capture';
 import UpdateStatusModal from '../components/UpdateStatusModal';
 import AssignCarrierModal from '../components/AssignCarrierModal';
+import TraceModal from '../components/TraceModal';
 import ShipmentsReportModal from '../components/ShipmentsReportModal';
 import ShipmentsAnalyticsModal from '../components/ShipmentsAnalyticsModal';
 import SearchBar from '../components/SearchBar';
@@ -194,6 +195,7 @@ function OrdersScreen({
   const [assignMessage, setAssignMessage] = useState('');
   const [assignFormDirty, setAssignFormDirty] = useState(false);
   const [assignTab, setAssignTab] = useState('manual');
+  const [traceTargetRef, setTraceTargetRef] = useState(null);
   const { width: screenWidth } = useWindowDimensions();
 
   // Tracking API State
@@ -1834,6 +1836,23 @@ function OrdersScreen({
                 onCharges={isStaffPlus ? () => setChargesOrder(o) : null}
                 onAssignCarrier={isStaffPlus ? () => setAssignTargetOrder(o) : null}
               />
+              <TouchableOpacity
+                onPress={() => setTraceTargetRef(String(o.REFERENCE))}
+                style={{
+                  alignSelf: 'flex-start',
+                  marginBottom: 8,
+                  paddingHorizontal: 10,
+                  paddingVertical: 5,
+                  borderRadius: 8,
+                  borderWidth: 1,
+                  borderColor: shipmentsMap[o.REFERENCE]?.ON_TRACE ? '#a7f3d0' : '#cbd5e1',
+                  backgroundColor: shipmentsMap[o.REFERENCE]?.ON_TRACE ? '#ecfdf5' : '#f8fafc',
+                }}
+              >
+                <Text style={{ fontSize: 11, fontWeight: '700', color: shipmentsMap[o.REFERENCE]?.ON_TRACE ? '#047857' : '#334155' }}>
+                  {shipmentsMap[o.REFERENCE]?.ON_TRACE ? '🔔 On Trace (Manage)' : '🔔 Trace Shipment'}
+                </Text>
+              </TouchableOpacity>
 
               {/* ── CARD 3+4: Consignor & Consignee (centralized PartiesPane) ── */}
               <PartiesPane
@@ -1964,6 +1983,18 @@ return (
       />
     ) : null}
     {otpGate.gate}
+
+    {/* ── Trace Subscription modal ── */}
+    {traceTargetRef ? (
+      <TraceModal
+        visible={Boolean(traceTargetRef)}
+        reference={traceTargetRef}
+        apiBase={apiBase}
+        token={token}
+        onClose={() => setTraceTargetRef(null)}
+        onChanged={() => onRefresh?.()}
+      />
+    ) : null}
 
     {/* ── Assign Carrier modal (web #assignCarrierOrderBtn) ── */}
     {assignTargetOrder !== null ? (
