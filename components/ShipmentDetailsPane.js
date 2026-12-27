@@ -88,10 +88,13 @@ export default function ShipmentDetailsPane({
   onDelete,
   onCharges,
   onAssignCarrier,
+  onTrace,
+  isOnTrace = false,
 }) {
   const actions = [
     ...(onCharges ? [{ icon: 'info', label: 'Charges Breakdown', onPress: onCharges }] : []),
     ...(onAssignCarrier ? [{ icon: 'truck', label: 'Assign Carrier', onPress: onAssignCarrier }] : []),
+    ...(onTrace ? [{ icon: 'bell', label: isOnTrace ? 'On Trace (Manage)' : 'Trace Shipment', onPress: onTrace }] : []),
     { icon: 'checkCircle', label: 'Update Status', onPress: onUpdateStatus },
     ...(canEdit ? [{ icon: 'edit', label: 'Edit', onPress: onEdit }] : []),
     { icon: 'copy', label: 'Copy', onPress: onCopy },

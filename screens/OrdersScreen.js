@@ -1835,24 +1835,13 @@ function OrdersScreen({
                 onDelete={() => deleteOrder(o)}
                 onCharges={isStaffPlus ? () => setChargesOrder(o) : null}
                 onAssignCarrier={isStaffPlus ? () => setAssignTargetOrder(o) : null}
+                isOnTrace={!!shipmentsMap[o.REFERENCE]?.ON_TRACE}
+                onTrace={
+                  String(shipmentsMap[o.REFERENCE]?.STATE || shipmentsMap[o.REFERENCE]?.state || '').trim().toLowerCase() === 'delivered'
+                    ? null
+                    : () => setTraceTargetRef(String(o.REFERENCE))
+                }
               />
-              <TouchableOpacity
-                onPress={() => setTraceTargetRef(String(o.REFERENCE))}
-                style={{
-                  alignSelf: 'flex-start',
-                  marginBottom: 8,
-                  paddingHorizontal: 10,
-                  paddingVertical: 5,
-                  borderRadius: 8,
-                  borderWidth: 1,
-                  borderColor: shipmentsMap[o.REFERENCE]?.ON_TRACE ? '#a7f3d0' : '#cbd5e1',
-                  backgroundColor: shipmentsMap[o.REFERENCE]?.ON_TRACE ? '#ecfdf5' : '#f8fafc',
-                }}
-              >
-                <Text style={{ fontSize: 11, fontWeight: '700', color: shipmentsMap[o.REFERENCE]?.ON_TRACE ? '#047857' : '#334155' }}>
-                  {shipmentsMap[o.REFERENCE]?.ON_TRACE ? '🔔 On Trace (Manage)' : '🔔 Trace Shipment'}
-                </Text>
-              </TouchableOpacity>
 
               {/* ── CARD 3+4: Consignor & Consignee (centralized PartiesPane) ── */}
               <PartiesPane
