@@ -16,6 +16,8 @@ import GradientText from './GradientText';
 import Icon, { GradientGlyph } from './icons';
 import { useToast } from './Toast';
 import LoadingOverlay from './LoadingOverlay';
+import AggregatorSyncPanel, { isAutoSyncCarrier } from './AggregatorSyncPanel';
+import AggregatorCalcPanel from './AggregatorCalcPanel';
 import { fmtDate } from '../utils/formatIST';
 
 const BRAND = ['#9C2007', '#f59e0b'];
@@ -52,6 +54,7 @@ export default function AssignCarrierModal({
   apiBase,
   b2b2cMap = {},
   carriersMap = {},
+  isManagerPlus = false,
   onSuccess
 }) {
   const insets = useSafeAreaInsets();
@@ -70,6 +73,7 @@ export default function AssignCarrierModal({
   }, [response]);
   const [fieldErrors, setFieldErrors] = useState({ carrier: '', awb: '' });
   const [notifyOpts, setNotifyOpts] = useState(DEFAULT_NOTIFY);
+  const [activeTab, setActiveTab] = useState('manual');
 
   const carrierOptions = useMemo(() => {
     if (carriersMap && Object.keys(carriersMap).length > 0) {
@@ -105,6 +109,7 @@ export default function AssignCarrierModal({
       setFieldErrors({ carrier: '', awb: '' });
       setNotifyOpts(DEFAULT_NOTIFY);
       setDatePickerTarget(null);
+      setActiveTab('manual');
     }
   }, [visible, order]);
 
@@ -119,6 +124,10 @@ export default function AssignCarrierModal({
   };
 
   const handleSubmit = async () => {
+    if (isManagerPlus && !awb.trim() && isAutoSyncCarrier(carrier)) {
+      setActiveTab('sync');
+      return;
+    }
     // Field-level validation — web parity (carrier + AWB are the only required
     // fields; dates stay optional).
     const errs = {
@@ -222,6 +231,60 @@ export default function AssignCarrierModal({
               keyboardShouldPersistTaps="handled"
               automaticallyAdjustKeyboardInsets={true}
             >
+              {/* Manual | Calculate | Sync (API) tabs (Calculate & Sync visible for Manager+) */}
+              {isManagerPlus ? (
+                <View style={{ flexDirection: 'row', gap: 6, marginBottom: 12 }}>
+                  <TouchableOpacity
+                    style={[
+                      { flex: 1, paddingVertical: 8, borderRadius: 8, borderWidth: 1, borderColor: '#cbd5e1', backgroundColor: '#f8fafc', alignItems: 'center' },
+                      activeTab === 'manual' && { backgroundColor: '#0284c7', borderColor: '#0284c7' },
+                    ]}
+                    onPress={() => setActiveTab('manual')}
+                  >
+                    <Text style={[{ fontSize: 12, fontWeight: '700', color: '#334155' }, activeTab === 'manual' && { color: '#fff' }]}>Manual</Text>
+                  </TouchableOpacity>
+                  <TouchableOpacity
+                    style={[
+                      { flex: 1, paddingVertical: 8, borderRadius: 8, borderWidth: 1, borderColor: '#cbd5e1', backgroundColor: '#f8fafc', alignItems: 'center' },
+                      activeTab === 'calc' && { backgroundColor: '#0284c7', borderColor: '#0284c7' },
+                    ]}
+                    onPress={() => setActiveTab('calc')}
+                  >
+                    <Text style={[{ fontSize: 12, fontWeight: '700', color: '#334155' }, activeTab === 'calc' && { color: '#fff' }]}>Calculate</Text>
+                  </TouchableOpacity>
+                  <TouchableOpacity
+                    style={[
+                      { flex: 1, paddingVertical: 8, borderRadius: 8, borderWidth: 1, borderColor: '#cbd5e1', backgroundColor: '#f8fafc', alignItems: 'center' },
+                      activeTab === 'sync' && { backgroundColor: '#0284c7', borderColor: '#0284c7' },
+                    ]}
+                    onPress={() => setActiveTab('sync')}
+                  >
+                    <Text style={[{ fontSize: 12, fontWeight: '700', color: '#334155' }, activeTab === 'sync' && { color: '#fff' }]}>Sync (API)</Text>
+                  </TouchableOpacity>
+                </View>
+              ) : null}
+
+              {activeTab === 'calc' && isManagerPlus ? (
+                <AggregatorCalcPanel
+                  reference={String(reference)}
+                  apiBase={apiBase}
+                  token={token}
+                  isManagerPlus={isManagerPlus}
+                />
+              ) : activeTab === 'sync' && isManagerPlus ? (
+                <AggregatorSyncPanel
+                  reference={String(reference)}
+                  apiBase={apiBase}
+                  token={token}
+                  isManagerPlus={isManagerPlus}
+                  onSuccess={(res) => {
+                    if (res.carrier_code) setCarrier(res.carrier_code);
+                    if (res.final_awb) setAwb(res.final_awb);
+                    onSuccess?.(reference, res.carrier_code || '', res.final_awb || '');
+                  }}
+                />
+              ) : (
+                <>
               {/* Notification audience — web Assign Carrier checkboxes */}
               <View style={styles.notifyRow}>
                 {NOTIFY_OPTIONS.map((opt) => {
@@ -271,14 +334,14 @@ export default function AssignCarrierModal({
                 {fieldErrors.carrier ? <Text style={styles.fieldError}>{fieldErrors.carrier}</Text> : null}
 
                 <View style={{ marginTop: 12 }}>
-                  <Text style={styles.fieldLabel}>AWB NUMBER *</Text>
+                  <Text style={styles.fieldLabel}>AWB NUMBER</Text>
                   <SearchBar
                     value={awb}
                     onChangeText={(t) => {
                       setAwb(t.toUpperCase());
                       if (t.trim()) setFieldErrors((prev) => ({ ...prev, awb: '' }));
                     }}
-                    placeholder="AWB number"
+                    placeholder="AWB number (blank for API sync)"
                     hints={['Scan barcode…', 'Type AWB number…']}
                     onSubmitEditing={handleSubmit}
                     style={{ marginBottom: 0 }}
@@ -323,6 +386,8 @@ export default function AssignCarrierModal({
                   </Text>
                 </View>
               ) : null}
+                </>
+              )}
             </ScrollView>
             <LoadingOverlay visible={loading} text="Assigning carrier..." />
             </View>
@@ -344,20 +409,22 @@ export default function AssignCarrierModal({
               <Button
                 variant="secondary"
                 size="md"
-                label="Cancel"
+                label={activeTab === 'manual' ? 'Cancel' : 'Close'}
                 onPress={onClose}
                 disabled={loading}
                 style={styles.footerCancel}
               />
-              <Button
-                variant="primary"
-                size="md"
-                icon="check"
-                loading={loading}
-                label="Update Order"
-                onPress={handleSubmit}
-                style={styles.footerSave}
-              />
+              {activeTab === 'manual' ? (
+                <Button
+                  variant="primary"
+                  size="md"
+                  icon="check"
+                  loading={loading}
+                  label="Update Order"
+                  onPress={handleSubmit}
+                  style={styles.footerSave}
+                />
+              ) : null}
             </View>
           </View>
         </KeyboardAvoidingView>

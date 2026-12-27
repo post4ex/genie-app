@@ -4347,7 +4347,7 @@ export default memo(function BookOrderScreen({
 
             <StyledTable.Row>
               <StyledTable.Cell label="WEIGHT" value={`${parseFloat(lastBookedOrder.WEIGHT) || 0} kg`} />
-              <StyledTable.Cell label="CHG WT" value={`${parseFloat(lastBookedOrder.CHG_WT) || 0} kg`} />
+              <StyledTable.Cell label="CHG WT" value={`${(parseFloat(lastBookedOrder.CHG_WT) || 0).toFixed(2)} kg`} />
               <StyledTable.Cell label="PIECES" value={String(lastBookedOrder.PIECS || 0)} last />
             </StyledTable.Row>
 

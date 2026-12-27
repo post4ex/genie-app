@@ -212,7 +212,7 @@ const AssignGlobalRow = React.memo(function AssignGlobalRow({ order, b2b2cMap, o
           legLine,
           `${consignor} → ${consignee} - ${cneeObj?.COUNTRY || order?.DEST_CITY || order?.ZONE || ''}`,
           `Ref: ${order?.REFERENCE || '—'} | ${order?.ORDER_DATE ? fmtDate(order.ORDER_DATE) : '—'}`,
-          `${order?.CHG_WT || order?.WEIGHT || 0} kg`,
+          `${(parseFloat(order?.CHG_WT || order?.WEIGHT || 0) || 0).toFixed(2)} kg`,
         ].filter(Boolean)}
         onPress={handlePress}
       />

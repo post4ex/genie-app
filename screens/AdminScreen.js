@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import BranchSecretsCard from '../components/BranchSecretsCard';
 import {
   ActivityIndicator,
   Alert,
@@ -3444,6 +3445,16 @@ function AdminScreen({
             </View>
           </View>
         </View>
+
+        {/* Write-Only API & SMTP Credentials (Admin only) */}
+        {can(role, 'ADMIN') && b?.id ? (
+          <BranchSecretsCard
+            branch={b}
+            apiBase={apiBase}
+            token={token}
+            getWriteToken={(scopeId, label) => getGenericWriteToken('branches', scopeId, label)}
+          />
+        ) : null}
 
         {/* Section 2: Location & Tax Registration */}
         <View style={styles.clientSectionCard}>

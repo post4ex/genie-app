@@ -6,6 +6,8 @@ import {
 } from 'react-native';
 import { COLORS } from '../styles/theme';
 import { ROLE_LEVELS } from '../core/config';
+import AggregatorSyncPanel, { isAutoSyncCarrier } from '../components/AggregatorSyncPanel';
+import AggregatorCalcPanel from '../components/AggregatorCalcPanel';
 import { getSheet, deleteFromSheet } from '../core/storage';
 import { fmtDate, parseDate } from '../utils/formatIST';
 import * as docgen from '../utils/docgen.js';
@@ -191,6 +193,7 @@ function OrdersScreen({
   const [assignSaving, setAssignSaving] = useState(false);
   const [assignMessage, setAssignMessage] = useState('');
   const [assignFormDirty, setAssignFormDirty] = useState(false);
+  const [assignTab, setAssignTab] = useState('manual');
   const { width: screenWidth } = useWindowDimensions();
 
   // Tracking API State
@@ -252,10 +255,15 @@ function OrdersScreen({
     }, 120);
   }, [onNavigationComplete]);
 
+  const lastHandledNavReqRef = useRef(null);
+  const lastTrackedOrderRef = useRef(null);
+
   useEffect(() => {
     if (!navigationRequest) return;
+    if (lastHandledNavReqRef.current === navigationRequest) return;
 
     if (navigationRequest.type === 'tile') {
+      lastHandledNavReqRef.current = navigationRequest;
       setSelectedTile(navigationRequest.tileId || 'all');
       setSelectedOrder(null);
       setTatQuickFilter(null);
@@ -271,6 +279,7 @@ function OrdersScreen({
         (navigationRequest.awb != null && String(order?.AWB_NUMBER || '').trim() === String(navigationRequest.awb).trim())
       );
       if (target) {
+        lastHandledNavReqRef.current = navigationRequest;
         const sameOrder = String(selectedOrder?.REFERENCE || '') === String(target.REFERENCE) && currentView === 'detail';
         setSelectedOrder(target);
         setCurrentView('detail');
@@ -768,13 +777,18 @@ function OrdersScreen({
     }
   };
 
+  const selectedOrderRef = selectedOrder?.REFERENCE ? String(selectedOrder.REFERENCE) : '';
   useEffect(() => {
-    if (currentView === 'detail' && selectedOrder?.REFERENCE) {
+    if (currentView === 'detail' && selectedOrderRef) {
+      if (lastTrackedOrderRef.current === selectedOrderRef) return;
+      lastTrackedOrderRef.current = selectedOrderRef;
       setLiveTracking(null);
       setPodImageUrl(null); // don't leak a previous order's POD modal into this one
-      fetchTrackingHistory(selectedOrder.REFERENCE, false);
+      fetchTrackingHistory(selectedOrderRef, false);
+    } else if (currentView !== 'detail') {
+      lastTrackedOrderRef.current = null;
     }
-  }, [currentView, selectedOrder]);
+  }, [currentView, selectedOrderRef]);
 
   // Web browser back: each time we move into a sub-view push a history entry
   // so the browser's back button walks detail → list → tiles. A backHandledRef
@@ -887,7 +901,7 @@ function OrdersScreen({
     const ups = uploadsMap[o.REFERENCE] || uploadsMap[o.AWB_NUMBER] || [];
     const row = (cells) => `<tr>${cells.map(c => `<td style='border:1px solid #ddd;padding:5px'>${esc(c)}</td>`).join('')}</tr>`;
     const prodTable = prods.length ? `<h3 style='font-size:13px;color:#1a237e;margin:16px 0 6px'>Products</h3><table style='border-collapse:collapse;width:100%;font-size:12px'><thead><tr><th style='border:1px solid #ddd;padding:5px;background:#f5f5f5'>Product</th><th style='border:1px solid #ddd;padding:5px;background:#f5f5f5'>Doc#</th><th style='border:1px solid #ddd;padding:5px;background:#f5f5f5'>EWay</th><th style='border:1px solid #ddd;padding:5px;background:#f5f5f5'>Amount</th></tr></thead><tbody>${prods.map(p => row([p.PRODUCT || '', p.DOC_NUMBER || '', p.EWAY_IF || '', parseFloat(p.AMOUNT || 0).toFixed(2)])).join('')}</tbody></table>` : '';
-    const boxTable = boxes.length ? `<h3 style='font-size:13px;color:#1a237e;margin:16px 0 6px'>MultiBox</h3><table style='border-collapse:collapse;width:100%;font-size:12px'><thead><tr><th style='border:1px solid #ddd;padding:5px;background:#f5f5f5'>Box#</th><th style='border:1px solid #ddd;padding:5px;background:#f5f5f5'>Weight</th><th style='border:1px solid #ddd;padding:5px;background:#f5f5f5'>L×B×H</th><th style='border:1px solid #ddd;padding:5px;background:#f5f5f5'>ChgWt</th></tr></thead><tbody>${boxes.map(b => row([b.BOX_NUM || '', b.WEIGHT || 0, `${parseFloat(b.LENGTH || 0)}×${parseFloat(b.BREADTH || 0)}×${parseFloat(b.HIGHT || 0)}`, parseFloat(b.CHG_WT || 0).toFixed(2)])).join('')}</tbody></table>` : '';
+    const boxTable = boxes.length ? `<h3 style='font-size:13px;color:#1a237e;margin:16px 0 6px'>MultiBox</h3><table style='border-collapse:collapse;width:100%;font-size:12px'><thead><tr><th style='border:1px solid #ddd;padding:5px;background:#f5f5f5'>Box#</th><th style='border:1px solid #ddd;padding:5px;background:#f5f5f5'>Weight</th><th style='border:1px solid #ddd;padding:5px;background:#f5f5f5'>L×B×H</th><th style='border:1px solid #ddd;padding:5px;background:#f5f5f5'>ChgWt</th></tr></thead><tbody>${boxes.map(b => row([b.BOX_NUM || '', parseFloat(b.WEIGHT || 0).toFixed(2), `${parseFloat(b.LENGTH || 0)}×${parseFloat(b.BREADTH || 0)}×${parseFloat(b.HIGHT || 0)}`, parseFloat(b.CHG_WT || 0).toFixed(2)])).join('')}</tbody></table>` : '';
     const uplTable = ups.length ? `<h3 style='font-size:13px;color:#1a237e;margin:16px 0 6px'>Uploads</h3><table style='border-collapse:collapse;width:100%;font-size:12px'><thead><tr><th style='border:1px solid #ddd;padding:5px;background:#f5f5f5'>Type</th><th style='border:1px solid #ddd;padding:5px;background:#f5f5f5'>Doc#/ID</th><th style='border:1px solid #ddd;padding:5px;background:#f5f5f5'>Details</th><th style='border:1px solid #ddd;padding:5px;background:#f5f5f5'>Date</th></tr></thead><tbody>${ups.map(u => {
       const idt = u.AWB_NUMBER || u.KYC_NUMBER || u.REFERENCE || '';
       let det = u.STATUS_REMARK || '';
@@ -1262,10 +1276,15 @@ function OrdersScreen({
     setAssignOrderDate(toAssignmentDate(order.ORDER_DATE));
     setAssignTransitDate(toAssignmentDate(order.TRANSIT_DATE));
     setAssignMessage('');
+    setAssignTab('manual');
   };
 
   const saveAssignOrder = async () => {
     if (!assignSelectedOrder) return;
+    if (isManagerPlus && !assignAwb.trim() && isAutoSyncCarrier(assignCarrier)) {
+      setAssignTab('sync');
+      return;
+    }
     if (!assignCarrier.trim() || !assignAwb.trim()) {
       setAssignMessage('Carrier and AWB are required.');
       return;
@@ -1324,9 +1343,12 @@ function OrdersScreen({
             placeholder="Search shipments…"
             hints={['Try an AWB number…', 'Try a consignee name…', 'Try a reference…', 'Try a destination city…']}
             value={searchQuery}
-            onChangeText={(q) => {
-              setSearchQuery(q);
-              if (q) setCurrentView('list');
+            onChangeText={setSearchQuery}
+            onSubmitEditing={() => {
+              if (String(searchQuery || '').trim()) {
+                setSelectedTile('all');
+                setCurrentView('list');
+              }
             }}
             onFilterPress={() => setFilterModalVisible(true)}
             filterActive={hasActiveAdvancedFilters}
@@ -1467,6 +1489,50 @@ function OrdersScreen({
                   ) : null}
                   <Text style={styles.assignFormTitle}>Update Shipment</Text>
                   <Text style={styles.assignFormRef}>Reference: {assignSelectedOrder.REFERENCE}</Text>
+                  {isManagerPlus ? (
+                    <View style={{ flexDirection: 'row', gap: 6, marginBottom: 12 }}>
+                      <TouchableOpacity
+                        style={[styles.assignChip, { flex: 1, alignItems: 'center' }, assignTab === 'manual' && styles.assignChipActive]}
+                        onPress={() => setAssignTab('manual')}
+                      >
+                        <Text style={[styles.assignChipText, assignTab === 'manual' && styles.assignChipTextActive]}>Manual</Text>
+                      </TouchableOpacity>
+                      <TouchableOpacity
+                        style={[styles.assignChip, { flex: 1, alignItems: 'center' }, assignTab === 'calc' && styles.assignChipActive]}
+                        onPress={() => setAssignTab('calc')}
+                      >
+                        <Text style={[styles.assignChipText, assignTab === 'calc' && styles.assignChipTextActive]}>Calculate</Text>
+                      </TouchableOpacity>
+                      <TouchableOpacity
+                        style={[styles.assignChip, { flex: 1, alignItems: 'center' }, assignTab === 'sync' && styles.assignChipActive]}
+                        onPress={() => setAssignTab('sync')}
+                      >
+                        <Text style={[styles.assignChipText, assignTab === 'sync' && styles.assignChipTextActive]}>Sync (API)</Text>
+                      </TouchableOpacity>
+                    </View>
+                  ) : null}
+                  {assignTab === 'calc' && isManagerPlus ? (
+                    <AggregatorCalcPanel
+                      reference={String(assignSelectedOrder.REFERENCE)}
+                      apiBase={apiBase}
+                      token={token}
+                      isManagerPlus={isManagerPlus}
+                    />
+                  ) : assignTab === 'sync' && isManagerPlus ? (
+                    <AggregatorSyncPanel
+                      reference={String(assignSelectedOrder.REFERENCE)}
+                      apiBase={apiBase}
+                      token={token}
+                      isManagerPlus={isManagerPlus}
+                      onSuccess={(res) => {
+                        if (res.carrier_code) setAssignCarrier(res.carrier_code);
+                        if (res.final_awb) setAssignAwb(res.final_awb);
+                        setAssignFormDirty(false);
+                        onRefresh?.();
+                      }}
+                    />
+                  ) : (
+                    <>
                   <Text style={styles.assignLabel}>Carrier *</Text>
                   <View style={styles.assignChipRow}>
                     {assignmentCarrierOptions.map((carrier) => (
@@ -1476,8 +1542,8 @@ function OrdersScreen({
                     ))}
                   </View>
                   <TextInput style={styles.assignInput} placeholder="Carrier code" placeholderTextColor="#94a3b8" value={assignCarrier} onChangeText={(value) => { setAssignFormDirty(true); setAssignCarrier(value); }} />
-                  <Text style={styles.assignLabel}>AWB Number *</Text>
-                  <TextInput style={styles.assignInput} placeholder="Enter AWB number" placeholderTextColor="#94a3b8" value={assignAwb} onChangeText={(value) => { setAssignFormDirty(true); setAssignAwb(value); }} autoCapitalize="characters" />
+                  <Text style={styles.assignLabel}>AWB Number</Text>
+                  <TextInput style={styles.assignInput} placeholder="Enter AWB number (blank for API sync)" placeholderTextColor="#94a3b8" value={assignAwb} onChangeText={(value) => { setAssignFormDirty(true); setAssignAwb(value); }} autoCapitalize="characters" />
                   <Text style={styles.assignLabel}>Order Date</Text>
                   <TouchableOpacity
                     style={[styles.assignInput, { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }]}
@@ -1504,6 +1570,8 @@ function OrdersScreen({
                   <TouchableOpacity style={[styles.assignSubmit, assignSaving && styles.btnDisabled]} disabled={assignSaving} onPress={saveAssignOrder}>
                     {assignSaving ? <ActivityIndicator color="#fff" /> : <Text style={styles.assignSubmitText}>Update Order</Text>}
                   </TouchableOpacity>
+                    </>
+                  )}
                 </>
               )}
             </ScrollView>
@@ -1583,8 +1651,8 @@ function OrdersScreen({
         products.length > 0 ? `Products: Value: ${o.VALUE || 'N/A'}` : null,
         ...products.map(p => `  ${p.PRODUCT || 'N/A'} | Doc: ${p.DOC_NUMBER || 'N/A'} | Amt: ${p.AMOUNT || 0}`),
         boxes.length > 0 ? `` : null,
-        boxes.length > 0 ? `Boxes:  Pcs: ${o.PIECS || 'N/A'},  Wt: ${o.WEIGHT || 'N/A'} kg, Chg: ${totalChgWt.toFixed(1)} kg` : null,
-        ...boxes.map(b => `  Box#${b.BOX_NUM || 'N/A'} | Wt:${b.WEIGHT || 0} | ${parseFloat(b.LENGTH)||0}x${parseFloat(b.BREADTH)||0}x${parseFloat(b.HIGHT)||0} | ChgWt:${parseFloat(b.CHG_WT||0).toFixed(2)}`),
+        boxes.length > 0 ? `Boxes:  Pcs: ${o.PIECS || 'N/A'},  Wt: ${o.WEIGHT ? parseFloat(o.WEIGHT).toFixed(2) : 'N/A'} kg, Chg: ${totalChgWt.toFixed(2)} kg` : null,
+        ...boxes.map(b => `  Box#${b.BOX_NUM || 'N/A'} | Wt:${parseFloat(b.WEIGHT || 0).toFixed(2)} | ${parseFloat(b.LENGTH)||0}x${parseFloat(b.BREADTH)||0}x${parseFloat(b.HIGHT)||0} | ChgWt:${parseFloat(b.CHG_WT||0).toFixed(2)}`),
       ];
       return lines.filter(l => l !== null).join('\n');
     };
@@ -1606,7 +1674,7 @@ function OrdersScreen({
       { l: 'TAT',       v: o.TAT || '—' },
       { l: 'Zone',      v: o.ZONE || '—' },
       { l: 'Wt(kg)',    v: o.WEIGHT || '—' },
-      { l: 'ChgWt(kg)', v: o.CHG_WT || o.WEIGHT || '—' },
+      { l: 'ChgWt(kg)', v: (o.CHG_WT || o.WEIGHT) ? parseFloat(o.CHG_WT || o.WEIGHT).toFixed(2) : '—' },
       { l: 'Pcs',       v: o.PIECS || o.PIECES || '1' },
       { l: 'Value',     v: o.VALUE ? `₹${o.VALUE}` : '—' },
       { l: 'COD',       v: o.COD && parseFloat(o.COD) > 0 ? `₹${o.COD}` : 'No' },
@@ -1907,6 +1975,7 @@ return (
         apiBase={apiBase}
         b2b2cMap={b2b2cMap}
         carriersMap={carriersMap}
+        isManagerPlus={isManagerPlus}
         onSuccess={() => onRefresh?.()}
       />
     ) : null}

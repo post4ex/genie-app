@@ -282,7 +282,7 @@ export default function AssignGlobalModal({
                   <View style={styles.summaryCell}>
                     <Text style={styles.summaryKey}>Weight:</Text>
                     <Text style={styles.summaryVal}>
-                      {order?.WEIGHT || 0} kg (Chg: {order?.CHG_WT || 0} kg)
+                      {(parseFloat(order?.WEIGHT || 0) || 0).toFixed(2)} kg (Chg: {(parseFloat(order?.CHG_WT || 0) || 0).toFixed(2)} kg)
                     </Text>
                   </View>
                   <View style={styles.summaryCell}>
