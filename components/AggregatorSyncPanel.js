@@ -33,6 +33,21 @@ const RISK_OPTIONS = [
   { value: 3, label: 'Carrier Risk' },
 ];
 
+function adjustedRateTotal(r, riskTypeId) {
+  const rawTotal = parseFloat(r.total ?? r.total_freight ?? r.totalCharge ?? 0) || 0;
+  const defaultRisk = parseFloat(r.riskCharge ?? r.riskType ?? 0) || 0;
+  const riskCharges = Array.isArray(r.riskCharges) ? r.riskCharges : [];
+  if (!riskCharges.length) return { total: rawTotal, risk: defaultRisk, hasRiskOptions: false };
+  const matched = riskCharges.find((rc) => parseInt(rc.typeId || 0, 10) === parseInt(riskTypeId || 2, 10));
+  if (!matched) return { total: rawTotal, risk: defaultRisk, hasRiskOptions: true };
+  const selectedRisk = parseFloat(matched.chargeValue || 0) || 0;
+  return {
+    total: Math.round((rawTotal - defaultRisk + selectedRisk) * 100) / 100,
+    risk: selectedRisk,
+    hasRiskOptions: true,
+  };
+}
+
 export default function AggregatorSyncPanel({
   reference,
   apiBase,
@@ -356,7 +371,10 @@ export default function AggregatorSyncPanel({
             <TouchableOpacity
               key={String(opt.value)}
               style={[styles.chip, riskTypeId === opt.value && styles.chipActive]}
-              onPress={() => setRiskTypeId(opt.value)}
+              onPress={() => {
+                setRiskTypeId(opt.value);
+                setSelectedCourier(null);
+              }}
             >
               <Text style={[styles.chipText, riskTypeId === opt.value && styles.chipTextActive]}>{opt.label}</Text>
             </TouchableOpacity>
@@ -389,7 +407,9 @@ export default function AggregatorSyncPanel({
               {rates.map((r, idx) => {
                 const cid = String(r.courierId ?? r.courier_partner_id ?? idx);
                 const cname = String(r.courierName || 'Courier');
-                const totalVal = parseFloat(r.total ?? r.total_freight ?? r.totalCharge ?? 0) || 0;
+                const adj = adjustedRateTotal(r, riskTypeId);
+                const totalVal = adj.total;
+                const baseVal = parseFloat(r.base_freight ?? r.courierCharge ?? 0) || 0;
                 const active = selectedCourier?.courierId === cid;
                 return (
                   <TouchableOpacity
@@ -411,6 +431,7 @@ export default function AggregatorSyncPanel({
                       <Text style={styles.rateName} numberOfLines={1}>{cname}</Text>
                       <Text style={styles.rateMeta}>
                         {r.courierType || 'Surface'} · TAT: {r.tat ? `${r.tat}d` : '—'} {r.zone ? `· ${r.zone}` : ''}
+                        {adj.hasRiskOptions ? ` · Base: ₹${baseVal.toFixed(2)} · Risk: ₹${adj.risk.toFixed(2)}` : ''}
                       </Text>
                     </View>
                     <View style={{ alignItems: 'flex-end' }}>
