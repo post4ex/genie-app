@@ -6,22 +6,23 @@ import {
   ActivityIndicator,
   StyleSheet,
 } from 'react-native';
+import Dropdown from './Dropdown';
 
 const AGGREGATOR_OPTIONS = [
-  { id: 'bigship', label: 'Bigship Direct' },
-  { id: 'shiprocket', label: 'Shiprocket' },
-  { id: 'nimbuspost', label: 'NimbusPost v2' },
+  { value: 'bigship', label: 'Bigship Direct' },
+  { value: 'shiprocket', label: 'Shiprocket' },
+  { value: 'nimbuspost', label: 'NimbusPost v2' },
 ];
 
 const SEGMENT_OPTIONS = [
-  { value: '', label: 'Auto' },
-  { value: 'domestic_b2b', label: 'B2B' },
-  { value: 'domestic_b2c', label: 'B2C' },
+  { value: '', label: 'Auto (>30kg or >1pc = B2B)' },
+  { value: 'domestic_b2b', label: 'Domestic B2B' },
+  { value: 'domestic_b2c', label: 'Domestic B2C' },
 ];
 
 const RISK_OPTIONS = [
   { value: 2, label: 'Owner Risk' },
-  { value: 1, label: 'Third Party' },
+  { value: 1, label: 'Third Party Insurance' },
   { value: 3, label: 'Carrier Risk' },
 ];
 
@@ -179,61 +180,43 @@ export default function AggregatorCalcPanel({
           </View>
         </View>
 
-        <Text style={styles.label}>Aggregator</Text>
-        <View style={styles.chipRow}>
-          {AGGREGATOR_OPTIONS.map((opt) => (
-            <TouchableOpacity
-              key={opt.id}
-              style={[styles.chip, aggregator === opt.id && styles.chipActive]}
-              onPress={() => handleAggregatorChange(opt.id)}
-            >
-              <Text style={[styles.chipText, aggregator === opt.id && styles.chipTextActive]}>{opt.label}</Text>
-            </TouchableOpacity>
-          ))}
-        </View>
+        <Dropdown
+          label="AGGREGATOR"
+          value={aggregator}
+          options={AGGREGATOR_OPTIONS}
+          onChange={handleAggregatorChange}
+          placeholder="Select aggregator"
+        />
 
-        <Text style={styles.label}>Pickup Warehouse</Text>
-        <View style={styles.chipRow}>
-          {warehouses.length ? warehouses.map((w) => {
-            const wid = String(w.warehouseId);
-            return (
-              <TouchableOpacity
-                key={wid}
-                style={[styles.chip, warehouseId === wid && styles.chipActive]}
-                onPress={() => setWarehouseId(wid)}
-              >
-                <Text style={[styles.chipText, warehouseId === wid && styles.chipTextActive]}>
-                  {w.warehouseName} ({w.pincode})
-                </Text>
-              </TouchableOpacity>
-            );
-          }) : <Text style={styles.muted}>Order Origin Pincode</Text>}
-        </View>
+        <Dropdown
+          label="PICKUP WAREHOUSE"
+          value={warehouseId}
+          options={warehouses.map((w) => ({
+            value: String(w.warehouseId),
+            label: `${w.warehouseName} (${w.pincode})`,
+            sublabel: w.city ? `${w.city}${w.state ? `, ${w.state}` : ''}` : undefined,
+          }))}
+          onChange={(v) => setWarehouseId(String(v || ''))}
+          searchable={warehouses.length > 5}
+          disabled={!warehouses.length}
+          placeholder={warehouses.length ? 'Select warehouse' : 'Order Origin Pincode'}
+        />
 
-        <Text style={styles.label}>Segment Rule</Text>
-        <View style={styles.chipRow}>
-          {SEGMENT_OPTIONS.map((opt) => (
-            <TouchableOpacity
-              key={opt.value || 'auto'}
-              style={[styles.chip, segmentOverride === opt.value && styles.chipActive]}
-              onPress={() => setSegmentOverride(opt.value)}
-            >
-              <Text style={[styles.chipText, segmentOverride === opt.value && styles.chipTextActive]}>{opt.label}</Text>
-            </TouchableOpacity>
-          ))}
-        </View>
-
-        <Text style={styles.label}>Risk Type</Text>
-        <View style={styles.chipRow}>
-          {RISK_OPTIONS.map((opt) => (
-            <TouchableOpacity
-              key={String(opt.value)}
-              style={[styles.chip, riskTypeId === opt.value && styles.chipActive]}
-              onPress={() => setRiskTypeId(opt.value)}
-            >
-              <Text style={[styles.chipText, riskTypeId === opt.value && styles.chipTextActive]}>{opt.label}</Text>
-            </TouchableOpacity>
-          ))}
+        <View style={{ flexDirection: 'row', gap: 10 }}>
+          <Dropdown
+            label="SEGMENT RULE"
+            value={segmentOverride}
+            options={SEGMENT_OPTIONS}
+            onChange={(v) => setSegmentOverride(v ?? '')}
+            style={{ flex: 1 }}
+          />
+          <Dropdown
+            label="RISK TYPE"
+            value={riskTypeId}
+            options={RISK_OPTIONS}
+            onChange={setRiskTypeId}
+            style={{ flex: 1 }}
+          />
         </View>
 
         <TouchableOpacity
