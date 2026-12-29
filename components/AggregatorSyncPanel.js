@@ -19,6 +19,7 @@ export function isAutoSyncCarrier(carrierCode) {
 const AGGREGATOR_OPTIONS = [
   { id: 'bigship', label: 'Bigship Direct' },
   { id: 'shiprocket', label: 'Shiprocket' },
+  { id: 'nimbuspost', label: 'NimbusPost v2' },
   { id: 'delhivery', label: 'Delhivery Direct (Soon)' },
 ];
 
@@ -194,8 +195,9 @@ export default function AggregatorSyncPanel({
   }
 
   const handleSaveDraft = async () => {
-    const whId = parseInt(warehouseId, 10) || 0;
-    if (aggregator === 'bigship' && !whId) {
+    const whRaw = String(warehouseId || '').trim();
+    const whId = /^\d+$/.test(whRaw) ? parseInt(whRaw, 10) : whRaw;
+    if ((aggregator === 'bigship' || aggregator === 'nimbuspost') && !whId) {
       setMsg({ tone: 'error', text: 'Please select a Pickup Warehouse first.' });
       return;
     }
@@ -205,7 +207,7 @@ export default function AggregatorSyncPanel({
       const res = await apiFetch('/api/aggregators/save-order', 'POST', {
         aggregator,
         reference,
-        warehouse_id: whId,
+        warehouse_id: whId || 0,
         segment_type: segmentOverride || null,
       });
       const d = res.data || {};

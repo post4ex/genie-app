@@ -44,6 +44,17 @@ const SECRET_DEFS = [
     ],
   },
   {
+    id: 'nimbuspost',
+    label: 'NimbusPost API',
+    flag: 'NIMBUSPOST_API_SET',
+    endpoint: '/api/branch/api-creds',
+    provider: 'nimbuspost',
+    fields: [
+      { key: 'api_key', label: 'API Key', placeholder: 'npk_...' },
+      { key: 'api_secret', label: 'API Secret', secure: true, placeholder: 'Enter API secret' },
+    ],
+  },
+  {
     id: 'skart',
     label: 'Skart API',
     flag: 'SKART_API_SET',
@@ -67,6 +78,7 @@ export default function BranchSecretsCard({
     GMAIL_SMTP_PASS_SET: !!branch?.GMAIL_SMTP_PASS_SET,
     SHIPROCKET_API_SET: !!branch?.SHIPROCKET_API_SET,
     BIGSHIP_API_SET: !!branch?.BIGSHIP_API_SET,
+    NIMBUSPOST_API_SET: !!branch?.NIMBUSPOST_API_SET,
     SKART_API_SET: !!branch?.SKART_API_SET,
   });
   const [loading, setLoading] = useState(false);
@@ -103,6 +115,7 @@ export default function BranchSecretsCard({
           GMAIL_SMTP_PASS_SET: !!res.GMAIL_SMTP_PASS_SET,
           SHIPROCKET_API_SET: !!res.SHIPROCKET_API_SET,
           BIGSHIP_API_SET: !!res.BIGSHIP_API_SET,
+          NIMBUSPOST_API_SET: !!res.NIMBUSPOST_API_SET,
           SKART_API_SET: !!res.SKART_API_SET,
         });
       } catch (_) {

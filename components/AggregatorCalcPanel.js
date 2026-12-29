@@ -10,6 +10,7 @@ import {
 const AGGREGATOR_OPTIONS = [
   { id: 'bigship', label: 'Bigship Direct' },
   { id: 'shiprocket', label: 'Shiprocket' },
+  { id: 'nimbuspost', label: 'NimbusPost v2' },
 ];
 
 const SEGMENT_OPTIONS = [
@@ -121,10 +122,11 @@ export default function AggregatorCalcPanel({
     setMsg(null);
     setCalculating(true);
     try {
+      const whRaw = String(warehouseId || '').trim();
       const res = await apiFetch('/api/aggregators/calculate', 'POST', {
         aggregator,
         reference,
-        warehouse_id: parseInt(warehouseId, 10) || null,
+        warehouse_id: whRaw ? (/^\d+$/.test(whRaw) ? parseInt(whRaw, 10) : whRaw) : null,
         segment_type: segmentOverride || null,
         risk_type_id: riskTypeId,
       });
