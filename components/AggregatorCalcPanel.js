@@ -59,6 +59,32 @@ export default function AggregatorCalcPanel({
     [apiBase, token]
   );
 
+  const loadAggMeta = useCallback(
+    async (agg) => {
+      setWalletDisplay('...');
+      setWarehouses([]);
+      setWarehouseId('');
+      const [whRes, balRes] = await Promise.all([
+        apiFetch(`/api/aggregators/warehouses?aggregator=${encodeURIComponent(agg)}`).catch(() => ({ data: [] })),
+        apiFetch(`/api/aggregators/balance?aggregator=${encodeURIComponent(agg)}`).catch(() => ({ data: {} })),
+      ]);
+      const whs = whRes.data || [];
+      setWarehouses(whs);
+      if (whs.length > 0) setWarehouseId(String(whs[0].warehouseId));
+      const b = balRes.data || {};
+      setWalletCurrency(b.currency || '₹');
+      setWalletDisplay(b.balance_display ?? '—');
+    },
+    [apiFetch]
+  );
+
+  const handleAggregatorChange = (aggId) => {
+    setAggregator(aggId);
+    setRates(null);
+    setMsg(null);
+    loadAggMeta(aggId);
+  };
+
   useEffect(() => {
     let active = true;
     async function init() {
@@ -67,19 +93,12 @@ export default function AggregatorCalcPanel({
       setMsg(null);
       setRates(null);
       try {
-        const [prevRes, whRes, balRes] = await Promise.all([
+        const [prevRes] = await Promise.all([
           apiFetch(`/api/aggregators/order-preview?reference=${encodeURIComponent(reference)}`),
-          apiFetch('/api/aggregators/warehouses?aggregator=bigship'),
-          apiFetch('/api/aggregators/balance?aggregator=bigship').catch(() => ({ data: {} })),
+          loadAggMeta('bigship'),
         ]);
         if (!active) return;
         setPreview(prevRes.data || {});
-        const whs = whRes.data || [];
-        setWarehouses(whs);
-        if (whs.length > 0) setWarehouseId(String(whs[0].warehouseId));
-        const b = balRes.data || {};
-        setWalletCurrency(b.currency || '₹');
-        setWalletDisplay(b.balance_display ?? '—');
       } catch (err) {
         if (active) setMsg({ tone: 'error', text: `Init error: ${err.message}` });
       } finally {
@@ -88,7 +107,7 @@ export default function AggregatorCalcPanel({
     }
     init();
     return () => { active = false; };
-  }, [reference, isManagerPlus, apiFetch]);
+  }, [reference, isManagerPlus, apiFetch, loadAggMeta]);
 
   if (!isManagerPlus) {
     return (
@@ -164,7 +183,7 @@ export default function AggregatorCalcPanel({
             <TouchableOpacity
               key={opt.id}
               style={[styles.chip, aggregator === opt.id && styles.chipActive]}
-              onPress={() => setAggregator(opt.id)}
+              onPress={() => handleAggregatorChange(opt.id)}
             >
               <Text style={[styles.chipText, aggregator === opt.id && styles.chipTextActive]}>{opt.label}</Text>
             </TouchableOpacity>
