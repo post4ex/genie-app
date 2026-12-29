@@ -16,6 +16,7 @@ import GradientText from './GradientText';
 import Icon, { GradientGlyph } from './icons';
 import { useToast } from './Toast';
 import LoadingOverlay from './LoadingOverlay';
+import SegmentedToggle from './SegmentedToggle';
 import AggregatorSyncPanel, { isAutoSyncCarrier } from './AggregatorSyncPanel';
 import AggregatorCalcPanel from './AggregatorCalcPanel';
 import { fmtDate } from '../utils/formatIST';
@@ -233,35 +234,19 @@ export default function AssignCarrierModal({
             >
               {/* Manual | Calculate | Sync (API) tabs (Calculate & Sync visible for Manager+) */}
               {isManagerPlus ? (
-                <View style={{ flexDirection: 'row', gap: 6, marginBottom: 12 }}>
-                  <TouchableOpacity
-                    style={[
-                      { flex: 1, paddingVertical: 8, borderRadius: 8, borderWidth: 1, borderColor: '#cbd5e1', backgroundColor: '#f8fafc', alignItems: 'center' },
-                      activeTab === 'manual' && { backgroundColor: '#0284c7', borderColor: '#0284c7' },
-                    ]}
-                    onPress={() => setActiveTab('manual')}
-                  >
-                    <Text style={[{ fontSize: 12, fontWeight: '700', color: '#334155' }, activeTab === 'manual' && { color: '#fff' }]}>Manual</Text>
-                  </TouchableOpacity>
-                  <TouchableOpacity
-                    style={[
-                      { flex: 1, paddingVertical: 8, borderRadius: 8, borderWidth: 1, borderColor: '#cbd5e1', backgroundColor: '#f8fafc', alignItems: 'center' },
-                      activeTab === 'calc' && { backgroundColor: '#0284c7', borderColor: '#0284c7' },
-                    ]}
-                    onPress={() => setActiveTab('calc')}
-                  >
-                    <Text style={[{ fontSize: 12, fontWeight: '700', color: '#334155' }, activeTab === 'calc' && { color: '#fff' }]}>Calculate</Text>
-                  </TouchableOpacity>
-                  <TouchableOpacity
-                    style={[
-                      { flex: 1, paddingVertical: 8, borderRadius: 8, borderWidth: 1, borderColor: '#cbd5e1', backgroundColor: '#f8fafc', alignItems: 'center' },
-                      activeTab === 'sync' && { backgroundColor: '#0284c7', borderColor: '#0284c7' },
-                    ]}
-                    onPress={() => setActiveTab('sync')}
-                  >
-                    <Text style={[{ fontSize: 12, fontWeight: '700', color: '#334155' }, activeTab === 'sync' && { color: '#fff' }]}>Sync (API)</Text>
-                  </TouchableOpacity>
-                </View>
+                <SegmentedToggle
+                  options={[
+                    { key: 'manual', label: 'Manual', icon: 'truck-outline' },
+                    { key: 'calc', label: 'Calculate', icon: 'calculator-variant-outline' },
+                    { key: 'sync', label: 'Sync (API)', icon: 'sync' },
+                  ]}
+                  value={activeTab}
+                  onChange={setActiveTab}
+                  colors={BRAND}
+                  size="sm"
+                  flex
+                  style={{ marginBottom: 14 }}
+                />
               ) : null}
 
               {activeTab === 'calc' && isManagerPlus ? (

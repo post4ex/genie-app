@@ -30,6 +30,7 @@ import AssignCarrierModal from '../components/AssignCarrierModal';
 import AssignGlobalModal from '../components/AssignGlobalModal';
 import { fmtDate } from '../utils/formatIST';
 import { isGlobalShipmentOrder } from '../utils/intl-order';
+import { ROLE_LEVELS } from '../core/config';
 
 // Brand page accent (modal BRAND parity) + success green for the recent tray.
 const PAGE_GRAD = ['#9C2007', '#f59e0b'];
@@ -696,6 +697,7 @@ const StatusUpdateScreen = React.memo(function StatusUpdateScreen({
           apiBase={apiBase}
           b2b2cMap={b2b2cMap}
           carriersMap={carriersMap}
+          isManagerPlus={(ROLE_LEVELS[String(role || '').toUpperCase()] || 0) >= (ROLE_LEVELS.MANAGER || 50)}
           onSuccess={(ref, carrier, awb) => {
             showToast({ title: 'Carrier & AWB Assigned', msg: `${ref} → ${carrier} (${awb})`, tone: 'success' });
             if (onRefresh) onRefresh();
