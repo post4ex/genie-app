@@ -6,6 +6,7 @@ import {
   ActivityIndicator,
   StyleSheet,
   Linking,
+  Alert,
 } from 'react-native';
 
 export const AUTO_SYNC_CARRIERS = ['DELHIVERY', 'DTDC', 'BLUEDART', 'XPRESSBEES'];
@@ -75,6 +76,7 @@ export default function AggregatorSyncPanel({
   const [savingDraft, setSavingDraft] = useState(false);
   const [executing, setExecuting] = useState(false);
   const [deletingDraft, setDeletingDraft] = useState(false);
+  const [isManifested, setIsManifested] = useState(false);
   const [msg, setMsg] = useState(null); // { text, tone: 'info'|'success'|'error', labelUrl? }
 
   const apiFetch = useCallback(
@@ -211,6 +213,7 @@ export default function AggregatorSyncPanel({
       setDraftSegment(d.segment_type || '');
       setRates(Array.isArray(d.rates) ? d.rates : []);
       setSelectedCourier(null);
+      setIsManifested(false);
       setMsg({
         tone: 'info',
         text: `${d.reused_draft ? 'Existing draft reused' : 'Draft order saved'} (${d.custom_order_id}). Select a courier to manifest.`,
@@ -237,6 +240,7 @@ export default function AggregatorSyncPanel({
         risk_type_id: riskTypeId,
       });
       const d = res.data || {};
+      setIsManifested(true);
       setMsg({
         tone: 'success',
         text: `Manifested! Carrier: ${d.carrier_code} | AWB/LRN: ${d.final_awb}`,
@@ -253,25 +257,43 @@ export default function AggregatorSyncPanel({
   const handleDeleteDraft = async () => {
     if (!customOrderId) return;
     setMsg(null);
+    if (isManifested) {
+      Alert.alert(
+        'Warning: Manifested Order',
+        'This order is already MANIFESTED. Cancelling a manifested order requires 2FA/OTP verification on Web.',
+        [{ text: 'OK' }]
+      );
+      setMsg({
+        tone: 'error',
+        text: 'Order is already manifested. Please use Web with 2FA/OTP to cancel a manifested shipment.',
+      });
+      return;
+    }
     setDeletingDraft(true);
     try {
       const delRes = await apiFetch('/api/aggregators/delete-draft', 'POST', {
         aggregator,
         reference,
         custom_order_id: customOrderId,
+        confirm_cancel: false,
       });
       const dd = delRes.data || {};
       setCustomOrderId('');
       setDraftSegment('');
       setRates([]);
       setSelectedCourier(null);
+      setIsManifested(false);
       setMsg(
         dd.remote_cancelled
-          ? { tone: 'success', text: `Draft cancelled on Bigship and local cache cleared. (${dd.remote_message || 'OK'})` }
-          : { tone: 'info', text: `Local draft cleared. Bigship: ${dd.remote_message || 'Not cancelled remotely'}` }
+          ? { tone: 'success', text: `Order cancelled on ${aggregator} and local cache cleared. (${dd.remote_message || 'OK'})` }
+          : { tone: 'info', text: `Local draft cleared. ${dd.remote_message || 'Draft was not manifested.'}` }
       );
     } catch (err) {
-      setMsg({ tone: 'error', text: `Delete Draft failed: ${err.message}` });
+      const errText = String(err.message || '');
+      if (errText.toUpperCase().includes('MANIFESTED')) {
+        setIsManifested(true);
+      }
+      setMsg({ tone: 'error', text: `Delete Draft failed: ${errText}` });
     } finally {
       setDeletingDraft(false);
     }
@@ -470,7 +492,7 @@ export default function AggregatorSyncPanel({
               {deletingDraft ? (
                 <ActivityIndicator color="#b91c1c" size="small" />
               ) : (
-                <Text style={styles.deleteBtnText}>Delete Draft</Text>
+                <Text style={styles.deleteBtnText}>{isManifested ? 'Cancel Order' : 'Delete Draft'}</Text>
               )}
             </TouchableOpacity>
           </View>
