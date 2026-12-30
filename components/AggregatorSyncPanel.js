@@ -8,6 +8,8 @@ import {
   Linking,
   Alert,
 } from 'react-native';
+import { COLORS } from '../styles/theme';
+import Button from './Button';
 import Dropdown from './Dropdown';
 import { useOtpGate } from './OtpGate';
 
@@ -460,17 +462,14 @@ export default function AggregatorSyncPanel({
           />
         </View>
 
-        <TouchableOpacity
-          style={[styles.primaryBtn, savingDraft && styles.btnDisabled]}
+        <Button
+          variant="primary"
+          size="md"
+          loading={savingDraft}
           disabled={savingDraft}
+          label="Save Draft Order & Fetch Couriers"
           onPress={handleSaveDraft}
-        >
-          {savingDraft ? (
-            <ActivityIndicator color="#fff" size="small" />
-          ) : (
-            <Text style={styles.primaryBtnText}>Save Draft Order & Fetch Couriers</Text>
-          )}
-        </TouchableOpacity>
+        />
       </View>
 
       {/* Section 2: Select Courier & Execute */}
@@ -526,32 +525,23 @@ export default function AggregatorSyncPanel({
           )}
 
           <View style={styles.actionRow}>
-            <TouchableOpacity
-              style={[
-                styles.primaryBtn,
-                { flex: 1 },
-                (!selectedCourier || executing) && styles.btnDisabled,
-              ]}
+            <Button
+              variant="primary"
+              size="md"
+              loading={executing}
               disabled={!selectedCourier || executing}
+              label="Execute & Manifest"
               onPress={handleExecute}
-            >
-              {executing ? (
-                <ActivityIndicator color="#fff" size="small" />
-              ) : (
-                <Text style={styles.primaryBtnText}>Execute & Manifest</Text>
-              )}
-            </TouchableOpacity>
-            <TouchableOpacity
-              style={[styles.deleteBtn, deletingDraft && styles.btnDisabled]}
+              style={{ flex: 1 }}
+            />
+            <Button
+              variant="secondary"
+              size="md"
+              loading={deletingDraft}
               disabled={deletingDraft}
+              label={isManifested ? 'Cancel Order' : 'Delete Draft'}
               onPress={handleDeleteDraft}
-            >
-              {deletingDraft ? (
-                <ActivityIndicator color="#b91c1c" size="small" />
-              ) : (
-                <Text style={styles.deleteBtnText}>{isManifested ? 'Cancel Order' : 'Delete Draft'}</Text>
-              )}
-            </TouchableOpacity>
+            />
           </View>
         </View>
       ) : null}
@@ -608,12 +598,12 @@ const styles = StyleSheet.create({
   },
   previewTitle: { fontSize: 12, fontWeight: '800', color: '#7c2d12', flexShrink: 1 },
   previewSub: { fontSize: 11, color: '#9a3412', marginTop: 4 },
-  segBadge: { backgroundColor: '#9C2007', borderRadius: 6, paddingHorizontal: 8, paddingVertical: 2 },
+  segBadge: { backgroundColor: COLORS.primary, borderRadius: 6, paddingHorizontal: 8, paddingVertical: 2 },
   segBadgeText: { color: '#fff', fontSize: 10, fontWeight: '800' },
   card: {
     borderWidth: 1,
     borderColor: '#e2e8f0',
-    backgroundColor: '#f8fafc',
+    backgroundColor: COLORS.background,
     borderRadius: 14,
     padding: 12,
     gap: 8,
@@ -653,10 +643,10 @@ const styles = StyleSheet.create({
     borderColor: '#e2e8f0',
     backgroundColor: '#ffffff',
   },
-  rateCardActive: { borderColor: '#9C2007', backgroundColor: '#fff7ed' },
+  rateCardActive: { borderColor: COLORS.primary, backgroundColor: '#fff7ed' },
   rateName: { fontSize: 13, fontWeight: '800', color: '#0f172a' },
   rateMeta: { fontSize: 11, color: '#64748b', marginTop: 2 },
-  ratePrice: { fontSize: 13, fontWeight: '900', color: '#9C2007' },
+  ratePrice: { fontSize: 13, fontWeight: '900', color: COLORS.primary },
   rateId: { fontSize: 10, color: '#94a3b8' },
   actionRow: { flexDirection: 'row', gap: 8, marginTop: 4 },
   primaryBtn: {
@@ -689,7 +679,7 @@ const styles = StyleSheet.create({
   msgTextSuccess: { color: '#065f46' },
   msgTextInfo: { color: '#9a3412' },
   labelBtn: { marginTop: 6, alignSelf: 'flex-start' },
-  labelBtnText: { fontSize: 12, fontWeight: '800', color: '#9C2007', textDecorationLine: 'underline' },
+  labelBtnText: { fontSize: 12, fontWeight: '800', color: COLORS.primary, textDecorationLine: 'underline' },
   warnBox: { backgroundColor: '#fffbeb', borderWidth: 1, borderColor: '#fde68a', borderRadius: 8, padding: 12 },
   warnText: { fontSize: 12, color: '#92400e', fontWeight: '600' },
 });

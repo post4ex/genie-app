@@ -1658,6 +1658,7 @@ function MainApp() {
               multiboxMap={multiboxMap}
               token={token}
               apiBase={API_BASE}
+              user={user}
               role={user?.ROLE || 'STAFF'}
               onRefresh={onRefresh}
               onBackHome={handleBackToDashboard}

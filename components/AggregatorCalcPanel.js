@@ -6,6 +6,8 @@ import {
   ActivityIndicator,
   StyleSheet,
 } from 'react-native';
+import { COLORS } from '../styles/theme';
+import Button from './Button';
 import Dropdown from './Dropdown';
 
 const AGGREGATOR_OPTIONS = [
@@ -219,17 +221,14 @@ export default function AggregatorCalcPanel({
           />
         </View>
 
-        <TouchableOpacity
-          style={[styles.primaryBtn, calculating && styles.btnDisabled]}
+        <Button
+          variant="primary"
+          size="md"
+          loading={calculating}
           disabled={calculating}
+          label="Calculate Live Rates"
           onPress={handleCalculate}
-        >
-          {calculating ? (
-            <ActivityIndicator color="#fff" size="small" />
-          ) : (
-            <Text style={styles.primaryBtnText}>Calculate Live Rates</Text>
-          )}
-        </TouchableOpacity>
+        />
       </View>
 
       {Array.isArray(rates) ? (
@@ -280,9 +279,9 @@ const styles = StyleSheet.create({
   previewBox: { borderWidth: 1, borderColor: '#fed7aa', backgroundColor: '#fff7ed', borderRadius: 12, padding: 12 },
   previewTitle: { fontSize: 12, fontWeight: '800', color: '#7c2d12', flexShrink: 1 },
   previewSub: { fontSize: 11, color: '#9a3412', marginTop: 4 },
-  segBadge: { backgroundColor: '#9C2007', borderRadius: 6, paddingHorizontal: 8, paddingVertical: 2 },
+  segBadge: { backgroundColor: COLORS.primary, borderRadius: 6, paddingHorizontal: 8, paddingVertical: 2 },
   segBadgeText: { color: '#fff', fontSize: 10, fontWeight: '800' },
-  card: { borderWidth: 1, borderColor: '#e2e8f0', backgroundColor: '#f8fafc', borderRadius: 14, padding: 12, gap: 8 },
+  card: { borderWidth: 1, borderColor: '#e2e8f0', backgroundColor: COLORS.background, borderRadius: 14, padding: 12, gap: 8 },
   cardHeading: { fontSize: 10.5, fontWeight: '800', color: '#475569', letterSpacing: 0.6 },
   walletBadge: { backgroundColor: '#ecfdf5', borderWidth: 1, borderColor: '#a7f3d0', borderRadius: 6, paddingHorizontal: 8, paddingVertical: 2 },
   walletText: { fontSize: 11, fontWeight: '800', color: '#047857' },
@@ -300,7 +299,7 @@ const styles = StyleSheet.create({
   rateName: { fontSize: 13, fontWeight: '800', color: '#0f172a' },
   rateMeta: { fontSize: 11, color: '#64748b', marginTop: 2 },
   rateSub: { fontSize: 10, color: '#94a3b8', marginTop: 2 },
-  ratePrice: { fontSize: 14, fontWeight: '900', color: '#9C2007' },
+  ratePrice: { fontSize: 14, fontWeight: '900', color: COLORS.primary },
   rateId: { fontSize: 10, color: '#94a3b8' },
   msgBox: { borderRadius: 10, padding: 10, borderWidth: 1 },
   msgError: { backgroundColor: '#fef2f2', borderColor: '#fecaca' },

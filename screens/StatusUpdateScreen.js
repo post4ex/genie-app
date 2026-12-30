@@ -260,7 +260,7 @@ const StatusRow = React.memo(function StatusRow({ order, b2b2cMap, modesMap, shi
 });
 
 const StatusUpdateScreen = React.memo(function StatusUpdateScreen({
-  orders = [], token = '', apiBase = '', role = 'STAFF', onRefresh,
+  orders = [], token = '', apiBase = '', user = null, role = 'STAFF', onRefresh,
   b2b2cMap = {}, carriersMap = {}, modesMap = {}, shipmentsMap = {},
   productsMap = {}, multiboxMap = {},
   onBackHome = null, isActive = true,
@@ -694,6 +694,7 @@ const StatusUpdateScreen = React.memo(function StatusUpdateScreen({
           onClose={() => { clearAutoQuery(); setAssignTarget(null); }}
           order={assignTarget}
           token={token}
+          user={user}
           apiBase={apiBase}
           b2b2cMap={b2b2cMap}
           carriersMap={carriersMap}

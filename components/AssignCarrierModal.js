@@ -5,9 +5,10 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import {
   StyleSheet, View, Text, Modal, ScrollView, Pressable, TouchableOpacity,
-  TextInput, Platform, Keyboard, KeyboardAvoidingView
+  Platform, Keyboard, KeyboardAvoidingView
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { COLORS, RADIUS } from '../styles/theme';
 import Button from './Button';
 import Dropdown from './Dropdown';
 import DatePickerModal from './DatePickerModal';
@@ -22,7 +23,7 @@ import AggregatorSyncPanel, { isAutoSyncCarrier } from './AggregatorSyncPanel';
 import AggregatorCalcPanel from './AggregatorCalcPanel';
 import { fmtDate } from '../utils/formatIST';
 
-const BRAND = ['#9C2007', '#f59e0b'];
+const BRAND = [COLORS.primary, '#f59e0b'];
 // Notification audience — same labels/defaults as the web Assign Carrier form
 // (defaults match config.py WA_*_CARRIER: client + groups on).
 const NOTIFY_OPTIONS = [
@@ -36,6 +37,16 @@ const DEFAULT_CARRIERS = [
   'DELHIVERY', 'BLUEDART', 'DTDC', 'TRACKON', 'PROFESSIONAL',
   'SAFEEXPRESS', 'SPOTON', 'V-XPRESS', 'TCI EXPRESS', 'FEDEX', 'DHL', 'OTHER'
 ];
+
+const formatDateStr = (val) => {
+  if (!val) return '';
+  const date = new Date(typeof val === 'number' ? (val > 1e10 ? val : val * 1000) : val);
+  if (isNaN(date.getTime())) return String(val);
+  const y = date.getFullYear();
+  const m = String(date.getMonth() + 1).padStart(2, '0');
+  const d = String(date.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+};
 
 const formatDateDisplay = (dateStr) => {
   if (!dateStr) return 'Select Date';
@@ -63,6 +74,7 @@ export default function AssignCarrierModal({
   const insets = useSafeAreaInsets();
   const showToast = useToast();
   const otpGate = useOtpGate({ apiBase, token, user });
+  const closeTimerRef = useRef(null);
   const [carrier, setCarrier] = useState('');
   const [awb, setAwb] = useState('');
   const [orderDate, setOrderDate] = useState('');
@@ -74,7 +86,12 @@ export default function AssignCarrierModal({
     if (response.tone === 'error') {
       showToast({ title: 'Assign Carrier Failed', msg: response.message, tone: 'error' });
     }
-  }, [response]);
+  }, [response, showToast]);
+  useEffect(() => {
+    return () => {
+      if (closeTimerRef.current) clearTimeout(closeTimerRef.current);
+    };
+  }, []);
   const [fieldErrors, setFieldErrors] = useState({ carrier: '', awb: '' });
   const [notifyOpts, setNotifyOpts] = useState(DEFAULT_NOTIFY);
   const [activeTab, setActiveTab] = useState('manual');
@@ -105,6 +122,10 @@ export default function AssignCarrierModal({
 
   useEffect(() => {
     if (visible && order) {
+      if (closeTimerRef.current) {
+        clearTimeout(closeTimerRef.current);
+        closeTimerRef.current = null;
+      }
       setCarrier(order.CARRIER || '');
       setAwb(order.AWB_NUMBER || '');
       setOrderDate(order.ORDER_DATE ? formatDateStr(order.ORDER_DATE) : '');
@@ -116,16 +137,6 @@ export default function AssignCarrierModal({
       setActiveTab('manual');
     }
   }, [visible, order]);
-
-  const formatDateStr = (val) => {
-    if (!val) return '';
-    const date = new Date(typeof val === 'number' ? (val > 1e10 ? val : val * 1000) : val);
-    if (isNaN(date.getTime())) return String(val);
-    const y = date.getFullYear();
-    const m = String(date.getMonth() + 1).padStart(2, '0');
-    const d = String(date.getDate()).padStart(2, '0');
-    return `${y}-${m}-${d}`;
-  };
 
   const handleSubmit = async () => {
     if (isManagerPlus && !awb.trim() && isAutoSyncCarrier(carrier)) {
@@ -185,9 +196,14 @@ export default function AssignCarrierModal({
       Keyboard.dismiss();
       // Popup behaviour: green confirmation, then close (web acPopupModal).
       setResponse({ tone: 'success', message: 'Order updated successfully.' });
-      setTimeout(() => onClose(), 700);
+      if (closeTimerRef.current) clearTimeout(closeTimerRef.current);
+      closeTimerRef.current = setTimeout(() => {
+        closeTimerRef.current = null;
+        onClose();
+      }, 700);
     } catch (err) {
       setLoading(false);
+      if (String(err?.message || '').toLowerCase() === 'cancelled') return;
       setResponse({ tone: 'error', message: `Error: ${err.message || 'Network error assigning carrier'}` });
     }
   };
@@ -195,7 +211,7 @@ export default function AssignCarrierModal({
   if (!visible) return null;
 
   return (
-    <Modal visible={visible} animationType="slide" transparent onRequestClose={onClose}>
+    <Modal visible={visible} animationType="slide" transparent statusBarTranslucent onRequestClose={onClose}>
       <View style={styles.overlay}>
         <TouchableOpacity
           activeOpacity={1}
@@ -506,7 +522,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  checkboxOn: { backgroundColor: '#2563eb', borderColor: '#2563eb' },
+  checkboxOn: { backgroundColor: COLORS.primary, borderColor: COLORS.primary },
   notifyLabel: { color: '#334155', fontSize: 12.5, fontWeight: '700' },
 
   readonlyField: {
@@ -517,10 +533,10 @@ const styles = StyleSheet.create({
     paddingHorizontal: 12,
     paddingVertical: 11,
   },
-  readonlyText: { color: '#0f172a', fontSize: 13, fontWeight: '700' },
-  fieldError: { color: '#dc2626', fontSize: 11, fontWeight: '700', marginTop: 4 },
+  readonlyText: { color: COLORS.textPrimary, fontSize: 13, fontWeight: '700' },
+  fieldError: { color: COLORS.error, fontSize: 11, fontWeight: '700', marginTop: 4 },
   sectionCard: {
-    backgroundColor: '#f8fafc',
+    backgroundColor: COLORS.background,
     borderWidth: 1,
     borderColor: '#e2e8f0',
     borderRadius: 14,
@@ -530,14 +546,14 @@ const styles = StyleSheet.create({
   fieldRow: { flexDirection: 'row', gap: 10, marginTop: 14 },
   dateField: { flex: 1, minWidth: 0 },
   datePickerBtn: {
-    backgroundColor: '#ffffff',
+    backgroundColor: COLORS.cardBg,
     borderWidth: 1,
-    borderColor: '#cbd5e1',
-    borderRadius: 11,
+    borderColor: COLORS.border,
+    borderRadius: RADIUS.lg,
     paddingHorizontal: 12,
     paddingVertical: 10,
   },
-  dateText: { fontSize: 13, color: '#0f172a', fontWeight: '700' },
+  dateText: { fontSize: 13, color: COLORS.textPrimary, fontWeight: '700' },
 
   // Response banner (web #ac-response)
   responseBanner: { borderWidth: 1, borderRadius: 10, padding: 12, marginBottom: 12 },
