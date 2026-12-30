@@ -17,6 +17,7 @@ import Icon, { GradientGlyph } from './icons';
 import { useToast } from './Toast';
 import LoadingOverlay from './LoadingOverlay';
 import SegmentedToggle from './SegmentedToggle';
+import { useOtpGate } from './OtpGate';
 import AggregatorSyncPanel, { isAutoSyncCarrier } from './AggregatorSyncPanel';
 import AggregatorCalcPanel from './AggregatorCalcPanel';
 import { fmtDate } from '../utils/formatIST';
@@ -52,6 +53,7 @@ export default function AssignCarrierModal({
   onClose,
   order,
   token,
+  user,
   apiBase,
   b2b2cMap = {},
   carriersMap = {},
@@ -60,6 +62,7 @@ export default function AssignCarrierModal({
 }) {
   const insets = useSafeAreaInsets();
   const showToast = useToast();
+  const otpGate = useOtpGate({ apiBase, token, user });
   const [carrier, setCarrier] = useState('');
   const [awb, setAwb] = useState('');
   const [orderDate, setOrderDate] = useState('');
@@ -145,11 +148,20 @@ export default function AssignCarrierModal({
     setResponse(null);
 
     try {
+      const isReassign = Boolean(String(order?.CARRIER || '').trim() && String(order?.AWB_NUMBER || '').trim());
+      let writeToken = '';
+      if (isReassign) {
+        setLoading(false);
+        writeToken = await otpGate.open('order_write', String(reference), 'Re-assign Carrier (2FA / OTP)');
+        if (!writeToken) return;
+        setLoading(true);
+      }
       const payload = {
         reference: reference,
         CARRIER: carrier.trim().toUpperCase(),
         AWB_NUMBER: awb.trim().toUpperCase(),
         notify: notifyOpts,
+        ...(writeToken ? { write_token: writeToken } : {}),
       };
       if (orderDate.trim()) payload.ORDER_DATE = new Date(orderDate.trim()).getTime();
       if (transitDate.trim()) payload.TRANSIT_DATE = new Date(transitDate.trim()).getTime();
@@ -261,6 +273,7 @@ export default function AssignCarrierModal({
                   reference={String(reference)}
                   apiBase={apiBase}
                   token={token}
+                  user={user}
                   isManagerPlus={isManagerPlus}
                   onSuccess={(res) => {
                     if (res.carrier_code) setCarrier(res.carrier_code);
@@ -414,6 +427,7 @@ export default function AssignCarrierModal({
           </View>
         </KeyboardAvoidingView>
       </View>
+      {otpGate.gate}
     </Modal>
   );
 }

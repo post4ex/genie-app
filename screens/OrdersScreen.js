@@ -1525,6 +1525,7 @@ function OrdersScreen({
                       reference={String(assignSelectedOrder.REFERENCE)}
                       apiBase={apiBase}
                       token={token}
+                      user={user}
                       isManagerPlus={isManagerPlus}
                       onSuccess={(res) => {
                         if (res.carrier_code) setAssignCarrier(res.carrier_code);
@@ -1992,6 +1993,7 @@ return (
         onClose={() => setAssignTargetOrder(null)}
         order={assignTargetOrder}
         token={token}
+        user={user}
         apiBase={apiBase}
         b2b2cMap={b2b2cMap}
         carriersMap={carriersMap}

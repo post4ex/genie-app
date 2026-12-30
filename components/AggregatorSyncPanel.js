@@ -9,6 +9,7 @@ import {
   Alert,
 } from 'react-native';
 import Dropdown from './Dropdown';
+import { useOtpGate } from './OtpGate';
 
 export const AUTO_SYNC_CARRIERS = ['DELHIVERY', 'DTDC', 'BLUEDART', 'XPRESSBEES'];
 
@@ -55,9 +56,11 @@ export default function AggregatorSyncPanel({
   reference,
   apiBase,
   token,
+  user,
   isManagerPlus = false,
   onSuccess,
 }) {
+  const otpGate = useOtpGate({ apiBase, token, user });
   const [loadingInit, setLoadingInit] = useState(true);
   const [preview, setPreview] = useState(null);
   const [warehouses, setWarehouses] = useState([]);
@@ -233,15 +236,53 @@ export default function AggregatorSyncPanel({
     setMsg(null);
     setExecuting(true);
     try {
-      const res = await apiFetch('/api/aggregators/execute-carrier', 'POST', {
-        aggregator,
-        reference,
-        custom_order_id: customOrderId,
-        courier_id: selectedCourier.courierId,
-        courier_name: selectedCourier.courierName,
-        segment_type: draftSegment || null,
-        risk_type_id: riskTypeId,
-      });
+      const doExec = async (writeToken = '') => {
+        return apiFetch('/api/aggregators/execute-carrier', 'POST', {
+          aggregator,
+          reference,
+          custom_order_id: customOrderId,
+          courier_id: selectedCourier.courierId,
+          courier_name: selectedCourier.courierName,
+          segment_type: draftSegment || null,
+          risk_type_id: riskTypeId,
+          write_token: writeToken,
+        });
+      };
+
+      let res;
+      if (preview?.is_reassign) {
+        const writeToken = await otpGate.open(
+          'order_write',
+          String(reference),
+          'Re-assign Carrier (2FA / OTP)'
+        );
+        if (!writeToken) {
+          setExecuting(false);
+          return;
+        }
+        res = await doExec(writeToken);
+      } else {
+        try {
+          res = await doExec('');
+        } catch (innerErr) {
+          const msgTxt = String(innerErr?.message || '');
+          if (msgTxt.toUpperCase().includes('2FA') || msgTxt.toUpperCase().includes('OTP')) {
+            const writeToken = await otpGate.open(
+              'order_write',
+              String(reference),
+              'Re-assign Carrier (2FA / OTP)'
+            );
+            if (!writeToken) {
+              setExecuting(false);
+              return;
+            }
+            res = await doExec(writeToken);
+          } else {
+            throw innerErr;
+          }
+        }
+      }
+
       const d = res.data || {};
       setIsManifested(true);
       setMsg({
@@ -251,7 +292,9 @@ export default function AggregatorSyncPanel({
       });
       onSuccess?.(d);
     } catch (err) {
-      setMsg({ tone: 'error', text: `Execute failed: ${err.message}` });
+      if (String(err?.message || '').toLowerCase() !== 'cancelled') {
+        setMsg({ tone: 'error', text: `Execute failed: ${err.message}` });
+      }
     } finally {
       setExecuting(false);
     }
@@ -260,25 +303,14 @@ export default function AggregatorSyncPanel({
   const handleDeleteDraft = async () => {
     if (!customOrderId) return;
     setMsg(null);
-    if (isManifested) {
-      Alert.alert(
-        'Warning: Manifested Order',
-        'This order is already MANIFESTED. Cancelling a manifested order requires 2FA/OTP verification on Web.',
-        [{ text: 'OK' }]
-      );
-      setMsg({
-        tone: 'error',
-        text: 'Order is already manifested. Please use Web with 2FA/OTP to cancel a manifested shipment.',
-      });
-      return;
-    }
-    setDeletingDraft(true);
-    try {
+
+    const doDelete = async (confirmCancel = false, writeToken = '') => {
       const delRes = await apiFetch('/api/aggregators/delete-draft', 'POST', {
         aggregator,
         reference,
         custom_order_id: customOrderId,
-        confirm_cancel: false,
+        confirm_cancel: !!confirmCancel,
+        write_token: writeToken || '',
       });
       const dd = delRes.data || {};
       setCustomOrderId('');
@@ -291,12 +323,56 @@ export default function AggregatorSyncPanel({
           ? { tone: 'success', text: `Order cancelled on ${aggregator} and local cache cleared. (${dd.remote_message || 'OK'})` }
           : { tone: 'info', text: `Local draft cleared. ${dd.remote_message || 'Draft was not manifested.'}` }
       );
+    };
+
+    const confirmAndCancel = (reasonText) => {
+      Alert.alert(
+        'Warning: Manifested Order',
+        `${reasonText || 'This order is already MANIFESTED.'}\n\nContinuing will CANCEL the live shipment on ${aggregator}. Are you sure?`,
+        [
+          { text: 'Keep Order', style: 'cancel' },
+          {
+            text: 'Cancel Shipment',
+            style: 'destructive',
+            onPress: async () => {
+              setDeletingDraft(true);
+              try {
+                const writeToken = await otpGate.open(
+                  'order_write',
+                  String(reference),
+                  'Cancel Manifested Order (2FA / OTP)'
+                );
+                if (!writeToken) return;
+                await doDelete(true, writeToken);
+              } catch (err) {
+                if (String(err?.message || '').toLowerCase() !== 'cancelled') {
+                  setMsg({ tone: 'error', text: `Cancel failed: ${err.message}` });
+                }
+              } finally {
+                setDeletingDraft(false);
+              }
+            },
+          },
+        ]
+      );
+    };
+
+    if (isManifested) {
+      confirmAndCancel('This order is already MANIFESTED.');
+      return;
+    }
+
+    setDeletingDraft(true);
+    try {
+      await doDelete(false, '');
     } catch (err) {
       const errText = String(err.message || '');
       if (errText.toUpperCase().includes('MANIFESTED')) {
         setIsManifested(true);
+        confirmAndCancel(errText);
+      } else {
+        setMsg({ tone: 'error', text: `Delete Draft failed: ${errText}` });
       }
-      setMsg({ tone: 'error', text: `Delete Draft failed: ${errText}` });
     } finally {
       setDeletingDraft(false);
     }
@@ -514,6 +590,7 @@ export default function AggregatorSyncPanel({
           ) : null}
         </View>
       ) : null}
+      {otpGate.gate}
     </View>
   );
 }
