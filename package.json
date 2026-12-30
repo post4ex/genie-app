@@ -1,6 +1,6 @@
 {
   "name": "genie-react",
-  "version": "1.2.134",
+  "version": "1.2.135",
   "main": "index.js",
   "scripts": {
     "start": "bash start.sh",
