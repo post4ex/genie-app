@@ -5,6 +5,16 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ---
 
+## [1.2.136] — 2026-12-30
+
+### OTA Update
+- Align AssignCarrierModal and aggregator panels with app theme & Button system
+- Pass user prop through App -> StatusUpdateScreen -> AssignCarrierModal for 2FA/TOTP (useOtpGate)
+- Fix OTP cancel error handling and add close timer cleanup in AssignCarrierModal
+- Auto-update CHANGELOG.md and AboutAppPanel history in GitHub Actions workflow
+
+---
+
 ## [1.1.1] — 2026-08-13
 
 ### Added

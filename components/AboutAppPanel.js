@@ -27,6 +27,19 @@ const _isNewerVersion = (candidate, current) => {
 // Updates History / Changelog Timeline
 const UPDATE_HISTORY = [
   {
+    version: 'v1.2.136',
+    date: '30 Dec 2026',
+    type: 'OTA Update',
+    tagColor: '#3b82f6',
+    tagBg: '#dbeafe',
+    changes: [
+      "Align AssignCarrierModal and aggregator panels with app theme & Button system",
+      "Pass user prop through App -> StatusUpdateScreen -> AssignCarrierModal for 2FA/TOTP (useOtpGate)",
+      "Fix OTP cancel error handling and add close timer cleanup in AssignCarrierModal",
+      "Auto-update CHANGELOG.md and AboutAppPanel history in GitHub Actions workflow",
+    ],
+  },
+  {
     version: 'v1.2.1',
     date: '13 Aug 2026',
     type: 'Native & OTA Release',
