@@ -48,17 +48,28 @@ export default function AggregatorCalcPanel({
   const [msg, setMsg] = useState(null);
 
   const apiFetch = useCallback(
-    async (path, method = 'GET', body = null) => {
+    async (path, method = 'GET', body = null, timeoutMs = 15000) => {
       const headers = { 'Content-Type': 'application/json' };
       if (token) headers.Authorization = `Bearer ${token}`;
-      const opts = { method, headers };
-      if (body !== null && method !== 'GET') opts.body = JSON.stringify(body);
-      const res = await fetch(`${apiBase}${path}`, opts);
-      const json = await res.json().catch(() => ({}));
-      if (!res.ok || json.status === 'error') {
-        throw new Error(json.detail || json.message || `Request failed (${res.status})`);
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), timeoutMs);
+      try {
+        const opts = { method, headers, signal: controller.signal };
+        if (body !== null && method !== 'GET') opts.body = JSON.stringify(body);
+        const res = await fetch(`${apiBase}${path}`, opts);
+        const json = await res.json().catch(() => ({}));
+        if (!res.ok || json.status === 'error') {
+          throw new Error(json.detail || json.message || `Request failed (${res.status})`);
+        }
+        return json;
+      } catch (err) {
+        if (err?.name === 'AbortError') {
+          throw new Error(`Request timed out (${Math.round(timeoutMs / 1000)}s): ${path}`);
+        }
+        throw err;
+      } finally {
+        clearTimeout(timer);
       }
-      return json;
     },
     [apiBase, token]
   );
@@ -92,17 +103,24 @@ export default function AggregatorCalcPanel({
   useEffect(() => {
     let active = true;
     async function init() {
-      if (!isManagerPlus || !reference) return;
+      if (!isManagerPlus || !reference) {
+        setLoadingInit(false);
+        return;
+      }
       setLoadingInit(true);
       setMsg(null);
       setRates(null);
       try {
-        const [prevRes] = await Promise.all([
+        const [prevSettled] = await Promise.allSettled([
           apiFetch(`/api/aggregators/order-preview?reference=${encodeURIComponent(reference)}`),
           loadAggMeta('bigship'),
         ]);
         if (!active) return;
-        setPreview(prevRes.data || {});
+        if (prevSettled.status === 'fulfilled') {
+          setPreview(prevSettled.value?.data || {});
+        } else {
+          setMsg({ tone: 'error', text: `Preview: ${prevSettled.reason?.message || 'Failed'}` });
+        }
       } catch (err) {
         if (active) setMsg({ tone: 'error', text: `Init error: ${err.message}` });
       } finally {

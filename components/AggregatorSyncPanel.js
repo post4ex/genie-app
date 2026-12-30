@@ -87,17 +87,28 @@ export default function AggregatorSyncPanel({
   const [msg, setMsg] = useState(null); // { text, tone: 'info'|'success'|'error', labelUrl? }
 
   const apiFetch = useCallback(
-    async (path, method = 'GET', body = null) => {
+    async (path, method = 'GET', body = null, timeoutMs = 15000) => {
       const headers = { 'Content-Type': 'application/json' };
       if (token) headers.Authorization = `Bearer ${token}`;
-      const opts = { method, headers };
-      if (body !== null && method !== 'GET') opts.body = JSON.stringify(body);
-      const res = await fetch(`${apiBase}${path}`, opts);
-      const json = await res.json().catch(() => ({}));
-      if (!res.ok || json.status === 'error') {
-        throw new Error(json.detail || json.message || `Request failed (${res.status})`);
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), timeoutMs);
+      try {
+        const opts = { method, headers, signal: controller.signal };
+        if (body !== null && method !== 'GET') opts.body = JSON.stringify(body);
+        const res = await fetch(`${apiBase}${path}`, opts);
+        const json = await res.json().catch(() => ({}));
+        if (!res.ok || json.status === 'error') {
+          throw new Error(json.detail || json.message || `Request failed (${res.status})`);
+        }
+        return json;
+      } catch (err) {
+        if (err?.name === 'AbortError') {
+          throw new Error(`Request timed out (${Math.round(timeoutMs / 1000)}s): ${path}`);
+        }
+        throw err;
+      } finally {
+        clearTimeout(timer);
       }
-      return json;
     },
     [apiBase, token]
   );
@@ -148,37 +159,56 @@ export default function AggregatorSyncPanel({
   useEffect(() => {
     let active = true;
     async function init() {
-      if (!isManagerPlus || !reference) return;
+      if (!isManagerPlus || !reference) {
+        setLoadingInit(false);
+        return;
+      }
       setLoadingInit(true);
       setMsg(null);
       setCustomOrderId('');
       setRates([]);
       setSelectedCourier(null);
       try {
-        const [prevRes, whRes] = await Promise.all([
+        const [prevSettled, whSettled] = await Promise.allSettled([
           apiFetch(`/api/aggregators/order-preview?reference=${encodeURIComponent(reference)}`),
           apiFetch('/api/aggregators/warehouses?aggregator=bigship'),
           loadBalance('bigship'),
         ]);
         if (!active) return;
-        const p = prevRes.data || {};
-        const whs = whRes.data || [];
-        setPreview(p);
-        setWarehouses(whs);
-        if (whs.length > 0) {
-          setWarehouseId(String(whs[0].warehouseId));
+
+        const errs = [];
+        if (prevSettled.status === 'fulfilled') {
+          const p = prevSettled.value?.data || {};
+          setPreview(p);
+          if (p.existing_draft && p.existing_draft.custom_order_id) {
+            const d = p.existing_draft;
+            if (d.warehouse_id) setWarehouseId(String(d.warehouse_id));
+            if (d.segment_type) setSegmentOverride(d.segment_type);
+            setCustomOrderId(String(d.custom_order_id));
+            setDraftSegment(d.segment_type || p.segment_type || '');
+            setRates(Array.isArray(d.rates) ? d.rates : []);
+            setMsg({
+              tone: 'info',
+              text: `Existing draft loaded (${d.custom_order_id}). Select a courier to manifest, or Save to refresh rates.`,
+            });
+          }
+        } else {
+          errs.push(`Preview: ${prevSettled.reason?.message || 'Failed'}`);
         }
-        if (p.existing_draft && p.existing_draft.custom_order_id) {
-          const d = p.existing_draft;
-          if (d.warehouse_id) setWarehouseId(String(d.warehouse_id));
-          if (d.segment_type) setSegmentOverride(d.segment_type);
-          setCustomOrderId(String(d.custom_order_id));
-          setDraftSegment(d.segment_type || p.segment_type || '');
-          setRates(Array.isArray(d.rates) ? d.rates : []);
-          setMsg({
-            tone: 'info',
-            text: `Existing draft loaded (${d.custom_order_id}). Select a courier to manifest, or Save to refresh rates.`,
-          });
+
+        if (whSettled.status === 'fulfilled') {
+          const whs = whSettled.value?.data || [];
+          setWarehouses(whs);
+          if (whs.length > 0) {
+            setWarehouseId((cur) => cur || String(whs[0].warehouseId));
+          }
+        } else {
+          setWarehouses([]);
+          errs.push(`Warehouses: ${whSettled.reason?.message || 'Failed'}`);
+        }
+
+        if (errs.length) {
+          setMsg({ tone: 'error', text: errs.join(' | ') });
         }
       } catch (err) {
         if (active) setMsg({ tone: 'error', text: `Init error: ${err.message}` });
