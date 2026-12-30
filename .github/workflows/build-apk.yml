@@ -25,6 +25,8 @@ jobs:
     steps:
       - name: Checkout Code
         uses: actions/checkout@v7
+        with:
+          fetch-depth: 20
 
       - name: Setup Node.js
         uses: actions/setup-node@v7
@@ -67,6 +69,81 @@ jobs:
             console.log(`Synced version=${buildVer} (versionCode=${versionCode}), tag=${tagName}`);
           '
 
+      - name: Auto-update Changelog & AboutAppPanel History
+        env:
+          BUILD_VER: ${{ steps.get_version.outputs.VERSION }}
+          IS_OTA: ${{ inputs.ota_only || contains(github.event.head_commit.message, '[ota]') }}
+        run: |
+          node -e '
+            const fs = require("fs");
+            const { execSync } = require("child_process");
+            const verTag = process.env.BUILD_VER || "";
+            const ver = verTag.replace(/^v/, "");
+            const isOta = process.env.IS_OTA === "true";
+            if (!ver) process.exit(0);
+
+            let commits = [];
+            try {
+              const raw = execSync("git log -n 20 --pretty=format:%s", { encoding: "utf8" });
+              for (const line of raw.split("\n")) {
+                const s = line.trim();
+                if (!s) continue;
+                if (s.startsWith("chore(release)")) break;
+                if (s.startsWith("Merge ")) continue;
+                commits.push(s);
+              }
+            } catch (_) {}
+            if (!commits.length) commits = ["Updates and stability improvements"];
+
+            // 1. Update components/AboutAppPanel.js UPDATE_HISTORY
+            const aboutPath = "./components/AboutAppPanel.js";
+            if (fs.existsSync(aboutPath)) {
+              let about = fs.readFileSync(aboutPath, "utf8");
+              if (!about.includes(`version: \x27v${ver}\x27`) && !about.includes(`version: "v${ver}"`) && about.includes("const UPDATE_HISTORY = [")) {
+                const dateStr = new Date().toLocaleDateString("en-GB", { day: "2-digit", month: "short", year: "numeric" });
+                const entryType = isOta ? "OTA Update" : "Native & OTA Release";
+                const tagColor = isOta ? "#3b82f6" : "#16a34a";
+                const tagBg = isOta ? "#dbeafe" : "#dcfce7";
+                const lines = commits.map(c => `      ${JSON.stringify(c)},`).join("\n");
+                const entry = [
+                  "  {",
+                  `    version: \x27v${ver}\x27,`,
+                  `    date: \x27${dateStr}\x27,`,
+                  `    type: \x27${entryType}\x27,`,
+                  `    tagColor: \x27${tagColor}\x27,`,
+                  `    tagBg: \x27${tagBg}\x27,`,
+                  "    changes: [",
+                  lines,
+                  "    ],",
+                  "  },",
+                ].join("\n");
+                about = about.replace("const UPDATE_HISTORY = [", `const UPDATE_HISTORY = [\n${entry}`);
+                fs.writeFileSync(aboutPath, about);
+                console.log(`Updated AboutAppPanel.js with v${ver} (${commits.length} change(s))`);
+              }
+            }
+
+            // 2. Update CHANGELOG.md
+            const clPath = "./CHANGELOG.md";
+            if (fs.existsSync(clPath)) {
+              let cl = fs.readFileSync(clPath, "utf8");
+              if (!cl.includes(`## [${ver}]`)) {
+                const isoDate = new Date().toISOString().split("T")[0];
+                const label = isOta ? "OTA Update" : "Native & OTA Release";
+                const section = `## [${ver}] — ${isoDate}\n\n### ${label}\n${commits.map(c => `- ${c}`).join("\n")}\n\n---\n\n`;
+                const dividerIdx = cl.indexOf("\n---\n");
+                if (dividerIdx !== -1) {
+                  const insertAt = dividerIdx + "\n---\n".length;
+                  cl = cl.slice(0, insertAt) + "\n" + section + cl.slice(insertAt).replace(/^\n+/, "");
+                } else {
+                  cl = section + cl;
+                }
+                fs.writeFileSync(clPath, cl);
+                console.log(`Updated CHANGELOG.md with ${ver}`);
+              }
+            }
+          '
+
       - name: Export JS Bundle & Generate OTA Manifest
         run: |
           rm -rf dist
@@ -78,7 +155,7 @@ jobs:
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add package.json app.json dist/
+          git add package.json app.json components/AboutAppPanel.js CHANGELOG.md dist/
           if ! git diff --cached --quiet; then
             git commit -m "chore(release): ${{ steps.get_version.outputs.VERSION }} OTA bundle [skip ci]"
             git push origin HEAD:refs/heads/main
