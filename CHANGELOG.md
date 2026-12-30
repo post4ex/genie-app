@@ -5,6 +5,13 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ---
 
+## [1.2.138] — 2026-12-30
+
+### Native & OTA Release
+- fix(aggregators): add 15s timeout and decouple preview/warehouse/balance init
+
+---
+
 ## [1.2.136] — 2026-12-30
 
 ### OTA Update
