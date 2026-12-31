@@ -126,7 +126,7 @@ const NATIVE_BARCODE_TYPES = ['qr', 'code128', 'code39', 'ean13', 'ean8', 'upc_a
 const UPLOAD_GRAD = ['#0284c7', '#2563eb'];
 
 function UploaderScreen({
-  orders = [], b2b2cMap = {}, productsMap = {}, uploadsMap = {}, token = '', apiBase = '',
+  orders = [], b2b2cMap = {}, b2bList = [], productsMap = {}, uploadsMap = {}, token = '', apiBase = '',
   user = null, role = 'STAFF', onRefresh, onClose, initialOrder = null, initialType = null,
   defaultType = null, hiddenTypes = [], enforceRoleRestrictions = false, modalMode = false,
   launchKey = '', onBackHome = null, isActive = true,
@@ -149,8 +149,38 @@ function UploaderScreen({
   const [selectedOrder, setSelectedOrder] = useState(null);
   // Web selectedUploadTypes = Set(['Product','MultiBox'])
   const [selectedTypes, setSelectedTypes] = useState(['Product', 'MultiBox']);
-  // Web #notify-options-strip — client/groups checked by default.
-  const [notify, setNotify] = useState({ consignor: false, consignee: false, client: true, groups: true });
+  // Web #notify-options-strip — auto-set Groups / Client from selected order's WP_GROUP.
+  const [notify, setNotify] = useState({ consignor: false, consignee: false, client: false, groups: false });
+
+  useEffect(() => {
+    if (!selectedOrder) {
+      setNotify((prev) => ({ ...prev, client: false, groups: false }));
+      return;
+    }
+    const list = Array.isArray(b2bList) ? b2bList : Object.values(b2bList || {});
+    const codeKey = String(selectedOrder.CODE || '').trim().toUpperCase();
+    const clientRec = list.find((c) => String(c?.CODE || '').trim().toUpperCase() === codeKey);
+    const raw = clientRec?.WP_GROUP;
+    let hasGroup = false;
+    if (Array.isArray(raw)) {
+      hasGroup = raw.some((v) => String(v || '').trim().length > 0);
+    } else if (raw) {
+      const s = String(raw).trim();
+      if (s && s !== '[]' && s !== 'null' && s !== 'undefined') {
+        if (s.startsWith('[')) {
+          try {
+            const p = JSON.parse(s);
+            hasGroup = Array.isArray(p) && p.some((v) => String(v || '').trim().length > 0);
+          } catch {
+            hasGroup = s.split(',').some((v) => v.trim().length > 0);
+          }
+        } else {
+          hasGroup = s.split(',').some((v) => v.trim().length > 0);
+        }
+      }
+    }
+    setNotify((prev) => ({ ...prev, groups: hasGroup, client: !hasGroup }));
+  }, [selectedOrder, b2bList]);
   const [imageQueue, setImageQueue] = useState([]);             // web imageQueue
   const [imageIndex, setImageIndex] = useState(0);              // web currentImageIndex
   const [stagedRows, setStagedRows] = useState([]);             // web #data-table-body rows

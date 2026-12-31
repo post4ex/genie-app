@@ -911,7 +911,61 @@ export default memo(function BookOrderScreen({
   const [optConsignor, setOptConsignor] = useState(true);
   const [optConsignee, setOptConsignee] = useState(false);
   const [optClient, setOptClient] = useState(false);
-  const [optGroups, setOptGroups] = useState(true);
+  const [optGroups, setOptGroups] = useState(false);
+
+  // Auto-sync all booking checkboxes:
+  // - Edit mode OR orderDate older than 1 day => uncheck all boxes
+  // - Otherwise => FrightZero = !TOPAY, Consignor = true, Consignee = TOPAY || COD,
+  //   Groups/Client follow selected client's WP_GROUP
+  useEffect(() => {
+    let isOldDate = false;
+    if (orderDate) {
+      const d = new Date(String(orderDate).trim() + 'T00:00:00');
+      if (!isNaN(d.getTime())) {
+        const now = new Date();
+        const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+        isOldDate = (today - d) > 86400000;
+      }
+    }
+    const isEditMode = bookingType === 'edit' || !!editRef;
+    if (isEditMode || isOldDate) {
+      setOptFrightZero(false);
+      setOptConsignor(false);
+      setOptConsignee(false);
+      setOptGroups(false);
+      setOptClient(false);
+      return;
+    }
+    setOptFrightZero(!flagTopay);
+    setOptConsignor(true);
+    setOptConsignee(!!(flagTopay || flagCod));
+    if (!activeClient) {
+      setOptGroups(false);
+      setOptClient(false);
+      return;
+    }
+    const raw = activeClient.WP_GROUP;
+    let hasGroup = false;
+    if (Array.isArray(raw)) {
+      hasGroup = raw.some((v) => String(v || '').trim().length > 0);
+    } else if (raw) {
+      const s = String(raw).trim();
+      if (s && s !== '[]' && s !== 'null' && s !== 'undefined') {
+        if (s.startsWith('[')) {
+          try {
+            const parsed = JSON.parse(s);
+            hasGroup = Array.isArray(parsed) && parsed.some((v) => String(v || '').trim().length > 0);
+          } catch {
+            hasGroup = s.split(',').some((v) => v.trim().length > 0);
+          }
+        } else {
+          hasGroup = s.split(',').some((v) => v.trim().length > 0);
+        }
+      }
+    }
+    setOptGroups(hasGroup);
+    setOptClient(!hasGroup);
+  }, [activeClient, orderDate, bookingType, editRef, flagTopay, flagCod]);
 
   // Inline E-Way Barcode Scanner State (attached below Product Table)
   const [ewayPermission, requestEwayPermission] = useCameraPermissions();
@@ -2045,15 +2099,8 @@ export default memo(function BookOrderScreen({
       setFlagPcs(val);
     } else if (name === 'topay') {
       setFlagTopay(val);
-      if (val) {
-        setOptFrightZero(false);
-        setOptConsignee(true);
-      }
     } else if (name === 'cod') {
       setFlagCod(val);
-      if (val) {
-        setOptConsignee(true);
-      }
     } else if (name === 'fov') {
       setFlagFov(val);
     } else if (name === 'sav' || name === 'keep') {

@@ -1922,6 +1922,7 @@ function OrdersScreen({
                 <UploaderScreen
                   orders={uploadTarget ? [uploadTarget] : []}
                   b2b2cMap={b2b2cMap}
+                  b2bList={b2bList}
                   productsMap={productsMap}
                   uploadsMap={uploadsMap}
                   token={token}

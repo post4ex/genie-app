@@ -1676,6 +1676,7 @@ function MainApp() {
             <UploaderScreen
               orders={uploaderLaunch?.order ? [uploaderLaunch.order] : orders}
               b2b2cMap={b2b2cMap}
+              b2bList={b2bList}
               productsMap={uploaderLaunch?.products?.length
                 ? { ...productsMap, [uploaderLaunch.order.REFERENCE]: uploaderLaunch.products }
                 : productsMap}
