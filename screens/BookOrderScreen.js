@@ -908,14 +908,15 @@ export default memo(function BookOrderScreen({
 
   // Additional Options & Notification Checkboxes (Web parity: BookOrder.html)
   const [optFrightZero, setOptFrightZero] = useState(true);
-  const [optConsignor, setOptConsignor] = useState(true);
+  const [optConsignor, setOptConsignor] = useState(false);
   const [optConsignee, setOptConsignee] = useState(false);
   const [optClient, setOptClient] = useState(false);
   const [optGroups, setOptGroups] = useState(false);
 
   // Auto-sync all booking checkboxes:
   // - Edit mode OR orderDate older than 1 day => uncheck all boxes
-  // - Otherwise => FrightZero = !TOPAY, Consignor = true, Consignee = TOPAY || COD,
+  // - Otherwise => FrightZero = !TOPAY, Consignee = TOPAY || COD,
+  //   Consignor = true only if sender mobile is set and NOT in client WP_ALERTS,
   //   Groups/Client follow selected client's WP_GROUP
   useEffect(() => {
     let isOldDate = false;
@@ -937,35 +938,40 @@ export default memo(function BookOrderScreen({
       return;
     }
     setOptFrightZero(!flagTopay);
-    setOptConsignor(true);
     setOptConsignee(!!(flagTopay || flagCod));
+
+    const tail10 = (v) => {
+      const digits = String(v || '').replace(/\D/g, '');
+      return digits.length >= 10 ? digits.slice(-10) : digits;
+    };
+    const parseArr = (val) => {
+      if (!val) return [];
+      if (Array.isArray(val)) return val.map((v) => String(v || '').trim()).filter(Boolean);
+      const s = String(val).trim();
+      if (!s || s === '[]' || s === 'null' || s === 'undefined') return [];
+      if (s.startsWith('[')) {
+        try {
+          const p = JSON.parse(s);
+          if (Array.isArray(p)) return p.map((v) => String(v || '').trim()).filter(Boolean);
+        } catch {}
+      }
+      return s.split(',').map((v) => v.trim()).filter(Boolean);
+    };
+
+    const cnorTail = tail10(selectedSender?.MOBILE);
+    const alerts = parseArr(activeClient?.WP_ALERTS);
+    const cnorInAlerts = !!cnorTail && alerts.some((a) => tail10(a) === cnorTail);
+    setOptConsignor(!!cnorTail && !cnorInAlerts);
+
     if (!activeClient) {
       setOptGroups(false);
       setOptClient(false);
       return;
     }
-    const raw = activeClient.WP_GROUP;
-    let hasGroup = false;
-    if (Array.isArray(raw)) {
-      hasGroup = raw.some((v) => String(v || '').trim().length > 0);
-    } else if (raw) {
-      const s = String(raw).trim();
-      if (s && s !== '[]' && s !== 'null' && s !== 'undefined') {
-        if (s.startsWith('[')) {
-          try {
-            const parsed = JSON.parse(s);
-            hasGroup = Array.isArray(parsed) && parsed.some((v) => String(v || '').trim().length > 0);
-          } catch {
-            hasGroup = s.split(',').some((v) => v.trim().length > 0);
-          }
-        } else {
-          hasGroup = s.split(',').some((v) => v.trim().length > 0);
-        }
-      }
-    }
+    const hasGroup = parseArr(activeClient.WP_GROUP).length > 0;
     setOptGroups(hasGroup);
     setOptClient(!hasGroup);
-  }, [activeClient, orderDate, bookingType, editRef, flagTopay, flagCod]);
+  }, [activeClient, selectedSender, orderDate, bookingType, editRef, flagTopay, flagCod]);
 
   // Inline E-Way Barcode Scanner State (attached below Product Table)
   const [ewayPermission, requestEwayPermission] = useCameraPermissions();

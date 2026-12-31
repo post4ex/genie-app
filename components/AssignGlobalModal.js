@@ -31,7 +31,7 @@ const NOTIFY_OPTIONS = [
   { key: 'client', label: 'Client' },
   { key: 'groups', label: 'Groups' },
 ];
-const DEFAULT_NOTIFY = { consignor: false, consignee: false, client: true, groups: true };
+const DEFAULT_NOTIFY = { consignor: false, consignee: false };
 
 const defaultDocType = (cnor = {}) =>
   (cnor.GSTIN ? '4' : cnor.PAN ? '1' : cnor.AADHAAR ? '2' : '1');
