@@ -5,6 +5,13 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ---
 
+## [1.2.140] — 2026-12-31
+
+### OTA Update
+- fix(ledger): stale empty copy, TB print fields, TOPAY case, unbill payload, dynamic FY & docs [ota]
+
+---
+
 ## [1.2.139] — 2026-12-31
 
 ### OTA Update

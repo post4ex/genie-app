@@ -27,6 +27,16 @@ const _isNewerVersion = (candidate, current) => {
 // Updates History / Changelog Timeline
 const UPDATE_HISTORY = [
   {
+    version: 'v1.2.140',
+    date: '31 Dec 2026',
+    type: 'OTA Update',
+    tagColor: '#3b82f6',
+    tagBg: '#dbeafe',
+    changes: [
+      "fix(ledger): stale empty copy, TB print fields, TOPAY case, unbill payload, dynamic FY & docs [ota]",
+    ],
+  },
+  {
     version: 'v1.2.139',
     date: '31 Dec 2026',
     type: 'OTA Update',
