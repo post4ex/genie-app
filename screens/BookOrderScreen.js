@@ -35,6 +35,8 @@ import { getMetadata, setMetadata, getSession } from '../core/storage';
 import { API_BASE, ROLE_LEVELS } from '../core/config';
 import { calculateCarrierBuyCost } from '../utils/carrier-calc';
 import { calculateIntlFreight } from '../utils/intl-calculations';
+import * as Print from 'expo-print';
+import * as docgen from '../utils/docgen.js';
 import { InputValidator } from '../utils/input-validator';
 
 // Brand accent for section trays + page title (modal/status BRAND parity).
@@ -2796,6 +2798,35 @@ export default memo(function BookOrderScreen({
   };
 
   // Delete order (Web: boDeleteOrder → DELETE /api/deleteOrder)
+  const handlePrintLastBooked = useCallback(async (kind) => {
+    if (!lastBookedOrder) return;
+    try {
+      docgen.setDocgenContext({
+        modesDataMap: new Map(Object.entries(modesMap || {})),
+        branchDataMap: new Map(Object.entries(branchesMap || {})),
+        labelLayout: '4up-portrait',
+      });
+      const cnor = b2b2cMap?.[lastBookedOrder.CONSIGNOR] || contactsList.find(c => c.UID === lastBookedOrder.CONSIGNOR);
+      const cnee = b2b2cMap?.[lastBookedOrder.CONSIGNEE] || contactsList.find(c => c.UID === lastBookedOrder.CONSIGNEE);
+      const branch = branchesMap?.[lastBookedOrder.BRANCH];
+      const ctx = {
+        cnor,
+        cnee,
+        products: lastBookedOrder.products || [],
+        multiboxItems: lastBookedOrder.boxes || [],
+        branch,
+        layout: '4up-portrait',
+      };
+      const awbOrRef = lastBookedOrder.AWB_NUMBER || lastBookedOrder.REFERENCE || lastBookedOrder.reference || 'Order';
+      const html = docgen.buildSingleDocHtml(kind, lastBookedOrder, ctx);
+      const title = `${kind === 'Label' ? 'Label' : 'Docs+Box'} - ${awbOrRef}`;
+      if (Platform.OS === 'web') docgen.openDocInNewTab(title, html);
+      else await Print.printAsync({ html });
+    } catch (e) {
+      showToast({ title: 'Print Failed', msg: e?.message || 'Unable to print document.', tone: 'error' });
+    }
+  }, [lastBookedOrder, modesMap, branchesMap, b2b2cMap, contactsList, showToast]);
+
   const handleDeleteOrder = async (ref) => {
     if (!canDelete) {
       Alert.alert('Access Denied', 'Only Admin or Master can delete orders.');
@@ -4428,8 +4459,28 @@ export default memo(function BookOrderScreen({
             </StyledTable.Row>
           </StyledTable>
 
-          {/* Action Row using Button components */}
+          {/* Print Row: Label & Docs+Box */}
           <View style={{ flexDirection: 'row', gap: 8, marginTop: 12 }}>
+            <Button
+              variant="secondary"
+              size="sm"
+              icon="label"
+              label="Label"
+              onPress={() => handlePrintLastBooked('Label')}
+              style={{ flex: 1 }}
+            />
+            <Button
+              variant="secondary"
+              size="sm"
+              icon="packaging"
+              label="Docs + Box"
+              onPress={() => handlePrintLastBooked('DocsAndBox')}
+              style={{ flex: 1 }}
+            />
+          </View>
+
+          {/* Action Row using Button components */}
+          <View style={{ flexDirection: 'row', gap: 8, marginTop: 8 }}>
             {!isClient ? (
               <Button
                 variant="secondary"

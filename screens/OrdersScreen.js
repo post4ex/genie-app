@@ -1063,7 +1063,7 @@ function OrdersScreen({
   };
 
   // ── Document Center actions (web printSelectedShipment*/download*/mail* parity) ──
-  const [labelLayout, setLabelLayout] = useState('2up-landscape'); // '2up-landscape' | '4up-portrait' (web window._labelLayout)
+  const [labelLayout, setLabelLayout] = useState('4up-portrait'); // '2up-landscape' | '4up-portrait' (web window._labelLayout)
   const showToast = useToast(); // global auto-dismissing in-app notification
   const otpGate = useOtpGate({ apiBase, token, user });
   const [uploadVisible, setUploadVisible] = useState(false);

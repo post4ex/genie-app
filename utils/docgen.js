@@ -12,7 +12,7 @@ let productDataMap = new Map();
 let multiboxDataMap = new Map();
 let allOrders = [];
 let currentSelectedRef = '';
-let _labelLayout = '2up-landscape';
+let _labelLayout = '4up-portrait';
 
 export function setDocgenContext(ctx = {}) {
   if (ctx.modesDataMap) modesDataMap = ctx.modesDataMap;
@@ -68,7 +68,7 @@ function getLabelStyles() {
         .label-table th,.label-table td{border-top:1px solid #000;border-right:1px solid #000;padding:6px 8px;text-align:left;}
         .label-table th:last-child,.label-table td:last-child{border-right:none;}
         .label-table th{font-weight:bold;background-color:#f4f4f4;}
-        @media print{.label-wrapper{margin:0!important;box-shadow:none!important;}}
+        @media print{.label-wrapper{margin:0!important;box-shadow:none!important;align-self:flex-start!important;}}
     </style>`;
 }
 
@@ -484,51 +484,133 @@ function buildReceipt(order, cnor, cnee, products, branch)   { return _buildRece
 function buildPOD(order, cnor, cnee, products, branch)        { return _buildReceiptHtml(order, cnor, cnee, products, 'POD COPY', branch); }
 function buildOfficeCopy(order, cnor, cnee, products, branch) { return _buildReceiptHtml(order, cnor, cnee, products, 'OFFICE COPY', branch); }
 
+function _psNumToWords(n) {
+    const a = ['', 'One', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven', 'Eight', 'Nine', 'Ten', 'Eleven', 'Twelve', 'Thirteen', 'Fourteen', 'Fifteen', 'Sixteen', 'Seventeen', 'Eighteen', 'Nineteen'];
+    const b = ['', '', 'Twenty', 'Thirty', 'Forty', 'Fifty', 'Sixty', 'Seventy', 'Eighty', 'Ninety'];
+    n = Math.round(Math.abs(Number(n) || 0));
+    if (!n) return 'Zero';
+    if (n < 20) return a[n];
+    if (n < 100) return b[Math.floor(n / 10)] + (n % 10 ? ' ' + a[n % 10] : '');
+    if (n < 1000) return a[Math.floor(n / 100)] + ' Hundred' + (n % 100 ? ' ' + _psNumToWords(n % 100) : '');
+    if (n < 100000) return _psNumToWords(Math.floor(n / 1000)) + ' Thousand' + (n % 1000 ? ' ' + _psNumToWords(n % 1000) : '');
+    if (n < 10000000) return _psNumToWords(Math.floor(n / 100000)) + ' Lakh' + (n % 100000 ? ' ' + _psNumToWords(n % 100000) : '');
+    return _psNumToWords(Math.floor(n / 10000000)) + ' Crore' + (n % 10000000 ? ' ' + _psNumToWords(n % 10000000) : '');
+}
+
+function _psFmtNow() {
+    const d = new Date();
+    const p = (v) => String(v).padStart(2, '0');
+    return `${p(d.getDate())}-${p(d.getMonth() + 1)}-${d.getFullYear()} ${p(d.getHours())}:${p(d.getMinutes())}`;
+}
+
+function _psPayMode(order) {
+    const hasCod = order.COD === 'Y' || parseFloat(order.COD || 0) > 0;
+    const hasTopay = order.TOPAY === 'Y' || order.TOPAY === 'Yes' || parseFloat(order.TOPAY_CHG || 0) > 0;
+    if (hasCod && hasTopay) return 'TOPAY + COD';
+    if (hasCod) return 'COD';
+    if (hasTopay) return 'TO PAY';
+    return 'PREPAID';
+}
+
+function _psPartyAddr(p) {
+    if (!p) return '—';
+    const cityState = [p.CITY, p.STATE].filter(Boolean).join(', ');
+    const main = [p.ADDRESS, cityState].filter(Boolean).join(', ');
+    const withPin = p.PINCODE ? (main ? `${main} - ${p.PINCODE}` : String(p.PINCODE)) : main;
+    return _esc(withPin || '—');
+}
+
+function _psChecklistHtml() {
+    return `<div class="ps-checklist">
+        <span class="lbl">QC Check:</span>
+        <span>&#9744; Sealed Properly</span>
+        <span>&#9744; Label Pasted</span>
+        <span>&#9744; Invoice / E-Way Attached</span>
+        <span>&#9744; Fragile Sticker</span>
+        <span>&#9744; Weight Verified</span>
+    </div>`;
+}
+
 function getPackingSlipStyles() {
     return `<style>
-        body{font-family:Arial,sans-serif;font-size:11px;color:#000;}
-        .ps-wrapper{border:2px solid #000;max-width:52rem;margin:0 auto;}
-        .ps-header{display:flex;justify-content:space-between;align-items:center;padding:8px 12px;border-bottom:2px solid #000;background:#f4f4f4;}
-        .ps-logo{font-size:22px;font-weight:bold;text-transform:uppercase;}
-        .ps-title{font-size:16px;font-weight:bold;letter-spacing:1px;}
-        .ps-meta{display:grid;grid-template-columns:1fr 1fr 1fr 1fr;border-bottom:1px solid #000;}
-        .ps-meta-cell{padding:5px 10px;border-right:1px solid #ccc;}
-        .ps-meta-cell:last-child{border-right:none;}
-        .ps-meta-cell .lbl{font-size:9px;font-weight:bold;text-transform:uppercase;color:#555;}
-        .ps-meta-cell .val{font-size:12px;font-weight:bold;margin-top:1px;}
-        .ps-party{display:flex;border-bottom:2px solid #000;}
-        .ps-party-cell{width:50%;padding:8px 12px;border-right:1px solid #ccc;}
-        .ps-party-cell:last-child{border-right:none;}
-        .ps-party-cell .lbl{font-size:9px;font-weight:bold;text-transform:uppercase;color:#555;margin-bottom:3px;}
-        .ps-party-cell .name{font-size:13px;font-weight:bold;}
-        .ps-table{width:100%;border-collapse:collapse;font-size:11px;}
-        .ps-table th{background:#f4f4f4;font-weight:bold;text-transform:uppercase;font-size:9px;border:1px solid #ccc;padding:6px 8px;text-align:center;}
-        .ps-totals td{background:#f4f4f4;font-weight:bold;border:1px solid #ccc;padding:6px 8px;text-align:center;}
-        .ps-footer{display:flex;border-top:2px solid #000;}
-        .ps-sign-cell{width:50%;padding:8px 12px;border-right:1px solid #ccc;}
-        .ps-sign-cell:last-child{border-right:none;}
-        .ps-sign-box{height:48px;border-bottom:1px solid #999;margin-top:4px;}
-        @media print{.ps-wrapper{margin:0;border:none;page-break-inside:avoid;break-inside:avoid;}
+        .ps-wrapper *{box-sizing:border-box;}
+        .ps-wrapper{font-family:Arial,"Helvetica Neue",Helvetica,sans-serif;font-size:11px;line-height:1.35;color:#000;max-width:820px;width:100%;min-height:276mm;margin:auto;border:1.5px solid #000;background:#fff;display:flex;flex-direction:column;}
+        .ps-head{text-align:center;border-bottom:1.5px solid #000;padding:8px 12px;position:relative;}
+        .ps-title{font-size:16px;font-weight:bold;text-transform:uppercase;letter-spacing:0.6px;}
+        .ps-sub{font-size:10px;color:#222;margin-top:2px;}
+        .ps-tag{font-size:9px;font-weight:bold;position:absolute;right:10px;top:8px;}
+        .ps-print-ts{font-size:8.5px;color:#444;position:absolute;left:10px;top:8px;}
+        .ps-grid{display:grid;grid-template-columns:54% 46%;border-bottom:1.5px solid #000;}
+        .ps-col-l{border-right:1px solid #000;padding:0;}
+        .ps-party-blk{padding:7px 10px;}
+        .ps-party-blk+.ps-party-blk{border-top:1px solid #000;}
+        .ps-party-blk .lbl{font-size:9px;color:#555;text-transform:uppercase;font-weight:bold;}
+        .ps-party-blk .name{font-size:12px;font-weight:bold;margin:1px 0;}
+        .ps-party-blk .extra{font-size:9.5px;color:#222;margin-top:2px;}
+        .ps-col-r{padding:0;}
+        .ps-meta-tbl{width:100%;border-collapse:collapse;font-size:10px;height:100%;}
+        .ps-meta-tbl td{padding:4px 7px;border-bottom:1px solid #000;vertical-align:top;}
+        .ps-meta-tbl tr:last-child td{border-bottom:none;}
+        .ps-meta-tbl .mc{border-right:1px solid #000;width:50%;}
+        .ps-dispatch{display:grid;grid-template-columns:repeat(4,1fr);border-bottom:1.5px solid #000;background:#fafafa;font-size:9.5px;}
+        .ps-dispatch > div{padding:4px 7px;border-right:1px solid #000;}
+        .ps-dispatch > div:last-child{border-right:none;}
+        .ps-dispatch .lbl{font-size:8.2px;color:#555;text-transform:uppercase;font-weight:bold;}
+        .ps-dispatch .val{font-weight:bold;margin-top:1px;}
+        .ps-body{flex:1;display:flex;flex-direction:column;}
+        .ps-filler{flex:1;min-height:24px;}
+        .ps-table{width:100%;border-collapse:collapse;font-size:10.5px;border-bottom:1.5px solid #000;}
+        .ps-table th{background:#f2f2f2;border-bottom:1.5px solid #000;border-right:1px solid #000;padding:5.5px 6px;font-weight:bold;text-align:left;}
+        .ps-table th:last-child,.ps-table td:last-child{border-right:none;}
+        .ps-table td{padding:5px 6px;border-bottom:1px solid #999;border-right:1px solid #000;vertical-align:middle;}
+        .ps-totals td{border-top:1.5px solid #000;border-bottom:none;font-weight:bold;background:#fafafa;padding:6px;}
+        .tc{text-align:center !important;} .tr{text-align:right !important;}
+        .ps-bottom{margin-top:auto;}
+        .ps-summary-bar{display:grid;grid-template-columns:60% 40%;border-top:1.5px solid #000;font-size:9.5px;background:#fafafa;}
+        .ps-words{padding:6px 10px;border-right:1px solid #000;}
+        .ps-wt-sum{padding:6px 10px;display:flex;justify-content:space-between;align-items:center;gap:6px;text-align:center;}
+        .ps-wt-sum .lbl{font-size:8px;color:#555;text-transform:uppercase;font-weight:bold;}
+        .ps-wt-sum .val{font-size:10.5px;font-weight:bold;}
+        .ps-checklist{display:flex;flex-wrap:wrap;justify-content:space-between;gap:6px;padding:6px 10px;border-top:1px solid #000;font-size:9.5px;background:#fff;}
+        .ps-checklist .lbl{font-weight:bold;text-transform:uppercase;font-size:8.5px;color:#333;}
+        .ps-decl-box{padding:7px 10px;border-top:1.5px solid #000;font-size:8.5px;color:#222;line-height:1.45;}
+        .ps-decl-box .lbl{font-size:9px;font-weight:bold;text-transform:uppercase;margin-bottom:2px;}
+        .ps-sig{display:grid;grid-template-columns:1fr 1fr 1fr;border-top:1.5px solid #000;}
+        .ps-sig-box{padding:8px 10px;border-right:1px solid #000;font-size:9.5px;display:flex;flex-direction:column;justify-content:space-between;min-height:82px;}
+        .ps-sig-box:last-child{border-right:none;}
+        .ps-sig-line{border-top:1px solid #777;padding-top:3px;font-weight:bold;font-size:9.5px;}
+        .ps-note{text-align:center;font-size:9px;padding:4px;font-weight:bold;background:#fafafa;border-top:1px solid #000;}
+        .ps-sec-title{background:#fafafa;border-bottom:1px solid #000;padding:4px 7px;font-size:9.5px;font-weight:bold;text-transform:uppercase;letter-spacing:0.4px;}
+        @media print{@page{size:A4 portrait;margin:8mm;}body{padding:0;}.ps-wrapper{margin:0;max-width:100%;min-height:279mm;page-break-inside:avoid;break-inside:avoid;}
         .ps-table{page-break-inside:auto;}
         .ps-table tr{page-break-inside:avoid;break-inside:avoid;}
-        .ps-footer{page-break-inside:avoid;break-inside:avoid;}}
+        .ps-bottom{page-break-inside:avoid;break-inside:avoid;}}
     </style>`;
 }
 
 function buildDocs(order, cnor, cnee, products) {
-    const ref         = order.REFERENCE || 'N/A';
-    const awb         = order.AWB_NUMBER || ref;
-    const orderDate   = fmtDate(order.ORDER_DATE, 'date');
-    const carrierName = order.CARRIER || 'N/A';
-    const modeRecord = modesDataMap.get(order.MODE);
-    const modeName = (typeof modeRecord === 'string' ? modeRecord : (modeRecord?.MODE || modeRecord?.NAME)) || order.MODE || 'N/A';
+    const rawAwb      = order.AWB_NUMBER || order.REFERENCE || 'N/A';
+    const ref         = _esc(order.REFERENCE || 'N/A');
+    const awb         = _esc(rawAwb);
+    const orderDate   = _esc(fmtDate(order.ORDER_DATE, 'date'));
+    const carrierName = _esc(order.CARRIER || 'N/A');
+    const modeRecord  = modesDataMap.get(order.MODE);
+    const modeName    = _esc((typeof modeRecord === 'string' ? modeRecord : (modeRecord?.MODE || modeRecord?.NAME)) || order.MODE || 'N/A');
+    const weight      = parseFloat(order.WEIGHT || 0).toFixed(2);
+    const pieces      = _esc(order.PIECS || 1);
+    const payMode     = _esc(_psPayMode(order));
+    const branchCode  = _esc(order.BRANCH || 'MAIN');
+    const routeText   = _esc(`${cnor?.CITY || 'Origin'} -> ${cnee?.CITY || 'Dest'}${cnee?.PINCODE ? ' (' + cnee.PINCODE + ')' : ''}`);
+    const printedAt   = _esc(_psFmtNow());
 
-    const cnorName   = _esc(cnor?.NAME   || 'N/A');
-    const cnorAddr   = _esc(`${cnor?.ADDRESS||''}, ${cnor?.CITY||''} - ${cnor?.PINCODE||''}`);
+    const cnorName   = _esc(cnor?.NAME || 'N/A');
+    const cnorAddr   = _psPartyAddr(cnor);
     const cnorMobile = _esc(cnor?.MOBILE || 'N/A');
-    const cneeName   = _esc(cnee?.NAME   || 'N/A');
-    const cneeAddr   = _esc(`${cnee?.ADDRESS||''}, ${cnee?.CITY||''} - ${cnee?.PINCODE||''}`);
+    const cnorExtra  = [cnor?.GSTIN ? `<b>GSTIN:</b> ${_esc(cnor.GSTIN)}` : '', cnor?.EMAIL ? `<b>Email:</b> ${_esc(cnor.EMAIL)}` : ''].filter(Boolean).join(' · ');
+    const cneeName   = _esc(cnee?.NAME || 'N/A');
+    const cneeAddr   = _psPartyAddr(cnee);
     const cneeMobile = _esc(cnee?.MOBILE || 'N/A');
+    const cneeExtra  = [cnee?.GSTIN ? `<b>GSTIN:</b> ${_esc(cnee.GSTIN)}` : '', cnee?.EMAIL ? `<b>Email:</b> ${_esc(cnee.EMAIL)}` : ''].filter(Boolean).join(' · ');
 
     let totalAmt = 0;
     let rows = '';
@@ -536,90 +618,142 @@ function buildDocs(order, cnor, cnee, products) {
         const amt = parseFloat(p.AMOUNT || 0);
         totalAmt += amt;
         rows += `<tr>
-            <td style="border:1px solid #ccc;padding:6px 8px;text-align:center;">${i + 1}</td>
-            <td style="border:1px solid #ccc;padding:6px 8px;">${p.PRODUCT || 'N/A'}</td>
-            <td style="border:1px solid #ccc;padding:6px 8px;text-align:center;">${p.DOC_NUMBER || 'N/A'}</td>
-            <td style="border:1px solid #ccc;padding:6px 8px;text-align:center;">${p.DOC_TYPE || 'N/A'}</td>
-            <td style="border:1px solid #ccc;padding:6px 8px;text-align:center;">${p.EWAY_IF || 'N/A'}</td>
-            <td style="border:1px solid #ccc;padding:6px 8px;text-align:right;font-weight:bold;">${amt.toFixed(2)}</td>
-            <td style="border:1px solid #ccc;padding:6px 8px;"></td>
+            <td class="tc">${i + 1}</td>
+            <td>${_esc(p.PRODUCT || 'N/A')}</td>
+            <td class="tc">${_esc(p.DOC_NUMBER || 'N/A')}</td>
+            <td class="tc">${_esc(p.DOC_TYPE || 'N/A')}</td>
+            <td class="tc">${_esc(p.EWAY_IF || 'N/A')}</td>
+            <td class="tr"><b>${amt.toFixed(2)}</b></td>
+            <td></td>
         </tr>`;
     });
 
     if (products.length === 0)
-        rows = `<tr><td colspan="7" style="border:1px solid #ccc;padding:8px;text-align:center;color:#888;">No product data.</td></tr>`;
+        rows = `<tr><td colspan="7" class="tc" style="padding:10px;color:#666;">No product data.</td></tr>`;
 
     return `${getPackingSlipStyles()}
     <div class="ps-wrapper">
-        <div class="ps-header">
-            <div class="ps-title">PRODUCT PACKING SLIP</div><div>${buildCode128Svg(awb, 'docs-barcode')}</div>
+        <div class="ps-head">
+            <div class="ps-print-ts">Printed: ${printedAt}</div>
+            <div class="ps-title">PRODUCT PACKING SLIP</div>
+            <div class="ps-sub">${carrierName} · ${modeName} · Branch: ${branchCode}</div>
+            <div class="ps-tag">(ORIGINAL COPY)</div>
         </div>
-        <div class="ps-meta">
-            <div class="ps-meta-cell"><div class="lbl">AWB No</div><div class="val">${awb}</div></div>
-            <div class="ps-meta-cell"><div class="lbl">Ref No</div><div class="val">${ref}</div></div>
-            <div class="ps-meta-cell"><div class="lbl">Date</div><div class="val">${orderDate}</div></div>
-            <div class="ps-meta-cell"><div class="lbl">Carrier / Mode</div><div class="val">${carrierName} / ${modeName}</div></div>
+        <div class="ps-grid">
+            <div class="ps-col-l">
+                <div class="ps-party-blk">
+                    <div class="lbl">From (Shipper)</div>
+                    <div class="name">${cnorName}</div>
+                    <div>${cnorAddr}</div>
+                    <div class="extra"><b>Mob:</b> ${cnorMobile}${cnorExtra ? ' · ' + cnorExtra : ''}</div>
+                </div>
+                <div class="ps-party-blk">
+                    <div class="lbl">To (Consignee)</div>
+                    <div class="name">${cneeName}</div>
+                    <div>${cneeAddr}</div>
+                    <div class="extra"><b>Mob:</b> ${cneeMobile}${cneeExtra ? ' · ' + cneeExtra : ''}</div>
+                </div>
+            </div>
+            <div class="ps-col-r">
+                <table class="ps-meta-tbl">
+                    <tr>
+                        <td class="mc"><b>AWB No.</b><br><b>${awb}</b></td>
+                        <td><b>Date</b><br><b>${orderDate}</b></td>
+                    </tr>
+                    <tr>
+                        <td class="mc"><b>Ref No.</b><br>${ref}</td>
+                        <td><b>Payment Mode</b><br>${payMode}</td>
+                    </tr>
+                    <tr>
+                        <td class="mc"><b>Pieces</b><br>${pieces}</td>
+                        <td><b>Weight (kg)</b><br>${weight}</td>
+                    </tr>
+                    <tr>
+                        <td colspan="2" class="tc" style="padding:4px 6px;">${buildCode128Svg(rawAwb, 'docs-barcode')}</td>
+                    </tr>
+                </table>
+            </div>
         </div>
-        <div class="ps-party">
-            <div class="ps-party-cell">
-                <div class="lbl">From (Shipper)</div>
-                <div class="name">${cnorName}</div>
-                <div>${cnorAddr}</div>
-                <div>Mob: ${cnorMobile}</div>
-            </div>
-            <div class="ps-party-cell">
-                <div class="lbl">To (Consignee)</div>
-                <div class="name">${cneeName}</div>
-                <div>${cneeAddr}</div>
-                <div>Mob: ${cneeMobile}</div>
-            </div>
+        <div class="ps-dispatch">
+            <div><div class="lbl">Carrier / Mode</div><div class="val">${carrierName} / ${modeName}</div></div>
+            <div><div class="lbl">Route</div><div class="val">${routeText}</div></div>
+            <div><div class="lbl">Branch</div><div class="val">${branchCode}</div></div>
+            <div><div class="lbl">Vehicle / Run Sheet</div><div class="val">______________</div></div>
         </div>
-        <table class="ps-table">
-            <thead><tr>
-                <th>#</th>
-                <th style="text-align:left;">Product</th>
-                <th>Doc No</th>
-                <th>Doc Type</th>
-                <th>E-Way Bill</th>
-                <th>Amount (₹)</th>
-                <th>Remarks</th>
-            </tr></thead>
-            <tbody>${rows}</tbody>
-            <tfoot><tr class="ps-totals">
-                <td colspan="5" style="text-align:right;">TOTAL (${products.length} item${products.length !== 1 ? 's' : ''})</td>
-                <td>${totalAmt.toFixed(2)}</td>
-                <td></td>
-            </tr></tfoot>
-        </table>
-        <div class="ps-footer">
-            <div class="ps-sign-cell">
-                <div class="lbl">Packed By</div>
-                <div class="ps-sign-box"></div>
+        <div class="ps-body">
+            <table class="ps-table">
+                <thead><tr>
+                    <th class="tc" style="width:32px;">Sr</th>
+                    <th>Product / Description</th>
+                    <th class="tc">Doc No</th>
+                    <th class="tc">Doc Type</th>
+                    <th class="tc">E-Way Bill</th>
+                    <th class="tr" style="width:92px;">Amount (&#8377;)</th>
+                    <th style="width:80px;">Remarks</th>
+                </tr></thead>
+                <tbody>${rows}</tbody>
+                <tfoot><tr class="ps-totals">
+                    <td colspan="5" class="tr">TOTAL (${products.length} item${products.length !== 1 ? 's' : ''})</td>
+                    <td class="tr">&#8377;${totalAmt.toFixed(2)}</td>
+                    <td></td>
+                </tr></tfoot>
+            </table>
+            <div class="ps-filler"></div>
+        </div>
+        <div class="ps-bottom">
+            <div class="ps-summary-bar">
+                <div class="ps-words"><b>Amount (in words):</b> INR Indian Rupees ${_esc(_psNumToWords(totalAmt))} Only</div>
+                <div class="ps-wt-sum">
+                    <div><div class="lbl">Pieces</div><div class="val">${pieces}</div></div>
+                    <div><div class="lbl">Actual Wt</div><div class="val">${weight} kg</div></div>
+                    <div><div class="lbl">Value</div><div class="val">&#8377;${totalAmt.toFixed(2)}</div></div>
+                </div>
             </div>
-            <div class="ps-sign-cell">
-                <div class="lbl">Checked By</div>
-                <div class="ps-sign-box"></div>
+            ${_psChecklistHtml()}
+            <div class="ps-sig">
+                <div class="ps-sig-box">
+                    <div><b>Declaration:</b> Contents listed above are true and correct to the best of our knowledge.</div>
+                    <div class="ps-sig-line">Packed By (Name / Sign / Time)</div>
+                </div>
+                <div class="ps-sig-box" style="text-align:center;">
+                    <div style="font-size:9px;color:#555;">Received in Good Condition</div>
+                    <div class="ps-sig-line">Receiver's Sign &amp; Stamp</div>
+                </div>
+                <div class="ps-sig-box" style="text-align:right;">
+                    <div style="font-size:9.5px;">for <b>${cnorName}</b></div>
+                    <div class="ps-sig-line">Checked By / Auth. Signatory</div>
+                </div>
             </div>
+            <div class="ps-note">This is a Computer Generated Document</div>
         </div>
     </div>`;
 }
 
 function buildMultibox(order, cnor, cnee, products, multiboxItems) {
-    const ref         = order.REFERENCE || 'N/A';
-    const awb         = order.AWB_NUMBER || ref;
-    const orderDate   = fmtDate(order.ORDER_DATE, 'date');
-    const carrierName = order.CARRIER || 'N/A';
-    const modeRecord = modesDataMap.get(order.MODE);
-    const modeName = (typeof modeRecord === 'string' ? modeRecord : (modeRecord?.MODE || modeRecord?.NAME)) || order.MODE || 'N/A';
+    const rawAwb      = order.AWB_NUMBER || order.REFERENCE || 'N/A';
+    const ref         = _esc(order.REFERENCE || 'N/A');
+    const awb         = _esc(rawAwb);
+    const orderDate   = _esc(fmtDate(order.ORDER_DATE, 'date'));
+    const carrierName = _esc(order.CARRIER || 'N/A');
+    const modeRecord  = modesDataMap.get(order.MODE);
+    const modeName    = _esc((typeof modeRecord === 'string' ? modeRecord : (modeRecord?.MODE || modeRecord?.NAME)) || order.MODE || 'N/A');
+    const weight      = parseFloat(order.WEIGHT || 0).toFixed(2);
+    const pieces      = _esc(multiboxItems.length || order.PIECS || 1);
+    const payMode     = _esc(_psPayMode(order));
+    const branchCode  = _esc(order.BRANCH || 'MAIN');
+    const routeText   = _esc(`${cnor?.CITY || 'Origin'} -> ${cnee?.CITY || 'Dest'}${cnee?.PINCODE ? ' (' + cnee.PINCODE + ')' : ''}`);
+    const printedAt   = _esc(_psFmtNow());
 
-    const cnorName    = _esc(cnor?.NAME    || 'N/A');
-    const cnorAddr    = _esc(`${cnor?.ADDRESS||''}, ${cnor?.CITY||''} - ${cnor?.PINCODE||''}`);
-    const cnorMobile  = _esc(cnor?.MOBILE  || 'N/A');
-    const cneeName    = _esc(cnee?.NAME    || 'N/A');
-    const cneeAddr    = _esc(`${cnee?.ADDRESS||''}, ${cnee?.CITY||''} - ${cnee?.PINCODE||''}`);
-    const cneeMobile  = _esc(cnee?.MOBILE  || 'N/A');
+    const cnorName   = _esc(cnor?.NAME || 'N/A');
+    const cnorAddr   = _psPartyAddr(cnor);
+    const cnorMobile = _esc(cnor?.MOBILE || 'N/A');
+    const cnorExtra  = [cnor?.GSTIN ? `<b>GSTIN:</b> ${_esc(cnor.GSTIN)}` : '', cnor?.EMAIL ? `<b>Email:</b> ${_esc(cnor.EMAIL)}` : ''].filter(Boolean).join(' · ');
+    const cneeName   = _esc(cnee?.NAME || 'N/A');
+    const cneeAddr   = _psPartyAddr(cnee);
+    const cneeMobile = _esc(cnee?.MOBILE || 'N/A');
+    const cneeExtra  = [cnee?.GSTIN ? `<b>GSTIN:</b> ${_esc(cnee.GSTIN)}` : '', cnee?.EMAIL ? `<b>Email:</b> ${_esc(cnee.EMAIL)}` : ''].filter(Boolean).join(' · ');
 
-    let totalWt = 0, totalChgWt = 0;
+    let totalWt = 0, totalVolWt = 0, totalChgWt = 0;
     let rows = '';
     multiboxItems.forEach((b, i) => {
         const wt    = parseFloat(b.WEIGHT  || 0);
@@ -627,75 +761,119 @@ function buildMultibox(order, cnor, cnee, products, multiboxItems) {
         const L = parseFloat(b.LENGTH  || 0);
         const B = parseFloat(b.BREADTH || 0);
         const H = parseFloat(b.HIGHT   || 0);
-        const vol = L && B && H ? ((L * B * H) / 5000).toFixed(2) : 'N/A';
+        const volNum = L && B && H ? (L * B * H) / 5000 : 0;
         totalWt    += wt;
+        totalVolWt += volNum;
         totalChgWt += chgWt;
         rows += `<tr>
-            <td style="border:1px solid #ccc;padding:6px 8px;text-align:center;">${b.BOX_NUM || (i + 1)}</td>
-            <td style="border:1px solid #ccc;padding:6px 8px;text-align:center;">${wt.toFixed(2)}</td>
-            <td style="border:1px solid #ccc;padding:6px 8px;text-align:center;">${L} × ${B} × ${H}</td>
-            <td style="border:1px solid #ccc;padding:6px 8px;text-align:center;">${vol}</td>
-            <td style="border:1px solid #ccc;padding:6px 8px;text-align:center;font-weight:bold;">${chgWt.toFixed(2)}</td>
-            <td style="border:1px solid #ccc;padding:6px 8px;"></td>
+            <td class="tc">${_esc(b.BOX_NUM || (i + 1))}</td>
+            <td class="tr">${wt.toFixed(2)}</td>
+            <td class="tc">${L} × ${B} × ${H}</td>
+            <td class="tr">${volNum > 0 ? volNum.toFixed(2) : 'N/A'}</td>
+            <td class="tr"><b>${chgWt.toFixed(2)}</b></td>
+            <td></td>
         </tr>`;
     });
 
     if (multiboxItems.length === 0)
-        rows = `<tr><td colspan="6" style="border:1px solid #ccc;padding:8px;text-align:center;color:#888;">No multibox data.</td></tr>`;
+        rows = `<tr><td colspan="6" class="tc" style="padding:10px;color:#666;">No multibox data.</td></tr>`;
 
     return `${getPackingSlipStyles()}
     <div class="ps-wrapper">
-        <div class="ps-header">
-            <div class="ps-title">PACKING SLIP</div><div>${buildCode128Svg(awb, 'multibox-barcode')}</div>
+        <div class="ps-head">
+            <div class="ps-print-ts">Printed: ${printedAt}</div>
+            <div class="ps-title">PACKING SLIP</div>
+            <div class="ps-sub">${carrierName} · ${modeName} · Branch: ${branchCode}</div>
+            <div class="ps-tag">(ORIGINAL COPY)</div>
         </div>
-        <div class="ps-meta">
-            <div class="ps-meta-cell"><div class="lbl">AWB No</div><div class="val">${awb}</div></div>
-            <div class="ps-meta-cell"><div class="lbl">Ref No</div><div class="val">${ref}</div></div>
-            <div class="ps-meta-cell"><div class="lbl">Date</div><div class="val">${orderDate}</div></div>
-            <div class="ps-meta-cell"><div class="lbl">Carrier / Mode</div><div class="val">${carrierName} / ${modeName}</div></div>
+        <div class="ps-grid">
+            <div class="ps-col-l">
+                <div class="ps-party-blk">
+                    <div class="lbl">From (Shipper)</div>
+                    <div class="name">${cnorName}</div>
+                    <div>${cnorAddr}</div>
+                    <div class="extra"><b>Mob:</b> ${cnorMobile}${cnorExtra ? ' · ' + cnorExtra : ''}</div>
+                </div>
+                <div class="ps-party-blk">
+                    <div class="lbl">To (Consignee)</div>
+                    <div class="name">${cneeName}</div>
+                    <div>${cneeAddr}</div>
+                    <div class="extra"><b>Mob:</b> ${cneeMobile}${cneeExtra ? ' · ' + cneeExtra : ''}</div>
+                </div>
+            </div>
+            <div class="ps-col-r">
+                <table class="ps-meta-tbl">
+                    <tr>
+                        <td class="mc"><b>AWB No.</b><br><b>${awb}</b></td>
+                        <td><b>Date</b><br><b>${orderDate}</b></td>
+                    </tr>
+                    <tr>
+                        <td class="mc"><b>Ref No.</b><br>${ref}</td>
+                        <td><b>Payment Mode</b><br>${payMode}</td>
+                    </tr>
+                    <tr>
+                        <td class="mc"><b>Total Boxes</b><br>${pieces}</td>
+                        <td><b>Order Wt (kg)</b><br>${weight}</td>
+                    </tr>
+                    <tr>
+                        <td colspan="2" class="tc" style="padding:4px 6px;">${buildCode128Svg(rawAwb, 'multibox-barcode')}</td>
+                    </tr>
+                </table>
+            </div>
         </div>
-        <div class="ps-party">
-            <div class="ps-party-cell">
-                <div class="lbl">From (Shipper)</div>
-                <div class="name">${cnorName}</div>
-                <div>${cnorAddr}</div>
-                <div>Mob: ${cnorMobile}</div>
-            </div>
-            <div class="ps-party-cell">
-                <div class="lbl">To (Consignee)</div>
-                <div class="name">${cneeName}</div>
-                <div>${cneeAddr}</div>
-                <div>Mob: ${cneeMobile}</div>
-            </div>
+        <div class="ps-dispatch">
+            <div><div class="lbl">Carrier / Mode</div><div class="val">${carrierName} / ${modeName}</div></div>
+            <div><div class="lbl">Route</div><div class="val">${routeText}</div></div>
+            <div><div class="lbl">Branch</div><div class="val">${branchCode}</div></div>
+            <div><div class="lbl">Vehicle / Run Sheet</div><div class="val">______________</div></div>
         </div>
-        <table class="ps-table">
-            <thead><tr>
-                <th>Box #</th>
-                <th>Weight (kg)</th>
-                <th>L × B × H (cm)</th>
-                <th>Vol. Wt (kg)</th>
-                <th>Chg. Wt (kg)</th>
-                <th>Remarks</th>
-            </tr></thead>
-            <tbody>${rows}</tbody>
-            <tfoot><tr class="ps-totals">
-                <td>TOTAL (${multiboxItems.length} boxes)</td>
-                <td>${totalWt.toFixed(2)}</td>
-                <td>—</td>
-                <td>—</td>
-                <td>${totalChgWt.toFixed(2)}</td>
-                <td></td>
-            </tr></tfoot>
-        </table>
-        <div class="ps-footer">
-            <div class="ps-sign-cell">
-                <div class="lbl">Packed By</div>
-                <div class="ps-sign-box"></div>
+        <div class="ps-body">
+            <table class="ps-table">
+                <thead><tr>
+                    <th class="tc" style="width:65px;">Box #</th>
+                    <th class="tr">Weight (kg)</th>
+                    <th class="tc">L × B × H (cm)</th>
+                    <th class="tr">Vol. Wt (kg)</th>
+                    <th class="tr">Chg. Wt (kg)</th>
+                    <th style="width:100px;">Remarks</th>
+                </tr></thead>
+                <tbody>${rows}</tbody>
+                <tfoot><tr class="ps-totals">
+                    <td class="tc">TOTAL (${multiboxItems.length})</td>
+                    <td class="tr">${totalWt.toFixed(2)}</td>
+                    <td class="tc">—</td>
+                    <td class="tr">${totalVolWt.toFixed(2)}</td>
+                    <td class="tr">${totalChgWt.toFixed(2)}</td>
+                    <td></td>
+                </tr></tfoot>
+            </table>
+            <div class="ps-filler"></div>
+        </div>
+        <div class="ps-bottom">
+            <div class="ps-summary-bar">
+                <div class="ps-words"><b>Remarks:</b> Verified box dimensions and weight details for dispatch.</div>
+                <div class="ps-wt-sum">
+                    <div><div class="lbl">Actual Wt</div><div class="val">${totalWt.toFixed(2)} kg</div></div>
+                    <div><div class="lbl">Vol. Wt</div><div class="val">${totalVolWt.toFixed(2)} kg</div></div>
+                    <div><div class="lbl">Charged Wt</div><div class="val">${totalChgWt.toFixed(2)} kg</div></div>
+                </div>
             </div>
-            <div class="ps-sign-cell">
-                <div class="lbl">Checked By</div>
-                <div class="ps-sign-box"></div>
+            ${_psChecklistHtml()}
+            <div class="ps-sig">
+                <div class="ps-sig-box">
+                    <div><b>Declaration:</b> All boxes counted, sealed and weighed before handover.</div>
+                    <div class="ps-sig-line">Packed By (Name / Sign / Time)</div>
+                </div>
+                <div class="ps-sig-box" style="text-align:center;">
+                    <div style="font-size:9px;color:#555;">Received in Good Condition</div>
+                    <div class="ps-sig-line">Receiver's Sign &amp; Stamp</div>
+                </div>
+                <div class="ps-sig-box" style="text-align:right;">
+                    <div style="font-size:9.5px;">for <b>${cnorName}</b></div>
+                    <div class="ps-sig-line">Checked By / Auth. Signatory</div>
+                </div>
             </div>
+            <div class="ps-note">This is a Computer Generated Document</div>
         </div>
     </div>`;
 }
@@ -761,12 +939,12 @@ function printSelectedShipmentLabel() {
     const multiboxItems = multiboxDataMap.get(order.REFERENCE) || [];
     const awb          = order.AWB_NUMBER || order.REFERENCE;
     const pieces       = multiboxItems.length > 0 ? multiboxItems.length : (order.PIECS || 1);
-    const layout   = window._labelLayout || '2up-landscape';
+    const layout   = window._labelLayout || '4up-portrait';
     const isPortrait = layout === '4up-portrait';
     const pageStyle    = `<style>@page{size:A4 ${isPortrait?'portrait':'landscape'};margin:8mm;}
-        body{display:flex;flex-wrap:wrap;justify-content:space-between;align-content:flex-start;gap:0;}
-        .label-wrapper{width:49%;max-width:49%!important;border:1px solid #000!important;box-shadow:none!important;margin:0;padding:0;box-sizing:border-box;page-break-inside:avoid;
-            height:${isPortrait?'138mm':'192mm'}!important;display:flex;flex-direction:column;overflow:hidden;}
+        body{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:flex-start;align-content:flex-start;row-gap:${isPortrait?'6mm':'0'};column-gap:0;margin:0;padding:0;}
+        .label-wrapper{width:${isPortrait?'48.5%':'49%'};max-width:${isPortrait?'48.5%':'49%'}!important;border:1px solid #000!important;box-shadow:none!important;margin:0;padding:0;box-sizing:border-box;page-break-inside:avoid;
+            height:${isPortrait?'136mm':'192mm'}!important;display:flex;flex-direction:column;overflow:hidden;}
         ${isPortrait ? `
         .label-logo{font-size:13px!important;}
         .label-cell{padding:2px 4px!important;font-size:10px!important;}
@@ -851,15 +1029,30 @@ function printSelectedShipmentAll() {
     const branch        = branchDataMap.get(order.BRANCH);
     const awb           = order.AWB_NUMBER || order.REFERENCE;
     const pieces        = multiboxItems.length > 0 ? multiboxItems.length : (order.PIECS || 1);
-    const layout     = window._labelLayout || '2up-landscape';
+    const layout     = window._labelLayout || '4up-portrait';
     const isPortrait = layout === '4up-portrait';
 
     const pageStyle = `<style>
         @page label-page{size:A4 ${isPortrait?'portrait':'landscape'};margin:8mm;}
         @page doc-page{size:A4 portrait;margin:8mm;}
-        .label-wrapper{width:49%;max-width:49%!important;border:1px solid #000!important;box-shadow:none!important;margin:0;padding:0;box-sizing:border-box;page-break-inside:avoid;
-            height:${isPortrait?'138mm':'192mm'}!important;display:flex;flex-direction:column;overflow:hidden;}
-        .label-section{display:flex;flex-wrap:wrap;justify-content:space-between;align-content:flex-start;page:label-page;}
+        .label-wrapper{width:${isPortrait?'48.5%':'49%'};max-width:${isPortrait?'48.5%':'49%'}!important;border:1px solid #000!important;box-shadow:none!important;margin:0;padding:0;box-sizing:border-box;page-break-inside:avoid;
+            height:${isPortrait?'136mm':'192mm'}!important;display:flex;flex-direction:column;overflow:hidden;}
+        ${isPortrait ? `
+        .label-logo{font-size:13px!important;}
+        .label-cell{padding:2px 4px!important;font-size:10px!important;}
+        .label-row:nth-child(1) .label-cell{font-size:10px!important;}
+        .label-row:nth-child(2) .label-cell{font-size:11px!important;}
+        .font-xxl{font-size:18px!important;}
+        .label-header-sm{font-size:8px!important;}
+        .barcode-container{padding:2px 6px!important;}
+        .barcode-container svg{height:55px!important;width:100%!important;}
+        .barcode-number{font-size:12px!important;letter-spacing:1px!important;}
+        .label-table td,.label-table th{padding:1px 3px!important;font-size:9px!important;}
+        .consignee-details div:nth-child(2){font-size:20px!important;}
+        .consignee-details div:nth-child(3){font-size:14px!important;}
+        .consignee-details div:nth-child(4){font-size:14px!important;}
+        ` : ''}
+        .label-section{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:flex-start;align-content:flex-start;row-gap:${isPortrait?'6mm':'0'};column-gap:0;page:label-page;}
         .receipt-wrapper,.ps-wrapper{page-break-before:always;break-before:always;page:doc-page;}</style>`;
 
     let labelHtml = pageStyle + getLabelStyles() + '<div class="label-section">';
@@ -881,18 +1074,28 @@ function printSelectedShipmentAll() {
 }
 
 function buildDocsAndBox(order, cnor, cnee, products, multiboxItems) {
-    const ref         = order.REFERENCE || 'N/A';
-    const awb         = order.AWB_NUMBER || ref;
-    const orderDate   = fmtDate(order.ORDER_DATE, 'date');
-    const carrierName = order.CARRIER || 'N/A';
-    const modeRecord = modesDataMap.get(order.MODE);
-    const modeName = (typeof modeRecord === 'string' ? modeRecord : (modeRecord?.MODE || modeRecord?.NAME)) || order.MODE || 'N/A';
-    const cnorName    = _esc(cnor?.NAME   || 'N/A');
-    const cnorAddr    = _esc(`${cnor?.ADDRESS||''}, ${cnor?.CITY||''} - ${cnor?.PINCODE||''}`);
-    const cnorMobile  = _esc(cnor?.MOBILE || 'N/A');
-    const cneeName    = _esc(cnee?.NAME   || 'N/A');
-    const cneeAddr    = _esc(`${cnee?.ADDRESS||''}, ${cnee?.CITY||''} - ${cnee?.PINCODE||''}`);
-    const cneeMobile  = _esc(cnee?.MOBILE || 'N/A');
+    const rawAwb      = order.AWB_NUMBER || order.REFERENCE || 'N/A';
+    const ref         = _esc(order.REFERENCE || 'N/A');
+    const awb         = _esc(rawAwb);
+    const orderDate   = _esc(fmtDate(order.ORDER_DATE, 'date'));
+    const carrierName = _esc(order.CARRIER || 'N/A');
+    const modeRecord  = modesDataMap.get(order.MODE);
+    const modeName    = _esc((typeof modeRecord === 'string' ? modeRecord : (modeRecord?.MODE || modeRecord?.NAME)) || order.MODE || 'N/A');
+    const weight      = parseFloat(order.WEIGHT || 0).toFixed(2);
+    const pieces      = _esc(multiboxItems.length || order.PIECS || 1);
+    const payMode     = _esc(_psPayMode(order));
+    const branchCode  = _esc(order.BRANCH || 'MAIN');
+    const routeText   = _esc(`${cnor?.CITY || 'Origin'} -> ${cnee?.CITY || 'Dest'}${cnee?.PINCODE ? ' (' + cnee.PINCODE + ')' : ''}`);
+    const printedAt   = _esc(_psFmtNow());
+
+    const cnorName   = _esc(cnor?.NAME || 'N/A');
+    const cnorAddr   = _psPartyAddr(cnor);
+    const cnorMobile = _esc(cnor?.MOBILE || 'N/A');
+    const cnorExtra  = [cnor?.GSTIN ? `<b>GSTIN:</b> ${_esc(cnor.GSTIN)}` : '', cnor?.EMAIL ? `<b>Email:</b> ${_esc(cnor.EMAIL)}` : ''].filter(Boolean).join(' · ');
+    const cneeName   = _esc(cnee?.NAME || 'N/A');
+    const cneeAddr   = _psPartyAddr(cnee);
+    const cneeMobile = _esc(cnee?.MOBILE || 'N/A');
+    const cneeExtra  = [cnee?.GSTIN ? `<b>GSTIN:</b> ${_esc(cnee.GSTIN)}` : '', cnee?.EMAIL ? `<b>Email:</b> ${_esc(cnee.EMAIL)}` : ''].filter(Boolean).join(' · ');
 
     // Products table
     const isDec = products.length > 0 && products[0].DOC_TYPE === 'DEC';
@@ -900,103 +1103,170 @@ function buildDocsAndBox(order, cnor, cnee, products, multiboxItems) {
     products.forEach((p, i) => {
         const amt = parseFloat(p.AMOUNT || 0); totalAmt += amt;
         prodRows += `<tr>
-            <td style="border:1px solid #ccc;padding:6px 8px;text-align:center;">${i+1}</td>
-            <td style="border:1px solid #ccc;padding:6px 8px;">${p.PRODUCT||'N/A'}</td>
-            <td style="border:1px solid #ccc;padding:6px 8px;text-align:center;">${p.DOC_NUMBER||'N/A'}</td>
-            ${!isDec ? `<td style="border:1px solid #ccc;padding:6px 8px;text-align:center;">${p.DOC_TYPE||'N/A'}</td>
-            <td style="border:1px solid #ccc;padding:6px 8px;text-align:center;">${p.EWAY_IF||'N/A'}</td>` : ''}
-            <td style="border:1px solid #ccc;padding:6px 8px;text-align:right;font-weight:bold;">${amt.toFixed(2)}</td>
+            <td class="tc">${i+1}</td>
+            <td>${_esc(p.PRODUCT||'N/A')}</td>
+            <td class="tc">${_esc(p.DOC_NUMBER||'N/A')}</td>
+            ${!isDec ? `<td class="tc">${_esc(p.DOC_TYPE||'N/A')}</td>
+            <td class="tc">${_esc(p.EWAY_IF||'N/A')}</td>` : ''}
+            <td class="tr"><b>${amt.toFixed(2)}</b></td>
         </tr>`;
     });
-    if (!prodRows) prodRows = `<tr><td colspan="${isDec ? 4 : 6}" style="border:1px solid #ccc;padding:8px;text-align:center;color:#888;">No product data.</td></tr>`;
+    if (!prodRows) prodRows = `<tr><td colspan="${isDec ? 4 : 6}" class="tc" style="padding:10px;color:#666;">No product data.</td></tr>`;
 
     // Multibox table
-    let totalWt = 0, totalChgWt = 0, boxRows = '';
+    let totalWt = 0, totalVolWt = 0, totalChgWt = 0, boxRows = '';
     multiboxItems.forEach((b, i) => {
         const wt = parseFloat(b.WEIGHT||0), chgWt = parseFloat(b.CHG_WT||0);
         const L = parseFloat(b.LENGTH||0), B = parseFloat(b.BREADTH||0), H = parseFloat(b.HIGHT||0);
-        const vol = L && B && H ? ((L*B*H)/5000).toFixed(2) : 'N/A';
-        totalWt += wt; totalChgWt += chgWt;
+        const volNum = L && B && H ? (L*B*H)/5000 : 0;
+        totalWt += wt; totalVolWt += volNum; totalChgWt += chgWt;
         boxRows += `<tr>
-            <td style="border:1px solid #ccc;padding:6px 8px;text-align:center;">${b.BOX_NUM||(i+1)}</td>
-            <td style="border:1px solid #ccc;padding:6px 8px;text-align:center;">${wt.toFixed(2)}</td>
-            <td style="border:1px solid #ccc;padding:6px 8px;text-align:center;">${L} × ${B} × ${H}</td>
-            <td style="border:1px solid #ccc;padding:6px 8px;text-align:center;">${vol}</td>
-            <td style="border:1px solid #ccc;padding:6px 8px;text-align:center;font-weight:bold;">${chgWt.toFixed(2)}</td>
+            <td class="tc">${_esc(b.BOX_NUM||(i+1))}</td>
+            <td class="tr">${wt.toFixed(2)}</td>
+            <td class="tc">${L} × ${B} × ${H}</td>
+            <td class="tr">${volNum > 0 ? volNum.toFixed(2) : 'N/A'}</td>
+            <td class="tr"><b>${chgWt.toFixed(2)}</b></td>
         </tr>`;
     });
 
+    const dispActual = multiboxItems.length > 0 ? totalWt.toFixed(2) : weight;
+    const dispChg = multiboxItems.length > 0 ? totalChgWt.toFixed(2) : weight;
+
     const combined = `${getPackingSlipStyles()}
     <div class="ps-wrapper">
-        <div class="ps-header">
-            <div class="ps-title">${isDec ? 'PACKAGING LIST CUM DECLARATION' : 'PACKING SLIP'}</div><div>${buildCode128Svg(awb, 'docs-box-barcode')}</div>
+        <div class="ps-head">
+            <div class="ps-print-ts">Printed: ${printedAt}</div>
+            <div class="ps-title">${isDec ? 'PACKAGING LIST CUM DECLARATION' : 'PACKING SLIP'}</div>
+            <div class="ps-sub">${carrierName} · ${modeName} · Branch: ${branchCode}</div>
+            <div class="ps-tag">(${isDec ? 'DECLARATION' : 'ORIGINAL COPY'})</div>
         </div>
-        <div class="ps-meta">
-            <div class="ps-meta-cell"><div class="lbl">AWB No</div><div class="val">${awb}</div></div>
-            <div class="ps-meta-cell"><div class="lbl">Ref No</div><div class="val">${ref}</div></div>
-            <div class="ps-meta-cell"><div class="lbl">Date</div><div class="val">${orderDate}</div></div>
-            <div class="ps-meta-cell"><div class="lbl">Carrier / Mode</div><div class="val">${carrierName} / ${modeName}</div></div>
-        </div>
-        <div class="ps-party">
-            <div class="ps-party-cell">
-                <div class="lbl">From (Shipper)</div>
-                <div class="name">${cnorName}</div>
-                <div>${cnorAddr}</div>
-                <div>Mob: ${cnorMobile}</div>
+        <div class="ps-grid">
+            <div class="ps-col-l">
+                <div class="ps-party-blk">
+                    <div class="lbl">From (Shipper)</div>
+                    <div class="name">${cnorName}</div>
+                    <div>${cnorAddr}</div>
+                    <div class="extra"><b>Mob:</b> ${cnorMobile}${cnorExtra ? ' · ' + cnorExtra : ''}</div>
+                </div>
+                <div class="ps-party-blk">
+                    <div class="lbl">To (Consignee)</div>
+                    <div class="name">${cneeName}</div>
+                    <div>${cneeAddr}</div>
+                    <div class="extra"><b>Mob:</b> ${cneeMobile}${cneeExtra ? ' · ' + cneeExtra : ''}</div>
+                </div>
             </div>
-            <div class="ps-party-cell">
-                <div class="lbl">To (Consignee)</div>
-                <div class="name">${cneeName}</div>
-                <div>${cneeAddr}</div>
-                <div>Mob: ${cneeMobile}</div>
+            <div class="ps-col-r">
+                <table class="ps-meta-tbl">
+                    <tr>
+                        <td class="mc"><b>AWB No.</b><br><b>${awb}</b></td>
+                        <td><b>Date</b><br><b>${orderDate}</b></td>
+                    </tr>
+                    <tr>
+                        <td class="mc"><b>Ref No.</b><br>${ref}</td>
+                        <td><b>Payment Mode</b><br>${payMode}</td>
+                    </tr>
+                    <tr>
+                        <td class="mc"><b>Pieces</b><br>${pieces}</td>
+                        <td><b>Weight (kg)</b><br>${weight}</td>
+                    </tr>
+                    <tr>
+                        <td colspan="2" class="tc" style="padding:4px 6px;">${buildCode128Svg(rawAwb, 'docs-box-barcode')}</td>
+                    </tr>
+                </table>
             </div>
         </div>
-        ${products.length > 0 ? `
-        <table class="ps-table">
-            <thead><tr>
-                <th>#</th><th style="text-align:left;">Product</th><th>${isDec ? 'NOS / Qty' : 'Doc No'}</th>${!isDec ? '<th>Doc Type</th><th>E-Way Bill</th>' : ''}<th>Amount (&#8377;)</th>
-            </tr></thead>
-            <tbody>${prodRows}</tbody>
-            <tfoot><tr class="ps-totals">
-                <td colspan="${isDec ? 2 : 4}" style="text-align:right;">TOTAL (${products.length} item${products.length!==1?'s':''})</td>
-                <td colspan="2">${totalAmt.toFixed(2)}</td>
-            </tr></tfoot>
-        </table>` : ''}
-        ${multiboxItems.length > 0 ? `
-        <table class="ps-table" style="border-top:2px solid #000;">
-            <thead><tr>
-                <th>Box #</th><th>Weight (kg)</th><th>L × B × H (cm)</th><th>Vol. Wt (kg)</th><th>Chg. Wt (kg)</th>
-            </tr></thead>
-            <tbody>${boxRows}</tbody>
-            <tfoot><tr class="ps-totals">
-                <td>TOTAL (${multiboxItems.length} boxes)</td>
-                <td>${totalWt.toFixed(2)}</td><td>—</td><td>—</td>
-                <td>${totalChgWt.toFixed(2)}</td>
-            </tr></tfoot>
-        </table>` : ''}
-        ${isDec ? `
-        <div style="border-top:2px solid #000;padding:8px 12px;font-size:8px;color:#333;line-height:1.6;">
-            <div style="font-size:9px;font-weight:bold;text-transform:uppercase;margin-bottom:4px;">Declaration &amp; Liability Waiver</div>
-            1. I/We hereby declare that the contents described above are true, correct and complete to the best of my/our knowledge.
-            2. The shipment does not contain any Dangerous Goods (DGR) as classified under IATA Dangerous Goods Regulations, IMDG Code, or any applicable transport regulations.
-            3. The shipment does not contain any prohibited, restricted, or hazardous materials including but not limited to explosives, flammable liquids/solids, oxidizers, toxic substances, radioactive materials, or corrosives.
-            4. The sender takes full responsibility for the accuracy of the declared contents and value. The carrier shall not be held liable for any loss, damage, or penalty arising from incorrect, incomplete, or false declaration.
-            5. In case of any violation of DGR/IATA regulations, the sender shall bear all costs, fines, penalties, and legal consequences.
-            6. The carrier reserves the right to inspect the shipment at any point and refuse carriage if contents are found inconsistent with this declaration.
-        </div>` : ''}
-        <div class="ps-footer">
+        <div class="ps-dispatch">
+            <div><div class="lbl">Carrier / Mode</div><div class="val">${carrierName} / ${modeName}</div></div>
+            <div><div class="lbl">Route</div><div class="val">${routeText}</div></div>
+            <div><div class="lbl">Branch</div><div class="val">${branchCode}</div></div>
+            <div><div class="lbl">Vehicle / Run Sheet</div><div class="val">______________</div></div>
+        </div>
+        <div class="ps-body">
+            ${products.length > 0 ? `
+            <div class="ps-sec-title">Item / Product Details</div>
+            <table class="ps-table">
+                <thead><tr>
+                    <th class="tc" style="width:32px;">Sr</th>
+                    <th>Product / Description</th>
+                    <th class="tc">${isDec ? 'NOS / Qty' : 'Doc No'}</th>
+                    ${!isDec ? '<th class="tc">Doc Type</th><th class="tc">E-Way Bill</th>' : ''}
+                    <th class="tr" style="width:100px;">Amount (&#8377;)</th>
+                </tr></thead>
+                <tbody>${prodRows}</tbody>
+                <tfoot><tr class="ps-totals">
+                    <td colspan="${isDec ? 3 : 5}" class="tr">TOTAL (${products.length} item${products.length!==1?'s':''})</td>
+                    <td class="tr">&#8377;${totalAmt.toFixed(2)}</td>
+                </tr></tfoot>
+            </table>` : ''}
+            ${multiboxItems.length > 0 ? `
+            <div class="ps-sec-title">Box / Dimension Details</div>
+            <table class="ps-table">
+                <thead><tr>
+                    <th class="tc" style="width:65px;">Box #</th>
+                    <th class="tr">Weight (kg)</th>
+                    <th class="tc">L × B × H (cm)</th>
+                    <th class="tr">Vol. Wt (kg)</th>
+                    <th class="tr">Chg. Wt (kg)</th>
+                </tr></thead>
+                <tbody>${boxRows}</tbody>
+                <tfoot><tr class="ps-totals">
+                    <td class="tc">TOTAL (${multiboxItems.length})</td>
+                    <td class="tr">${totalWt.toFixed(2)}</td>
+                    <td class="tc">—</td>
+                    <td class="tr">${totalVolWt.toFixed(2)}</td>
+                    <td class="tr">${totalChgWt.toFixed(2)}</td>
+                </tr></tfoot>
+            </table>` : ''}
+            <div class="ps-filler"></div>
+        </div>
+        <div class="ps-bottom">
+            <div class="ps-summary-bar">
+                <div class="ps-words"><b>Declared Value (in words):</b> INR Indian Rupees ${_esc(_psNumToWords(totalAmt))} Only</div>
+                <div class="ps-wt-sum">
+                    <div><div class="lbl">Actual Wt</div><div class="val">${dispActual} kg</div></div>
+                    <div><div class="lbl">Vol. Wt</div><div class="val">${totalVolWt.toFixed(2)} kg</div></div>
+                    <div><div class="lbl">Charged Wt</div><div class="val">${dispChg} kg</div></div>
+                </div>
+            </div>
+            ${_psChecklistHtml()}
             ${isDec ? `
-            <div class="ps-sign-cell" style="width:60%;">
-                <div class="lbl">Sender's Signature &amp; Date</div>
-                <div class="ps-sign-box"></div>
-                <div style="font-size:8px;color:#555;margin-top:3px;">By signing, the sender agrees to the above declaration and liability waiver.</div>
+            <div class="ps-decl-box">
+                <div class="lbl">Declaration &amp; Liability Waiver</div>
+                1. I/We hereby declare that the contents described above are true, correct and complete to the best of my/our knowledge.
+                2. The shipment does not contain any Dangerous Goods (DGR) as classified under IATA Dangerous Goods Regulations, IMDG Code, or any applicable transport regulations.
+                3. The shipment does not contain any prohibited, restricted, or hazardous materials including but not limited to explosives, flammable liquids/solids, oxidizers, toxic substances, radioactive materials, or corrosives.
+                4. The sender takes full responsibility for the accuracy of the declared contents and value. The carrier shall not be held liable for any loss, damage, or penalty arising from incorrect, incomplete, or false declaration.
+                5. In case of any violation of DGR/IATA regulations, the sender shall bear all costs, fines, penalties, and legal consequences.
+                6. The carrier reserves the right to inspect the shipment at any point and refuse carriage if contents are found inconsistent with this declaration.
+            </div>` : ''}
+            <div class="ps-sig">
+                ${isDec ? `
+                <div class="ps-sig-box">
+                    <div>By signing, the sender agrees to the above declaration and liability waiver.</div>
+                    <div class="ps-sig-line">Sender's Signature &amp; Date</div>
+                </div>
+                <div class="ps-sig-box" style="text-align:center;">
+                    <div style="font-size:9px;color:#555;">Received in Good Condition</div>
+                    <div class="ps-sig-line">Receiver's Sign &amp; Stamp</div>
+                </div>
+                <div class="ps-sig-box" style="text-align:right;">
+                    <div style="font-size:9.5px;">for <b>${carrierName}</b></div>
+                    <div class="ps-sig-line">Checked By / Auth. Signatory</div>
+                </div>` : `
+                <div class="ps-sig-box">
+                    <div><b>Declaration:</b> Verified box contents and weight details for dispatch.</div>
+                    <div class="ps-sig-line">Packed By (Name / Sign / Time)</div>
+                </div>
+                <div class="ps-sig-box" style="text-align:center;">
+                    <div style="font-size:9px;color:#555;">Received in Good Condition</div>
+                    <div class="ps-sig-line">Receiver's Sign &amp; Stamp</div>
+                </div>
+                <div class="ps-sig-box" style="text-align:right;">
+                    <div style="font-size:9.5px;">for <b>${cnorName}</b></div>
+                    <div class="ps-sig-line">Checked By / Auth. Signatory</div>
+                </div>`}
             </div>
-            <div class="ps-sign-cell" style="width:40%;">
-                <div class="lbl">Checked By</div>
-                <div class="ps-sign-box"></div>
-            </div>` : `
-            <div class="ps-sign-cell"><div class="lbl">Packed By</div><div class="ps-sign-box"></div></div>
-            <div class="ps-sign-cell"><div class="lbl">Checked By</div><div class="ps-sign-box"></div></div>`}
+            <div class="ps-note">This is a Computer Generated Document</div>
         </div>
     </div>`;
 
@@ -1022,12 +1292,12 @@ function downloadSelectedShipmentLabel() {
     const awb          = order.AWB_NUMBER || order.REFERENCE;
     const pieces       = multiboxItems.length > 0 ? multiboxItems.length : (order.PIECS || 1);
     const layoutSelect = document.getElementById('label-print-layout');
-    const layout       = layoutSelect ? layoutSelect.value : '2up-landscape';
+    const layout       = layoutSelect ? layoutSelect.value : '4up-portrait';
     const isPortrait   = layout === '4up-portrait';
     const pageStyle    = `<style>@page{size:A4 ${isPortrait?'portrait':'landscape'};margin:8mm;}
-        body{display:flex;flex-wrap:wrap;justify-content:space-between;align-content:flex-start;gap:0;}
-        .label-wrapper{width:49%;max-width:49%!important;border:1px solid #000!important;box-shadow:none!important;margin:0;padding:0;box-sizing:border-box;page-break-inside:avoid;
-            height:${isPortrait?'138mm':'192mm'}!important;display:flex;flex-direction:column;overflow:hidden;}</style>`;
+        body{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:flex-start;align-content:flex-start;row-gap:${isPortrait?'6mm':'0'};column-gap:0;margin:0;padding:0;}
+        .label-wrapper{width:${isPortrait?'48.5%':'49%'};max-width:${isPortrait?'48.5%':'49%'}!important;border:1px solid #000!important;box-shadow:none!important;margin:0;padding:0;box-sizing:border-box;page-break-inside:avoid;
+            height:${isPortrait?'136mm':'192mm'}!important;display:flex;flex-direction:column;overflow:hidden;}</style>`;
     let bodyHtml = pageStyle + getLabelStyles();
     if (multiboxItems.length > 0) {
         for (let i = 0; i < pieces; i++) bodyHtml += buildLabel(order, cnor, cnee, products, multiboxItems, { type:'box', index:i });
@@ -1080,15 +1350,30 @@ function downloadSelectedShipmentAll() {
     const branch        = branchDataMap.get(order.BRANCH);
     const awb           = order.AWB_NUMBER || order.REFERENCE;
     const pieces        = multiboxItems.length > 0 ? multiboxItems.length : (order.PIECS || 1);
-    const layout     = window._labelLayout || '2up-landscape';
+    const layout     = window._labelLayout || '4up-portrait';
     const isPortrait = layout === '4up-portrait';
 
     const pageStyle = `<style>
         @page label-page{size:A4 ${isPortrait?'portrait':'landscape'};margin:8mm;}
         @page doc-page{size:A4 portrait;margin:8mm;}
-        .label-wrapper{width:49%;max-width:49%!important;border:1px solid #000!important;box-shadow:none!important;margin:0;padding:0;box-sizing:border-box;page-break-inside:avoid;
-            height:${isPortrait?'138mm':'192mm'}!important;display:flex;flex-direction:column;overflow:hidden;}
-        .label-section{display:flex;flex-wrap:wrap;justify-content:space-between;align-content:flex-start;page:label-page;}
+        .label-wrapper{width:${isPortrait?'48.5%':'49%'};max-width:${isPortrait?'48.5%':'49%'}!important;border:1px solid #000!important;box-shadow:none!important;margin:0;padding:0;box-sizing:border-box;page-break-inside:avoid;
+            height:${isPortrait?'136mm':'192mm'}!important;display:flex;flex-direction:column;overflow:hidden;}
+        ${isPortrait ? `
+        .label-logo{font-size:13px!important;}
+        .label-cell{padding:2px 4px!important;font-size:10px!important;}
+        .label-row:nth-child(1) .label-cell{font-size:10px!important;}
+        .label-row:nth-child(2) .label-cell{font-size:11px!important;}
+        .font-xxl{font-size:18px!important;}
+        .label-header-sm{font-size:8px!important;}
+        .barcode-container{padding:2px 6px!important;}
+        .barcode-container svg{height:55px!important;width:100%!important;}
+        .barcode-number{font-size:12px!important;letter-spacing:1px!important;}
+        .label-table td,.label-table th{padding:1px 3px!important;font-size:9px!important;}
+        .consignee-details div:nth-child(2){font-size:20px!important;}
+        .consignee-details div:nth-child(3){font-size:14px!important;}
+        .consignee-details div:nth-child(4){font-size:14px!important;}
+        ` : ''}
+        .label-section{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:flex-start;align-content:flex-start;row-gap:${isPortrait?'6mm':'0'};column-gap:0;page:label-page;}
         .receipt-wrapper,.ps-wrapper{page-break-before:always;break-before:always;page:doc-page;}</style>`;
 
     let labelHtml = pageStyle + getLabelStyles() + '<div class="label-section">';
@@ -1115,9 +1400,9 @@ function mailSelectedShipmentLabel() {
     const cnor = b2b2cDataMap.get(order.CONSIGNOR), cnee = b2b2cDataMap.get(order.CONSIGNEE);
     const products = productDataMap.get(order.REFERENCE) || [], multiboxItems = multiboxDataMap.get(order.REFERENCE) || [];
     const awb = order.AWB_NUMBER || order.REFERENCE, pieces = multiboxItems.length > 0 ? multiboxItems.length : (order.PIECS || 1);
-    const layout = window._labelLayout || '2up-landscape';
+    const layout = window._labelLayout || '4up-portrait';
     const isPortrait = layout === '4up-portrait';
-    const pageStyle = `<style>@page{size:A4 ${isPortrait?'portrait':'landscape'};margin:8mm;}body{display:flex;flex-wrap:wrap;justify-content:space-between;align-content:flex-start;}.label-wrapper{width:49%;max-width:49%!important;height:${isPortrait?'138mm':'192mm'}!important;}</style>`;
+    const pageStyle = `<style>@page{size:A4 ${isPortrait?'portrait':'landscape'};margin:8mm;}body{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:flex-start;align-content:flex-start;row-gap:${isPortrait?'6mm':'0'};column-gap:0;margin:0;padding:0;}.label-wrapper{width:${isPortrait?'48.5%':'49%'};max-width:${isPortrait?'48.5%':'49%'}!important;margin:0!important;align-self:flex-start!important;height:${isPortrait?'136mm':'192mm'}!important;}</style>`;
     let body = pageStyle + getLabelStyles();
     if (multiboxItems.length > 0) { for (let i=0;i<pieces;i++) body += buildLabel(order,cnor,cnee,products,multiboxItems,{type:'box',index:i}); body += buildLabel(order,cnor,cnee,products,multiboxItems,{type:'summary'}); }
     else body += buildLabel(order,cnor,cnee,products,[],{type:'box',index:0});
@@ -1168,9 +1453,9 @@ export function buildSingleDocHtml(kind, order, ctx = {}) {
 
     if (k === 'label' || k === 'labels') {
         const pageStyle = `<style>@page{size:A4 ${isPortrait?'portrait':'landscape'};margin:8mm;}
-        body{display:flex;flex-wrap:wrap;justify-content:space-between;align-content:flex-start;gap:0;}
-        .label-wrapper{width:49%;max-width:49%!important;border:1px solid #000!important;box-shadow:none!important;margin:0;padding:0;box-sizing:border-box;page-break-inside:avoid;
-            height:${isPortrait?'138mm':'192mm'}!important;display:flex;flex-direction:column;overflow:hidden;}
+        body{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:flex-start;align-content:flex-start;row-gap:${isPortrait?'6mm':'0'};column-gap:0;margin:0;padding:0;}
+        .label-wrapper{width:${isPortrait?'48.5%':'49%'};max-width:${isPortrait?'48.5%':'49%'}!important;border:1px solid #000!important;box-shadow:none!important;margin:0;padding:0;box-sizing:border-box;page-break-inside:avoid;
+            height:${isPortrait?'136mm':'192mm'}!important;display:flex;flex-direction:column;overflow:hidden;}
         ${isPortrait ? `
         .label-logo{font-size:13px!important;}
         .label-cell{padding:2px 4px!important;font-size:10px!important;}
@@ -1220,9 +1505,24 @@ export function buildAllDocsHtml(order, ctx = {}) {
     const pageStyle = `<style>
         @page label-page{size:A4 ${isPortrait?'portrait':'landscape'};margin:8mm;}
         @page doc-page{size:A4 portrait;margin:8mm;}
-        .label-wrapper{width:49%;max-width:49%!important;border:1px solid #000!important;box-shadow:none!important;margin:0;padding:0;box-sizing:border-box;page-break-inside:avoid;
-            height:${isPortrait?'138mm':'192mm'}!important;display:flex;flex-direction:column;overflow:hidden;}
-        .label-section{display:flex;flex-wrap:wrap;justify-content:space-between;align-content:flex-start;page:label-page;}
+        .label-wrapper{width:${isPortrait?'48.5%':'49%'};max-width:${isPortrait?'48.5%':'49%'}!important;border:1px solid #000!important;box-shadow:none!important;margin:0;padding:0;box-sizing:border-box;page-break-inside:avoid;
+            height:${isPortrait?'136mm':'192mm'}!important;display:flex;flex-direction:column;overflow:hidden;}
+        ${isPortrait ? `
+        .label-logo{font-size:13px!important;}
+        .label-cell{padding:2px 4px!important;font-size:10px!important;}
+        .label-row:nth-child(1) .label-cell{font-size:10px!important;}
+        .label-row:nth-child(2) .label-cell{font-size:11px!important;}
+        .font-xxl{font-size:18px!important;}
+        .label-header-sm{font-size:8px!important;}
+        .barcode-container{padding:2px 6px!important;}
+        .barcode-container svg{height:55px!important;width:100%!important;}
+        .barcode-number{font-size:12px!important;letter-spacing:1px!important;}
+        .label-table td,.label-table th{padding:1px 3px!important;font-size:9px!important;}
+        .consignee-details div:nth-child(2){font-size:20px!important;}
+        .consignee-details div:nth-child(3){font-size:14px!important;}
+        .consignee-details div:nth-child(4){font-size:14px!important;}
+        ` : ''}
+        .label-section{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:flex-start;align-content:flex-start;row-gap:${isPortrait?'6mm':'0'};column-gap:0;page:label-page;}
         .receipt-wrapper,.ps-wrapper{page-break-before:always;break-before:always;page:doc-page;}</style>`;
 
     let labelHtml = pageStyle + getLabelStyles() + '<div class="label-section">';
