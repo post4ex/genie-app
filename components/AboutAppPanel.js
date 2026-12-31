@@ -27,6 +27,16 @@ const _isNewerVersion = (candidate, current) => {
 // Updates History / Changelog Timeline
 const UPDATE_HISTORY = [
   {
+    version: 'v1.2.141',
+    date: '31 Dec 2026',
+    type: 'Native & OTA Release',
+    tagColor: '#16a34a',
+    tagBg: '#dcfce7',
+    changes: [
+      "wa: sync booking/uploader checkboxes by WP_GROUP, old date, edit mode, topay/cod",
+    ],
+  },
+  {
     version: 'v1.2.140',
     date: '31 Dec 2026',
     type: 'OTA Update',

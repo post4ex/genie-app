@@ -5,6 +5,13 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ---
 
+## [1.2.141] — 2026-12-31
+
+### Native & OTA Release
+- wa: sync booking/uploader checkboxes by WP_GROUP, old date, edit mode, topay/cod
+
+---
+
 ## [1.2.140] — 2026-12-31
 
 ### OTA Update
