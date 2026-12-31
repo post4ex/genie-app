@@ -102,32 +102,28 @@ export default function AggregatorCalcPanel({
 
   useEffect(() => {
     let active = true;
-    async function init() {
-      if (!isManagerPlus || !reference) {
-        setLoadingInit(false);
-        return;
-      }
-      setLoadingInit(true);
-      setMsg(null);
-      setRates(null);
-      try {
-        const [prevSettled] = await Promise.allSettled([
-          apiFetch(`/api/aggregators/order-preview?reference=${encodeURIComponent(reference)}`),
-          loadAggMeta('bigship'),
-        ]);
-        if (!active) return;
-        if (prevSettled.status === 'fulfilled') {
-          setPreview(prevSettled.value?.data || {});
-        } else {
-          setMsg({ tone: 'error', text: `Preview: ${prevSettled.reason?.message || 'Failed'}` });
-        }
-      } catch (err) {
-        if (active) setMsg({ tone: 'error', text: `Init error: ${err.message}` });
-      } finally {
-        if (active) setLoadingInit(false);
-      }
+    if (!isManagerPlus || !reference) {
+      setLoadingInit(false);
+      return () => { active = false; };
     }
-    init();
+    setLoadingInit(true);
+    setPreview(null);
+    setMsg(null);
+    setRates(null);
+
+    apiFetch(`/api/aggregators/order-preview?reference=${encodeURIComponent(reference)}`, 'GET', null, 15000)
+      .then((res) => {
+        if (!active) return;
+        setPreview(res?.data || {});
+      })
+      .catch((err) => {
+        if (active) setMsg({ tone: 'error', text: `Preview: ${err?.message || 'Failed'}` });
+      })
+      .finally(() => {
+        if (active) setLoadingInit(false);
+      });
+
+    loadAggMeta('bigship');
     return () => { active = false; };
   }, [reference, isManagerPlus, apiFetch, loadAggMeta]);
 

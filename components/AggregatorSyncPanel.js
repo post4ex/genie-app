@@ -114,32 +114,34 @@ export default function AggregatorSyncPanel({
   );
 
   const loadBalance = useCallback(
-    async (agg) => {
+    async (agg, onError) => {
       setWalletDisplay('...');
       try {
-        const res = await apiFetch(`/api/aggregators/balance?aggregator=${encodeURIComponent(agg)}`);
+        const res = await apiFetch(`/api/aggregators/balance?aggregator=${encodeURIComponent(agg)}`, 'GET', null, 12000);
         const b = res.data || {};
         setWalletBalance(typeof b.balance === 'number' ? b.balance : null);
         setWalletCurrency(b.currency || '₹');
         setWalletDisplay(b.balance_display ?? '—');
-      } catch (_) {
+      } catch (err) {
         setWalletBalance(null);
         setWalletDisplay('—');
+        onError?.(`${agg} balance: ${err?.message || 'Failed'}`);
       }
     },
     [apiFetch]
   );
 
   const loadWarehouses = useCallback(
-    async (agg) => {
+    async (agg, onError) => {
       try {
-        const whRes = await apiFetch(`/api/aggregators/warehouses?aggregator=${encodeURIComponent(agg)}`);
+        const whRes = await apiFetch(`/api/aggregators/warehouses?aggregator=${encodeURIComponent(agg)}`, 'GET', null, 12000);
         const whs = whRes.data || [];
         setWarehouses(whs);
-        setWarehouseId(whs.length > 0 ? String(whs[0].warehouseId) : '');
-      } catch (_) {
+        setWarehouseId((cur) => (cur && whs.some((w) => String(w.warehouseId) === cur)) ? cur : (whs.length > 0 ? String(whs[0].warehouseId) : ''));
+      } catch (err) {
         setWarehouses([]);
         setWarehouseId('');
+        onError?.(`${agg} warehouses: ${err?.message || 'Failed'}`);
       }
     },
     [apiFetch]
@@ -152,75 +154,64 @@ export default function AggregatorSyncPanel({
     setRates([]);
     setSelectedCourier(null);
     setMsg(null);
-    loadBalance(aggId);
-    loadWarehouses(aggId);
+    loadBalance(aggId, (e) => setMsg({ tone: 'error', text: e }));
+    loadWarehouses(aggId, (e) => setMsg({ tone: 'error', text: e }));
   };
 
   useEffect(() => {
     let active = true;
-    async function init() {
-      if (!isManagerPlus || !reference) {
-        setLoadingInit(false);
-        return;
-      }
-      setLoadingInit(true);
-      setMsg(null);
-      setCustomOrderId('');
-      setRates([]);
-      setSelectedCourier(null);
-      try {
-        const [prevSettled, whSettled] = await Promise.allSettled([
-          apiFetch(`/api/aggregators/order-preview?reference=${encodeURIComponent(reference)}`),
-          apiFetch('/api/aggregators/warehouses?aggregator=bigship'),
-          loadBalance('bigship'),
-        ]);
-        if (!active) return;
+    const errs = [];
+    const pushErr = (e) => {
+      if (!active || !e) return;
+      errs.push(e);
+      setMsg({ tone: 'error', text: errs.join(' | ') });
+    };
 
-        const errs = [];
-        if (prevSettled.status === 'fulfilled') {
-          const p = prevSettled.value?.data || {};
-          setPreview(p);
-          if (p.existing_draft && p.existing_draft.custom_order_id) {
-            const d = p.existing_draft;
-            if (d.warehouse_id) setWarehouseId(String(d.warehouse_id));
-            if (d.segment_type) setSegmentOverride(d.segment_type);
-            setCustomOrderId(String(d.custom_order_id));
-            setDraftSegment(d.segment_type || p.segment_type || '');
-            setRates(Array.isArray(d.rates) ? d.rates : []);
-            setMsg({
-              tone: 'info',
-              text: `Existing draft loaded (${d.custom_order_id}). Select a courier to manifest, or Save to refresh rates.`,
-            });
-          }
-        } else {
-          errs.push(`Preview: ${prevSettled.reason?.message || 'Failed'}`);
-        }
-
-        if (whSettled.status === 'fulfilled') {
-          const whs = whSettled.value?.data || [];
-          setWarehouses(whs);
-          if (whs.length > 0) {
-            setWarehouseId((cur) => cur || String(whs[0].warehouseId));
-          }
-        } else {
-          setWarehouses([]);
-          errs.push(`Warehouses: ${whSettled.reason?.message || 'Failed'}`);
-        }
-
-        if (errs.length) {
-          setMsg({ tone: 'error', text: errs.join(' | ') });
-        }
-      } catch (err) {
-        if (active) setMsg({ tone: 'error', text: `Init error: ${err.message}` });
-      } finally {
-        if (active) setLoadingInit(false);
-      }
+    if (!isManagerPlus || !reference) {
+      setLoadingInit(false);
+      return () => { active = false; };
     }
-    init();
+
+    setLoadingInit(true);
+    setPreview(null);
+    setMsg(null);
+    setCustomOrderId('');
+    setRates([]);
+    setSelectedCourier(null);
+
+    // Fire order-preview independently so slow/failing aggregator APIs never block the preview UI.
+    apiFetch(`/api/aggregators/order-preview?reference=${encodeURIComponent(reference)}`, 'GET', null, 15000)
+      .then((res) => {
+        if (!active) return;
+        const p = res?.data || {};
+        setPreview(p);
+        if (p.existing_draft && p.existing_draft.custom_order_id) {
+          const d = p.existing_draft;
+          if (d.warehouse_id) setWarehouseId(String(d.warehouse_id));
+          if (d.segment_type) setSegmentOverride(d.segment_type);
+          setCustomOrderId(String(d.custom_order_id));
+          setDraftSegment(d.segment_type || p.segment_type || '');
+          setRates(Array.isArray(d.rates) ? d.rates : []);
+          setMsg((cur) => cur || {
+            tone: 'info',
+            text: `Existing draft loaded (${d.custom_order_id}). Select a courier to manifest, or Save to refresh rates.`,
+          });
+        }
+      })
+      .catch((err) => {
+        pushErr(`Preview: ${err?.message || 'Failed'}`);
+      })
+      .finally(() => {
+        if (active) setLoadingInit(false);
+      });
+
+    loadWarehouses('bigship', pushErr);
+    loadBalance('bigship', pushErr);
+
     return () => {
       active = false;
     };
-  }, [reference, isManagerPlus, apiFetch, loadBalance]);
+  }, [reference, isManagerPlus, apiFetch, loadBalance, loadWarehouses]);
 
   if (!isManagerPlus) {
     return (
