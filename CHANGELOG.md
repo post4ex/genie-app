@@ -5,6 +5,13 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ---
 
+## [1.2.143] — 2026-12-31
+
+### Native & OTA Release
+- wa: auto-check consignee when client B2B2C_TYPE is CONSIGNEE
+
+---
+
 ## [1.2.142] — 2026-12-31
 
 ### Native & OTA Release

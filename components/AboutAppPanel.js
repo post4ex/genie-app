@@ -27,6 +27,16 @@ const _isNewerVersion = (candidate, current) => {
 // Updates History / Changelog Timeline
 const UPDATE_HISTORY = [
   {
+    version: 'v1.2.143',
+    date: '31 Dec 2026',
+    type: 'Native & OTA Release',
+    tagColor: '#16a34a',
+    tagBg: '#dcfce7',
+    changes: [
+      "wa: auto-check consignee when client B2B2C_TYPE is CONSIGNEE",
+    ],
+  },
+  {
     version: 'v1.2.142',
     date: '31 Dec 2026',
     type: 'Native & OTA Release',
