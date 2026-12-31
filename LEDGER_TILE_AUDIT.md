@@ -1,271 +1,100 @@
-# Ledger — tile by tile, field by field audit
+# Ledger — Current Status & Tile-by-Tile Audit
 
-Date: 2026-12-14
-Web source: `WEBAPP/ledger.html`, `WEBAPP/jawaS/vault-*.js`
-React source: `REACT/screens/VaultScreen.js`, `REACT/screens/vault/*`
-Companion doc: `REACT/LEDGER_WEB_POSTMORTEM.md` (build scope + manual test list)
+Date: 2026-12-31 (replaces stale 2026-12-14 audit)
+Backend source: `FASTAPI/core/ledger/*.py` (10 files, 9,153 lines)
+Web source: `WEBAPP/ledger.html`, `WEBAPP/jawaS/vault*.js`, `WEBAPP/utils/vault-print-templates.js` (27 JS files, 25,708 lines)
+React source: `REACT/screens/VaultScreen.js`, `REACT/screens/vault/*.js` (30 JS files, 14,959 lines)
 
-## 1. Method
+## 1. Summary
 
-For each tile I read the web list renderer, the detail renderer and the action
-handlers, then compared them with the React `Row` / `Detail` module. "Fixed"
-means the code changed in this pass. "Gap" means the web field or action is
-still missing in React, and is listed with a priority at the end.
+The 32-tile Ledger grid is shared across Web and React in 8 sections. **React is now ahead of Web on several modules** (`summary`, `wallet`, `petty-cash`, `expense-claims`, `staff-advances`, `branch-advances`, `journal-entries`, `opening-balances`, and live `employees` balances), because dedicated React modules have replaced the old placeholders.
 
-Priority: **P1** wrong data or a broken call, **P2** missing field a user reads
-every day, **P3** missing extra (print, mail, filters).
+Only **4 tiles** remain un-wired/stubbed in both apps: `recurring`, `pending-approvals`, `bulk-import` (placeholders), and `bank-recon` (parse-only, no backend matching). `payroll` shows live headcount/branch strength from `STAFF`, while salary structures and payslips are still pending.
 
-## 2. Field-level fixes applied in this pass
+## 2. Fixes Applied (2026-12-31 Pass)
 
-| # | Fix | Where |
-|---|-----|-------|
-| 1 | Document normaliser now keeps `metadata`, `client`, `vendor`, `branch_name`, `created_by`, `taxable_amount`, `cgst`, `sgst`, `igst`, `total_tax`, `batch_id`, `orders_count`, original invoice/bill no | `VaultScreen.js` `asDoc()` |
-| 2 | Wrong badge fixed: invoices and purchase bills showed `OPEN` / `PAYABLE` because `cleared` was always false. Now `POSTED` / `DRAFT` / `VOID`, exactly as web `_getStatusBadge` | `VaultInvoicesTile.js`, `VaultPurchaseBillsTile.js`, `VaultCreditNotesTile.js`, `VaultDebitNotesTile.js`, `VaultReceiptsTile.js`, `VaultPaymentsTile.js` |
-| 3 | New shared `DocStatusBadge`, `DocEntries`, `VoidDocument` (reason + confirm) | `VaultLedgerTiles.js` |
-| 4 | Double-entry GL table (account, entity, memo, Dr, Cr, totals) now in invoice, bill, credit note, debit note, receipt and payment detail | same 6 tiles, from `GET /api/ledger/transactions/{doc_no}` |
-| 5 | Branch added to invoice and bill list rows; voided rows show struck amount | `VaultInvoicesTile.js`, `VaultPurchaseBillsTile.js` |
-| 6 | Invoice detail fields added: Billed From (branch), Billed To, client code, client GSTIN, CGST/SGST/IGST, total tax, voucher status, created by, billing batch banner | `VaultInvoicesTile.js` |
-| 7 | Bill detail fields added: vendor code, vendor bill no, branch, ITC from metadata, voucher status, created by | `VaultPurchaseBillsTile.js` |
-| 8 | Broken call fixed: invoice credit note now `POST /api/accounting/credit-notes` (old path `/invoices/{id}/credit-note` did not exist) | `VaultInvoicesTile.js` |
-| 9 | Broken call fixed: bill debit note now `POST /api/accounting/debit-notes` (old path `/vendor-bills/{id}/debit-note` did not exist) | `VaultPurchaseBillsTile.js` |
-| 10 | Void / Reverse added for invoices, bills, credit notes and debit notes with a typed reason → `POST /api/ledger/transactions/{doc_no}/void?reason=` | 4 tiles |
-| 11 | Taxes & GST detail adds live Output / ITC / Net GST (web `vault-taxes.js` loads GST summary beside the rates) | `VaultTaxesTile.js` |
+| # | Layer | File | Fix |
+|---|-------|------|-----|
+| 1 | Backend | `FASTAPI/core/ledger/router.py` | Added missing `import json` and `from datetime import datetime` (fixed silent metadata wipe in `list_transactions` and 500 crash in `post_raw_transaction`) |
+| 2 | Backend | `FASTAPI/core/ledger/notifier.py` | Changed `CARRIER_CODE` → `COMPANY_CODE` in `_resolve_party_and_branch()` (fixed supplier statement lookups) |
+| 3 | Backend | `FASTAPI/core/ledger/router.py` | Fixed `/ledger/tile-counts`: `debit-notes` now uses `active_cnt` (`[0]`, excludes `VOID`) and `suppliers` matches `IN ('SUPPLIER', 'VENDOR', 'CARRIER')` |
+| 4 | Backend | `FASTAPI/core/ledger/service.py` | Made `void_transaction()` and `void_invoice_and_reverse()` check FY lock on `date.today()` and post reversal `JRN` **before** marking original `VOID` |
+| 5 | Backend | `FASTAPI/core/ledger/reports.py` | Applied `start_date`, `end_date`, `branch_code` filters to `get_trial_balance()` Postgres fallback |
+| 6 | Backend | `FASTAPI/core/ledger/dynamic_metrics.py` | Changed `CASH_IN_HAND` from `'1020'` to `IN ('1000', '3002', '3003')` and fixed whitespace-sensitive JSON `LIKE` in `get_b2b_single_metrics()` |
+| 7 | Backend | `FASTAPI/core/ledger/accounting_shim.py` | Blocked `CANCELLED` and `BOUNCED` cheques in `clear_accounting_cheque()` (HTTP 400) |
+| 8 | Backend | `FASTAPI/core/ledger/router.py` | Gated unauthenticated localhost `MASTER` bypass in `get_ledger_user()` behind `ALLOW_LOCAL_DEV_AUTH=true` (defaults to `false`) |
+| 9 | React | `REACT/screens/vault/VaultLedgerTiles.js` | Removed 7 live tile keys (`wallet`, `expense-claims`, `petty-cash`, `staff-advances`, `branch-advances`, `journal-entries`, `opening-balances`) from `PLACEHOLDER_COPY` |
+| 10 | React | `REACT/screens/vault/VaultTrialBalanceTile.js` | Added `account_name`, `total_debit`, `total_credit` fallbacks in `categorySummary` and `buildTrialBalanceHtml` |
+| 11 | React | `REACT/screens/vault/VaultBillingTile.js` | Fixed case-sensitive `s.TOPAY === 'Yes'` → `String(s.TOPAY || '').trim().toUpperCase() === 'YES'` |
+| 12 | React | `REACT/screens/vault/VaultInvoicesTile.js` | Aligned `/api/unbillInvoice` payload to `{ inv_number: docNo, invoice_id: batchId, branch }` |
+| 13 | React | `REACT/screens/vault/ledgerTiles.js` | Replaced stale `placeholder:*` source tags on `wallet`, `expense-claims`, `petty-cash`, `staff-advances`, `branch-advances` |
+| 14 | React | `REACT/screens/vault/VaultBankCashTile.js`, `REACT/screens/VaultScreen.js` | Replaced hardcoded `26-27` / `25-26` FY labels and `2026-04-01`..`2027-03-31` dates with dynamic Indian FY (April–March) calculation |
+| 15 | Webapp | `WEBAPP/jawaS/vault-summary.js` | Removed stray `showReports()` call in `load()` that immediately overwrote the dashboard |
+| 16 | Webapp | `WEBAPP/jawaS/vault-customers.js`, `vault-suppliers.js`, `vault-trial-balance.js` | Replaced non-existent `VaultPage.selectTile` / `loadTile` / `openTile` with `VaultPage.activateTile` |
+| 17 | Webapp | `WEBAPP/jawaS/vault-taxes.js` | Fixed `_activeItem = null` → `_activeTax = null` |
+| 18 | Webapp | `WEBAPP/jawaS/vault-billing.js` | Fixed `x.key` → `x.CONSOLIDATION_KEY` in `printCurrentInvoice()` and `exportCurrentInvoice()` |
+| 19 | Webapp | `WEBAPP/jawaS/vault-sales-invoices.js` | Aligned `/api/unbillInvoice` payload to `{ inv_number: docNo, invoice_id: batchId, branch }` |
+| 20 | Webapp | `WEBAPP/jawaS/vault-trial-balance.js` | Made `fy_26_27` preset label and dates dynamic (`Current FY`) |
 
-Checks after the fixes: Babel parse of all 9 changed files OK; `npx expo export
---platform web` exit 0 (`/tmp/reactweb_ledger3`).
+## 3. Tile-by-Tile Status (32 Tiles)
 
-## 3. Tile-by-tile
+| Section | Tile | FASTAPI | WEBAPP | REACT |
+|---|---|---|---|---|
+| Overview | `summary` | Live (`/ledger/summary`, `/accounting/summary`) | Stubbed (`ledger = []`) | **Live** (`VaultSummaryTile.js`) |
+| Overview | `chart-of-accounts` | Full CRUD + statement | Full CRUD + statement + print | **Live** CRUD + statement + Tally print (`VaultCoaTile.js`) |
+| Overview | `trial-balance` | Live (PG fallback now filtered) | Live + filters + print | **Live** + filters + Tally print (`VaultTrialBalanceTile.js`) |
+| Sales | `billing` | Live (issue/unbill/TOPAY/cash/send/reminder) | Live (full desk + exports) | **Live** (`VaultBillingTile.js`) |
+| Sales | `billing-console` | Live (merge/split/shift/bulk) | Live | **Live** (`VaultBillingConsoleTile.js`) |
+| Sales | `sales-invoices` | Live (`INV`/`BOS`, void, PDF, send) | Live (create/void/print) | **Live** (create/void/CN/Tally print, `VaultInvoicesTile.js`) |
+| Sales | `credit-notes` | Live (`CN`/`BCN`, void, PDF, send) | Live (create/void/print) | **Live** (create/void/Tally print, `VaultCreditNotesTile.js`) |
+| Sales | `customers` | Live statements + PDF + send | Live (IDB + AR overlay + send/print) | **Live** (statements/send/Tally print, `VaultCustomersTile.js`) |
+| Purchases | `purchase-bills` | Live (`BIL`, TDS 194C, void) | Live (create/void/print) | **Live** (create/TDS/DN/void/Tally print, `VaultPurchaseBillsTile.js`) |
+| Purchases | `debit-notes` | Live (`DN`/`BDN`, void, PDF, send) | Live (create/void/print) | **Live** (create/void/Tally print, `VaultDebitNotesTile.js`) |
+| Purchases | `suppliers` | Live statements + PDF + send | Live (IDB + AP overlay + send/print) | **Live** (statements/send/Tally print, `VaultVendorsTile.js`) |
+| Payments | `receipts` | Live (`REC`, void) | Live (create/void/print) | **Live** (create/alloc/void/Tally print, `VaultReceiptsTile.js`) |
+| Payments | `payments` | Live (`PAY`, void) | Live (create/void/print) | **Live** (create/alloc/void/Tally print, `VaultPaymentsTile.js`) |
+| Payments | `cheques` | Live (`deposit`/`clear`/`bounce`/`cancel`) | Live (`cancel` has no UI button) | **Live** (all 4 actions + create + print, `VaultChequesTile.js`) |
+| Payments | `bank-accounts` | Live JSON CRUD + `CON` | Live (tabs/CRUD/contra/statement) | **Live** (tabs/CRUD/contra/statement/print, `VaultBankCashTile.js`) |
+| Payments | `wallet` | Via `3002`/`3003` | Placeholder | **Live** (`VaultExpensesTile.js`) |
+| Payroll & Expenses | `employees` | Live `staff` balances | IDB-only (`_glRows = []`) | **Live** (IDB + live balance + KYC/bank, `VaultPayrollTile.js`) |
+| Payroll & Expenses | `payroll` | No salary engine | KPIs only; writes stubbed | Partial dashboard (salary/payslips `0`, `VaultPayrollTile.js`) |
+| Payroll & Expenses | `expense-claims` | Via `JRN` | Stubbed | **Live** (`VaultExpensesTile.js`) |
+| Payroll & Expenses | `petty-cash` | Via `3002`/`3003` | Stubbed | **Live** (`VaultExpensesTile.js`) |
+| Payroll & Expenses | `staff-advances` | Via `/ledger/balances/current?category=staff` | Stubbed | **Live** (`VaultExpensesTile.js`) |
+| Payroll & Expenses | `branch-advances` | Via `/ledger/balances/current?category=branches` | Stubbed | **Live** (`VaultExpensesTile.js`) |
+| Ledger & Journals | `journal-entries` | Live `JRN` posting & void | Stubbed | **Live** (`VaultJournalTile.js`) |
+| Ledger & Journals | `opening-balances` | Via `JRN` | Stubbed | **Live** (`VaultJournalTile.js`) |
+| Ledger & Journals | `recurring` | Not implemented | Stubbed | Placeholder (`VaultLedgerTiles.js`) |
+| Ledger & Journals | `pending-approvals` | Not implemented | Stubbed | Placeholder (`VaultLedgerTiles.js`) |
+| Taxes & Catalogs | `taxes` | Live read-only | Live read-only | **Live** read-only + GST summary (`VaultTaxesTile.js`) |
+| Taxes & Catalogs | `service-items` | Live read-only | Live read-only | **Live** read-only (`VaultServicesTile.js`) |
+| Taxes & Catalogs | `product-items` | Live read-only | Live read-only | **Live** read-only (`VaultProductsTile.js`) |
+| Reports & Tools | `close-fy` | Live lock/unlock | Live lock/unlock | **Live** lock/unlock (`VaultLedgerTiles.js`) |
+| Reports & Tools | `bank-recon` | Not implemented | Parse-only | Parse-only (`VaultLedgerTiles.js`) |
+| Reports & Tools | `bulk-import` | Not implemented | Stubbed | Placeholder (`VaultLedgerTiles.js`) |
 
-### Overview
+## 4. Known Open Items
 
-**summary**
-- Web row: financial category chips (All / Banks / Cash) + summary entries.
-- Web detail: KPI dashboard (revenue, expenses, profit, receivables, payables,
-  cash & bank) + reports grid.
-- Web actions: open category, open report.
-- React: one row "Financial Summary"; detail shows 4 metrics + profit card.
-- Gap: category chips (P3), reports grid (P3). Amounts are now live from
-  `/api/accounting/summary`.
+### Security / Policy Decisions Needed
+1. **Missing `require_role` checks** on mutating routes in `router.py` (`/transactions`, `/invoices`, `/receipts`, `/bills`, `/payments`, `/contra`, `/credit-notes`, `/debit-notes`, `/journal`, `/gst/filings`, `/sync`, `/config/reload`, `*/send`) and `accounting_shim.py` (`/invoices`, `/receipts`, `/receipts/{doc_no}/void`, `/vendor-bills`, `/vendor-payments`, `/vendor-payments/{doc_no}/void`, `/credit-notes`, `/debit-notes`, `/journal`, `/cheques/*`).
+2. **Inconsistent `CLIENT` tenant & branch scoping** — `CLIENT` is scoped on `/ledger/balances/*`, `/ledger/documents/{doc_no}/pdf`, and `/ledger/clients/{code}/statement/pdf`, but not on `/ledger/accounts/{code}/statement`, `/ledger/transactions`, `/ledger/invoices`, `/ledger/suppliers/{code}/statement/pdf`, or `/accounting/*`.
+3. **2FA OTP `write_token` UI flow** — `/api/unbillInvoice` in `FASTAPI/core/handlers/orders.py` requires `otp_service.consume_write_token("invoice_revert", ...)`. Both `VaultInvoicesTile.js` and `vault-sales-invoices.js` now send the matching payload shape (`inv_number`, `invoice_id`, `branch`), but still need an OTP token prompt if voiding batch-origin invoices from those screens.
 
-**chart-of-accounts**
-- Web row: name, `#code`, type.
-- Web detail: account profile, live statement, **create / edit / delete**.
-- React: name, type, code, balance; detail profile + statement + Dr/Cr metrics.
-- Gap: create / edit / delete account (P2 — write actions).
+### Minor Technical Debt / Unbuilt Features
+- `get_gst_summary()` hardcodes `total_rcm_liability: 0.0`.
+- `ChequeBounce.bounce_charge` is accepted by the schema but never posted/stored.
+- `append_to_client_invoice()` in `service.py` has no HTTP route.
+- `accounting_shim.py` `invoices`, `credit-notes`, and `journal` list endpoints lack a Postgres fallback when SQLite is empty (`journal` also includes `VOID`).
+- `WEBAPP/jawaS/vault.js`: `_buildReport()` hardcodes empty arrays; `stock-transfers` and `reports` are in `TILE_MIN_ROLE` with no route handler.
+- `WEBAPP/jawaS/vault-trial-balance.js`: branch filter dropdown still hardcodes 9 hubs (missing `DDN`).
+- `WEBAPP/jawaS/vault-credit-notes.js` sends `{ reason }` in JSON body on void, while invoices/bills/debit notes send `?reason=` query param.
+- `REACT/screens/vault/VaultLedgerTiles.js` still retains superseded `Billing*`, `BillingConsole*`, `Cheques*`, `Employees*`, `Payroll*` exports (left intact to avoid breaking any external imports).
+- Legacy unrouted React files (`VaultContraTile.js`, `VaultPnLTile.js`, `VaultGstTile.js`, `VaultTdsTile.js`) remain only as `index.js` aliases; `VaultGstTile.js` uses different summary field names than `VaultTaxesTile.js`.
+- Stubbed modules awaiting backend engines: `recurring`, `pending-approvals`, `bulk-import`, `bank-recon` matching, `payroll` salary/payslip processing.
 
-**trial-balance**
-- Web row: code, name, Dr, Cr, net.
-- Web detail: parity banner, Dr/Cr/net, account drill-down.
-- Web actions: report period filter, print.
-- React: same row fields, same parity banner.
-- Gap: period filter (P3), print (P3), account drill-down (P3).
+## 5. Verification Performed
 
-### Sales
-
-**billing**
-- Web row: batch id / INV no, client (code), date, total, BILLED or UNBILLED.
-- Web detail: shipment list of the batch, invoice date, totals, invoice status.
-- Web actions: Issue Invoice, settle TOPAY, recover TOPAY, send reminder.
-- React: batch segments from `ORDERS` (INVOICE_ID / INV_NUMBER / order), client,
-  branch, date, total, shipments count, BILLED badge, Issue Invoice.
-- Gap: shipment-level list inside the batch (P2), TOPAY settle/recover and
-  reminder actions (P3), invoice date picker (uses document date, P3).
-
-**billing-console**
-- Web: invoice status console (PAID / PARTIAL / UNPAID / TOPAY SETTLED) with
-  bulk settle tools.
-- React: same status rows + amount + settled + due.
-- Gap: settle TOPAY, recover TOPAY, cash-bill settle, send reminder (P3).
-
-**sales-invoices**
-- Web row: doc no, status badge, client name (code), amount, date, branch.
-- Web detail: header + badge, Billed From (branch address, GSTIN, bank, UPI),
-  Billed To (client address, GSTIN, mobile, email), tax split (taxable, CGST,
-  SGST, IGST, total), GL entries table, batch origin banner.
-- Web actions: Print, Void / Reverse (Manager+).
-- React row: doc no, client, date, branch, amount, POSTED/DRAFT/VOID. ✔ fixed
-- React detail: amounts, client, code, GSTIN, branch, date, tax split, tax
-  total, narration, status, created by, batch banner, GL table, Void. ✔ fixed
-- Gap: Print (P3), full postal addresses and bank/UPI block (P2), invoice line
-  items (P2).
-
-**credit-notes**
-- Web row: CN no, status, client, amount, date.
-- Web detail: credited-to party, original invoice, GL table, reason, totals.
-- Web actions: Print, Void.
-- React: same row + badge; detail has client, original invoice, reason, GL
-  impact text, GL table, Void. ✔ fixed
-- Gap: Print (P3), create credit note form (P2), address block (P3).
-
-**customers**
-- Web row: name, code, city or branch + GSTIN prefix, balance badge.
-- Web detail: billing address, contact & alert (phone, email, status), credit
-  limit / period / cycle, running statement with period filter.
-- Web actions: Filter Period, Print, send statement mail.
-- React: name, code, A/C, ledger txn hint, outstanding; detail metrics +
-  statement rows.
-- Gap: address / contact / credit block (P2), period filter (P2), print and
-  mail statement (P3).
-
-### Purchases
-
-**purchase-bills**
-- Web row: bill no, vendor, date, amount, status.
-- Web detail: supplier, vendor bill no, branch, tax/ITC, GL table, narration.
-- Web actions: Print, Void, Debit Note.
-- React: same row + badge; detail now has vendor code, vendor bill no, branch,
-  ITC, status, created by, GL table, Void, Debit Note. ✔ fixed
-- Gap: Print (P3), line items (P3).
-
-**debit-notes**
-- Web row: DN no, vendor, amount, date.
-- Web detail: vendor, original bill, GL table, reason.
-- Web actions: Print, Void.
-- React: same row + badge; detail + GL table + Void. ✔ fixed
-- Gap: create debit note form (P2), Print (P3).
-
-**suppliers**
-- Web row: name, code, city + GSTIN prefix, payable badge.
-- Web detail: supplier profile, payable statement with period filter.
-- Web actions: Filter Period, Print, send statement.
-- React: name, vendor code, payable; detail with vendor statement.
-- Gap: profile block (P2), period filter (P2), print/mail (P3).
-
-### Payments
-
-**receipts**
-- Web row: receipt no, client, date, amount, mode, branch.
-- Web detail: party, mode/account, reference/UTR, narration, GL table.
-- Web actions: + Record Receipt, Print, Void.
-- React: same row + status badge; detail + GL table + Void. ✔ fixed
-- Gap: Record Receipt form (P2), print (P3), mode from metadata (P2).
-
-**payments**
-- Web row: payment no, vendor, date, amount, account, branch.
-- Web detail: vendor, disbursing account, UTR, narration, GL table.
-- Web actions: + Record Payment, Print, Void.
-- React: same row + status badge; detail + GL table + Void. ✔ fixed
-- Gap: Record Payment form (P2), print (P3).
-
-**cheques**
-- Web row: cheque no, party, type/PDC, date, bank, amount, status.
-- Web detail: all fields + linked GL audit table.
-- Web actions: + Record Cheque, Deposit, Clear, Bounce, Cancel.
-- Web filters: direction (ALL / INWARD / OUTWARD / PDC), date range, status.
-- React: row + detail show the same fields; actions Deposit / Clear / Bounce /
-  Cancel per status; GL audit table not included.
-- Gap: Record Cheque form (P2), filters (P2), cheque GL audit table (P3).
-
-**bank-accounts**
-- Web: All / Banks / Cash chips, bank list with live balance, add bank, edit,
-  toggle status, statement, contra transfer form.
-- React: bank + cash list with live balance, statement detail.
-- Gap: chips (P2), add / edit / status toggle (P2), contra form (P2).
-
-**wallet**
-- Web: `showWallet()` = petty-cash view, empty register.
-- React: same empty placeholder. ✔
-
-### Payroll & Expenses
-
-**employees**
-- Web row: initials, name, code, status, Dr/Cr balance, branch, department,
-  role badge, mobile.
-- Web detail: profile, staff ledger entries, opening/closing balance.
-- React: name, code, role, branch, department, mobile, status; detail shows the
-  profile fields.
-- Gap: staff ledger balance and entries (P2) — needs an employee GL endpoint
-  or `/balances/entity/{code}`.
-
-**payroll**
-- Web: KPI dashboard (total, active, salaries set, monthly payroll, payslips) +
-  salary list + payslip list. Salary structures and payslips are pending in web.
-- React: same 5 KPIs from `STAFF`; a note says the salary engine is pending. ✔
-- Gap: salary list / payslip list shells (P3; both empty in web too).
-
-**expense-claims, petty-cash, staff-advances, branch-advances**
-- Web: empty ("pending — not yet wired to the accounting engine").
-- React: same empty registers, same wording. ✔
-
-### Ledger & Journals
-
-**journal-entries, recurring, opening-balances, pending-approvals**
-- Web: pending / empty.
-- React: same empty registers. ✔
-
-### Taxes & Master Catalogs
-
-**taxes**
-- Web row: tax name, code, rate.
-- Web detail: rate, tax identifier, control account, applicable basis, GST
-  summary card, compliance note.
-- React: name, code, rate, Net/Dr/Cr, plus live Output / ITC / Net GST. ✔ fixed
-- Gap: control account id and "applicable basis" text (P3).
-
-**service-items**
-- Web row: name, MODE badge, SAC, GST%, UOM.
-- Web detail: description, SAC, tax, UOM, min weight, volumetric divisor,
-  revenue ledger.
-- React: name, mode code, SAC, rate, UOM; detail covers code, mode, min weight,
-  divisor, revenue ledger.
-- Gap: mode name badge vs code (P3), expense account (P3).
-
-**product-items**
-- Web row: name, SKU, HSN, GST%.
-- Web detail: SKU, HSN, tax, UOM, units per pack, asset account.
-- React: same fields (SKU, HSN, tax, asset).
-- Gap: UOM / units per pack on detail if absent (P3).
-
-### Reports & Tools
-
-**close-fy**
-- Web list: FY selector + branch selector + FY lock records with OPEN/LOCKED.
-- Web detail: period card, totals summary, Lock / Unlock (Admin).
-- React: FY lock rows + detail with status, dates, locked by, notes, Lock /
-  Unlock (Admin gate).
-- Gap: FY inspect summary totals (P2), branch selector (P3).
-
-**bank-recon**
-- Web: paste TSV/JSON statement → Parse & Match; matching list empty because
-  payments are not wired.
-- React: same input, same parse rules, 0 matched with the same note. ✔
-
-**bulk-import**
-- Web: "Bulk Import is not wired up yet."
-- React: same text. ✔
-
-## 4. Open gaps, grouped
-
-**P1 — wrong / broken:** none known after fixes 2, 8, 9.
-
-**P2 — missing field the user reads daily**
-1. Customers / suppliers: address, contact, credit limit / period / cycle block.
-2. Customers / suppliers: statement period filter.
-3. Receipts: payment mode from metadata in list and detail.
-4. Invoices: postal address block and bank / UPI block on the invoice detail.
-5. Cheques: Record Cheque form + direction / date / status filters.
-6. Bank accounts: All / Banks / Cash chips, add / edit / status toggle, contra form.
-7. Create forms: credit note, debit note, receipt, payment.
-8. Employees: staff ledger balance and entries.
-9. Close FY: FY totals summary.
-10. Billing: shipment-level list inside a batch.
-
-**P3 — extra (print, mail, filters, reports)**
-1. Print on invoices, bills, notes, receipts, payments, customers, suppliers,
-   trial balance.
-2. Mail statements (client / supplier).
-3. Summary category chips and reports grid.
-4. Billing / billing-console TOPAY settle, recover, reminder actions.
-5. COA create / edit / delete.
-6. Trial balance period filter and drill-down.
-7. Cheque GL audit table, tax control account / basis, close-fy branch selector.
-
-## 5. Not verified
-
-- No live UI check. Chrome is not installed and there is no login session, so
-  none of the rows, badges, GL tables or void dialogs were seen on screen.
-- No live API check. The void path, credit-note / debit-note creation payloads
-  and GL entry fetch were not run against the server; their request shapes come
-  from reading `FASTAPI/core/ledger/models.py`, `router.py` and
-  `accounting_shim.py`.
-- Checks done: Babel parse OK for all changed files, web export exit 0.
+- **Static syntax checks passed:**
+  - `python3 -m py_compile` OK on `router.py`, `notifier.py`, `service.py`, `reports.py`, `dynamic_metrics.py`, `accounting_shim.py`.
+  - `node --check` OK on `vault-summary.js`, `vault-customers.js`, `vault-suppliers.js`, `vault-trial-balance.js`, `vault-taxes.js`, `vault-billing.js`, `vault-sales-invoices.js`.
+- **Not verified:** No live server/API calls, no browser/device UI testing, and no Expo export run in this pass.

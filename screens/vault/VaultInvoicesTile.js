@@ -151,8 +151,9 @@ export function Detail({ item, onRefresh, onOpenCreditNote = null, apiCall, role
     try {
       if (batchId) {
         await apiCall('/api/unbillInvoice', 'POST', {
-          invoice_id: docNo,
-          reason: voidReason.trim(),
+          inv_number: docNo,
+          invoice_id: batchId,
+          branch: branchCode || '',
         });
       } else {
         await apiCall(`/api/ledger/transactions/${encodeURIComponent(docNo)}/void?reason=${encodeURIComponent(voidReason.trim())}`, 'POST', {});

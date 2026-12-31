@@ -528,41 +528,6 @@ export function PayrollDetail({ item }) {
 // PLACEHOLDER TILES — same state as the web modules
 // ═══════════════════════════════════════════════════════════════════════════
 export const PLACEHOLDER_COPY = {
-  wallet: {
-    row: 'Petty Cash Wallet',
-    title: 'Wallet',
-    text: 'The web ledger opens Wallet as the Petty-Cash view. No cash accounts are posted yet.',
-  },
-  'expense-claims': {
-    row: 'Expense Claims',
-    title: 'No expense claims found.',
-    text: 'Creating expense claims is not available yet. The web ledger shows the same empty register.',
-  },
-  'petty-cash': {
-    row: 'Petty Cash',
-    title: 'No cash accounts found in ledger.',
-    text: 'Petty-cash balances come from the ledger. None are posted yet.',
-  },
-  'staff-advances': {
-    row: 'Staff Advances',
-    title: 'No staff advances found in ledger.',
-    text: 'Staff advance balances come from the ledger. None are posted yet.',
-  },
-  'branch-advances': {
-    row: 'Branch Advances',
-    title: 'No branch advances found in ledger.',
-    text: 'Branch advance balances come from the ledger. None are posted yet.',
-  },
-  'journal-entries': {
-    row: 'Journal Entries',
-    title: 'No journal entries found.',
-    text: 'Journal posting is not wired to the accounting engine yet.',
-  },
-  'opening-balances': {
-    row: 'Opening Balances',
-    title: 'No opening balances found.',
-    text: 'Opening-balance posting is not wired to the accounting engine yet.',
-  },
   recurring: {
     row: 'Recurring',
     title: 'No recurring templates found.',

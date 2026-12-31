@@ -64,8 +64,8 @@ export function Detail({ item, tbReport = {}, onViewInCoa }) {
         : null;
       if (!key || !cats[key]) return;
       cats[key].count += 1;
-      cats[key].dr += Number(r.debit) || 0;
-      cats[key].cr += Number(r.credit) || 0;
+      cats[key].dr += Number(r.debit ?? r.total_debit) || 0;
+      cats[key].cr += Number(r.credit ?? r.total_credit) || 0;
     });
     return Object.entries(cats);
   }, [tbReport]);
@@ -88,9 +88,9 @@ export function Detail({ item, tbReport = {}, onViewInCoa }) {
       ],
       rows: rows.map((r) => [
         r.account || r.account_code || '—',
-        r.label || r.name || '—',
-        (Number(r.debit) || 0).toFixed(2),
-        (Number(r.credit) || 0).toFixed(2),
+        r.label || r.name || r.account_name || '—',
+        (Number(r.debit ?? r.total_debit) || 0).toFixed(2),
+        (Number(r.credit ?? r.total_credit) || 0).toFixed(2),
       ]),
       totalsRow: ['TOTAL', `${rows.length} accounts`, totalDebits.toFixed(2), totalCredits.toFixed(2)],
     });

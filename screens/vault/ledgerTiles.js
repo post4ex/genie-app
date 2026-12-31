@@ -73,7 +73,7 @@ export const SECTIONS = [
       tile('payments', 'Payments', 'bank-transfer-out', 'amber', 'MANAGER', 'payments'),
       tile('cheques', 'Cheques & PDC', 'checkbook', 'indigo', 'ACCOUNTANT', 'cheques'),
       tile('bank-accounts', 'Bank Accounts', 'bank-outline', 'blue', 'ACCOUNTANT', 'bank-accounts'),
-      tile('wallet', 'Wallet', 'wallet-outline', 'teal', 'CLIENT', 'placeholder:wallet'),
+      tile('wallet', 'Wallet', 'wallet-outline', 'teal', 'CLIENT', 'bank-accounts'),
     ],
   },
   {
@@ -84,10 +84,10 @@ export const SECTIONS = [
     tiles: [
       tile('employees', 'Employees', 'card-account-details-outline', 'slate', 'MANAGER', 'employees'),
       tile('payroll', 'Payroll', 'briefcase-outline', 'blue', 'MANAGER', 'payroll'),
-      tile('expense-claims', 'Expense Claims', 'receipt', 'rose', 'STAFF', 'placeholder:expense-claims'),
-      tile('petty-cash', 'Petty Cash', 'cash', 'yellow', 'STAFF', 'placeholder:petty-cash'),
-      tile('staff-advances', 'Staff Advances', 'account-cog-outline', 'purple', 'STAFF', 'placeholder:staff-advances'),
-      tile('branch-advances', 'Branch Advances', 'office-building-outline', 'pink', 'MANAGER', 'placeholder:branch-advances'),
+      tile('expense-claims', 'Expense Claims', 'receipt', 'rose', 'STAFF', 'journal:EXP'),
+      tile('petty-cash', 'Petty Cash', 'cash', 'yellow', 'STAFF', 'bank-accounts'),
+      tile('staff-advances', 'Staff Advances', 'account-cog-outline', 'purple', 'STAFF', 'staff-balances'),
+      tile('branch-advances', 'Branch Advances', 'office-building-outline', 'pink', 'MANAGER', 'branch-balances'),
     ],
   },
   {

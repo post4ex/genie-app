@@ -270,12 +270,18 @@ export function Detail({
 
       {/* Period pills matching web vault-accounts.js */}
       <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginTop: 12, marginBottom: 8 }}>
-        {[
-          ['THIS_MONTH', 'This Month'],
-          ['CFY', 'CFY 26-27'],
-          ['PFY', 'PFY 25-26'],
-          ['ALL', 'All Time'],
-        ].map(([k, lbl]) => {
+        {(() => {
+          const now = new Date();
+          const fyStartYear = now.getMonth() >= 3 ? now.getFullYear() : now.getFullYear() - 1;
+          const cfyLabel = `CFY ${String(fyStartYear).slice(-2)}-${String(fyStartYear + 1).slice(-2)}`;
+          const pfyLabel = `PFY ${String(fyStartYear - 1).slice(-2)}-${String(fyStartYear).slice(-2)}`;
+          return [
+            ['THIS_MONTH', 'This Month'],
+            ['CFY', cfyLabel],
+            ['PFY', pfyLabel],
+            ['ALL', 'All Time'],
+          ];
+        })().map(([k, lbl]) => {
           const active = period === k;
           return (
             <TouchableOpacity

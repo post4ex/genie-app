@@ -1964,7 +1964,7 @@ function VaultScreen({ token = '', apiBase = '', user = {}, onEditOrder = null, 
                 {[
                   ['This Month', () => { const d = new Date(); const s = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-01`; const e = d.toISOString().slice(0, 10); setTbStartDate(s); setTbEndDate(e); }],
                   ['Last Month', () => { const d = new Date(); const lm = new Date(d.getFullYear(), d.getMonth() - 1, 1); const lme = new Date(d.getFullYear(), d.getMonth(), 0); setTbStartDate(lm.toISOString().slice(0, 10)); setTbEndDate(lme.toISOString().slice(0, 10)); }],
-                  ['FY 26-27', () => { setTbStartDate('2026-04-01'); setTbEndDate('2027-03-31'); }],
+                  ['Current FY', () => { const d = new Date(); const y = d.getMonth() >= 3 ? d.getFullYear() : d.getFullYear() - 1; setTbStartDate(`${y}-04-01`); setTbEndDate(`${y + 1}-03-31`); }],
                   ['All Time', () => { setTbStartDate(''); setTbEndDate(''); }],
                 ].map(([lbl, fn]) => (
                   <TouchableOpacity key={lbl} style={styles.filterChip} onPress={fn}>
@@ -2008,7 +2008,7 @@ function VaultScreen({ token = '', apiBase = '', user = {}, onEditOrder = null, 
                     ['Today', () => { const t = new Date().toISOString().slice(0, 10); setDraftBillingStart(t); setDraftBillingEnd(t); }],
                     ['This Month', () => { const d = new Date(); setDraftBillingStart(`${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-01`); setDraftBillingEnd(d.toISOString().slice(0, 10)); }],
                     ['Last Month', () => { const d = new Date(); const lm = new Date(d.getFullYear(), d.getMonth() - 1, 1); const lme = new Date(d.getFullYear(), d.getMonth(), 0); setDraftBillingStart(lm.toISOString().slice(0, 10)); setDraftBillingEnd(lme.toISOString().slice(0, 10)); }],
-                    ['FY 26-27', () => { setDraftBillingStart('2026-04-01'); setDraftBillingEnd('2027-03-31'); }],
+                    ['Current FY', () => { const d = new Date(); const y = d.getMonth() >= 3 ? d.getFullYear() : d.getFullYear() - 1; setDraftBillingStart(`${y}-04-01`); setDraftBillingEnd(`${y + 1}-03-31`); }],
                   ].map(([lbl, fn]) => (
                     <TouchableOpacity key={lbl} style={styles.filterChip} onPress={fn}>
                       <Text style={styles.filterChipText}>{lbl}</Text>

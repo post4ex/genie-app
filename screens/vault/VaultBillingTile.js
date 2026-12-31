@@ -680,7 +680,7 @@ export function BillingDetail({ item, apiCall, onRefresh, onEditOrder = null, ro
                     <Text style={styles.fieldLabel}>RECOVERY INVOICE DATE</Text>
                     <TextInput style={styles.input} value={recoverDate} onChangeText={setRecoverDate} placeholder="YYYY-MM-DD" placeholderTextColor="#94a3b8" />
                     <Text style={styles.fieldLabel}>SELECT UNPAID TOPAY SHIPMENTS</Text>
-                    {shipments.filter((s) => s.TOPAY === 'Yes').map((s) => {
+                    {shipments.filter((s) => String(s.TOPAY || '').trim().toUpperCase() === 'YES').map((s) => {
                       const on = recoverRefs.includes(s.REFERENCE);
                       return (
                         <CheckChip
