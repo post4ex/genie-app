@@ -5,6 +5,13 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ---
 
+## [1.2.144] — 2026-12-31
+
+### OTA Update
+- feat(docgen): default 4up-portrait labels, update print templates, add Label & Docs+Box buttons [ota]
+
+---
+
 ## [1.2.143] — 2026-12-31
 
 ### Native & OTA Release

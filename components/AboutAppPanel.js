@@ -27,6 +27,16 @@ const _isNewerVersion = (candidate, current) => {
 // Updates History / Changelog Timeline
 const UPDATE_HISTORY = [
   {
+    version: 'v1.2.144',
+    date: '31 Dec 2026',
+    type: 'OTA Update',
+    tagColor: '#3b82f6',
+    tagBg: '#dbeafe',
+    changes: [
+      "feat(docgen): default 4up-portrait labels, update print templates, add Label & Docs+Box buttons [ota]",
+    ],
+  },
+  {
     version: 'v1.2.143',
     date: '31 Dec 2026',
     type: 'Native & OTA Release',
