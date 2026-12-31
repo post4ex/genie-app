@@ -937,8 +937,9 @@ export default memo(function BookOrderScreen({
       setOptClient(false);
       return;
     }
+    const isClientConsignee = String(activeClient?.B2B2C_TYPE || '').trim().toUpperCase() === 'CONSIGNEE';
     setOptFrightZero(!flagTopay);
-    setOptConsignee(!!(flagTopay || flagCod));
+    setOptConsignee(!!(flagTopay || flagCod || isClientConsignee));
 
     const tail10 = (v) => {
       const digits = String(v || '').replace(/\D/g, '');
