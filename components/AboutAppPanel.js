@@ -27,6 +27,16 @@ const _isNewerVersion = (candidate, current) => {
 // Updates History / Changelog Timeline
 const UPDATE_HISTORY = [
   {
+    version: 'v1.2.139',
+    date: '31 Dec 2026',
+    type: 'OTA Update',
+    tagColor: '#3b82f6',
+    tagBg: '#dbeafe',
+    changes: [
+      "fix(aggregators): decouple preview/warehouse/balance calls and show balance errors [ota]",
+    ],
+  },
+  {
     version: 'v1.2.138',
     date: '30 Dec 2026',
     type: 'Native & OTA Release',

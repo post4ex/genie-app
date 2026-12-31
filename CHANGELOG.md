@@ -5,6 +5,13 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ---
 
+## [1.2.139] — 2026-12-31
+
+### OTA Update
+- fix(aggregators): decouple preview/warehouse/balance calls and show balance errors [ota]
+
+---
+
 ## [1.2.138] — 2026-12-30
 
 ### Native & OTA Release
