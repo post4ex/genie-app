@@ -5,6 +5,13 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ---
 
+## [1.2.142] — 2026-12-31
+
+### Native & OTA Release
+- wa: external consignor checkbox rule & assign carrier group-first defaults
+
+---
+
 ## [1.2.141] — 2026-12-31
 
 ### Native & OTA Release

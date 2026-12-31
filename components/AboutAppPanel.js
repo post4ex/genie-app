@@ -27,6 +27,16 @@ const _isNewerVersion = (candidate, current) => {
 // Updates History / Changelog Timeline
 const UPDATE_HISTORY = [
   {
+    version: 'v1.2.142',
+    date: '31 Dec 2026',
+    type: 'Native & OTA Release',
+    tagColor: '#16a34a',
+    tagBg: '#dcfce7',
+    changes: [
+      "wa: external consignor checkbox rule & assign carrier group-first defaults",
+    ],
+  },
+  {
     version: 'v1.2.141',
     date: '31 Dec 2026',
     type: 'Native & OTA Release',
