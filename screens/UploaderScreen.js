@@ -262,6 +262,7 @@ function UploaderScreen({
   const nativeCameraRef = useRef(null);
   const nativeProcessingRef = useRef(null);
   const nativeProcessingSizeRef = useRef({ width: 1024, height: 1024 });
+  const nativeProcessingLayoutRef = useRef({ width: 0, height: 0 });
   const streamRef = useRef(null);
   const pdfPageUrisRef = useRef(new Set());
   const previewZoomRef = useRef({ scale: 1, tx: 0, ty: 0 });
@@ -1646,11 +1647,16 @@ function UploaderScreen({
         let captureRefFunc = null;
         try { captureRefFunc = require('react-native-view-shot').captureRef; } catch (_) {}
         if (hasFilter && nativeProcessingRef.current && !isPdfItem && captureRefFunc) {
+          // Keep the offscreen FilterImage stage at exact aspect ratio (max 1024)
+          // and NEVER pass a larger width/height to captureRef than the actual
+          // laid-out view (otherwise Android allocates a larger white bitmap and
+          // draws the smaller view into the top-left corner).
+          const stageMax = Math.min(maxDim, 1024);
           let exactSize = nativeProcessingSizeRef.current;
           try {
             const uri = await dataUrlToCacheUri(dataUrl);
             const size = await new Promise((resolve, reject) => Image.getSize(uri, (width, height) => resolve({ width, height }), reject));
-            const scale = Math.min(maxDim / size.width, maxDim / size.height, 1);
+            const scale = Math.min(stageMax / size.width, stageMax / size.height, 1);
             exactSize = { width: Math.max(1, Math.round(size.width * scale)), height: Math.max(1, Math.round(size.height * scale)) };
           } catch (_) {}
           if (
@@ -1659,21 +1665,29 @@ function UploaderScreen({
           ) {
             nativeProcessingSizeRef.current = exactSize;
             setNativeProcessingSize(exactSize);
-            await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(resolve, 40))));
-          } else {
-            await new Promise((resolve) => setTimeout(resolve, 25));
           }
-          const filteredBase64 = await captureRefFunc(nativeProcessingRef.current, {
-            format: 'jpg', quality: 0.78, result: 'base64',
-            width: Math.min(exactSize.width || maxDim, maxDim),
-            height: Math.min(exactSize.height || maxDim, maxDim),
-          });
-          if (filteredBase64) {
-            const approxBytes = filteredBase64.length * 0.75;
-            if (!rotation && approxBytes <= targetKB * 1024 * 1.15) {
-              return `data:image/jpeg;base64,${filteredBase64}`;
+          // Wait until Android/iOS actually lays out nativeProcessingRef at exactSize.
+          let layoutMatched = false;
+          for (let attempt = 0; attempt < 10; attempt += 1) {
+            const laid = nativeProcessingLayoutRef.current;
+            if (Math.abs(laid.width - exactSize.width) <= 2 && Math.abs(laid.height - exactSize.height) <= 2) {
+              layoutMatched = true;
+              break;
             }
-            return await processNativeImage(`data:image/jpeg;base64,${filteredBase64}`, rotation, false, targetKB, maxDim);
+            await new Promise((resolve) => requestAnimationFrame(() => setTimeout(resolve, 25)));
+          }
+          if (layoutMatched) {
+            await new Promise((resolve) => setTimeout(resolve, 30));
+            const filteredBase64 = await captureRefFunc(nativeProcessingRef.current, {
+              format: 'jpg', quality: 0.85, result: 'base64',
+            });
+            if (filteredBase64) {
+              const approxBytes = filteredBase64.length * 0.75;
+              if (!rotation && approxBytes <= targetKB * 1024 * 1.15) {
+                return `data:image/jpeg;base64,${filteredBase64}`;
+              }
+              return await processNativeImage(`data:image/jpeg;base64,${filteredBase64}`, rotation, false, targetKB, maxDim);
+            }
           }
         }
         return await processNativeImage(dataUrl, rotation, false, targetKB, maxDim);
@@ -2859,7 +2873,16 @@ function UploaderScreen({
 
             {Platform.OS === 'web' ? React.createElement('img', { ref: webImageRef, src: currentImage || '', style: { display: 'none' } }) : null}
             {Platform.OS !== 'web' && currentImage && !isPdfItem ? (
-              <View ref={nativeProcessingRef} collapsable={false} pointerEvents="none" style={[styles.nativeProcessingStage, { width: nativeProcessingSize.width, height: nativeProcessingSize.height }]}>
+              <View
+                ref={nativeProcessingRef}
+                collapsable={false}
+                pointerEvents="none"
+                onLayout={(e) => {
+                  const { width, height } = e.nativeEvent.layout;
+                  nativeProcessingLayoutRef.current = { width: Math.round(width), height: Math.round(height) };
+                }}
+                style={[styles.nativeProcessingStage, { width: nativeProcessingSize.width, height: nativeProcessingSize.height }]}
+              >
                 <FilterImage source={{ uri: currentImage }} style={styles.nativeProcessingImage} resizeMode="cover" filters={nativeFilters} />
               </View>
             ) : null}
