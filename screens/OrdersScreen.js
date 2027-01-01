@@ -1101,8 +1101,8 @@ function OrdersScreen({
   const _docCtx = (o) => ({
     cnor: b2b2cMap[o.CONSIGNOR],
     cnee: b2b2cMap[o.CONSIGNEE],
-    products: productsMap[o.REFERENCE] || [],
-    multiboxItems: multiboxMap[o.REFERENCE] || [],
+    products: productsMap[o.REFERENCE] || o.products || [],
+    multiboxItems: multiboxMap[o.REFERENCE] || o.multibox || o.boxes || [],
     branch: branchesMap[o.BRANCH],
     layout: labelLayout,
   });

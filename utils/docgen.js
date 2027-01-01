@@ -514,9 +514,20 @@ function _psPayMode(order) {
 
 function _psPartyAddr(p) {
     if (!p) return '—';
-    const cityState = [p.CITY, p.STATE].filter(Boolean).join(', ');
-    const main = [p.ADDRESS, cityState].filter(Boolean).join(', ');
-    const withPin = p.PINCODE ? (main ? `${main} - ${p.PINCODE}` : String(p.PINCODE)) : main;
+    const addr = String(p.ADDRESS || '').trim().replace(/,+$/, '');
+    const addrLow = addr.toLowerCase();
+    const parts = [];
+    if (addr) parts.push(addr);
+    const city = String(p.CITY || '').trim();
+    const state = String(p.STATE || '').trim();
+    const pin = String(p.PINCODE || '').trim();
+    const cityMissing = city && !addrLow.includes(city.toLowerCase());
+    const stateMissing = state && !addrLow.includes(state.toLowerCase());
+    const pinMissing = pin && !addrLow.includes(pin.toLowerCase());
+    const cityState = [cityMissing ? city : '', stateMissing ? state : ''].filter(Boolean).join(', ');
+    if (cityState) parts.push(cityState);
+    const joined = parts.join(', ');
+    const withPin = pinMissing ? (joined ? `${joined} - ${pin}` : pin) : joined;
     return _esc(withPin || '—');
 }
 
@@ -534,57 +545,57 @@ function _psChecklistHtml() {
 function getPackingSlipStyles() {
     return `<style>
         .ps-wrapper *{box-sizing:border-box;}
-        .ps-wrapper{font-family:Arial,"Helvetica Neue",Helvetica,sans-serif;font-size:11px;line-height:1.35;color:#000;max-width:820px;width:100%;min-height:268mm;margin:auto;border:1.5px solid #000;background:#fff;display:flex;flex-direction:column;}
-        .ps-head{text-align:center;border-bottom:1.5px solid #000;padding:8px 12px;position:relative;}
-        .ps-title{font-size:16px;font-weight:bold;text-transform:uppercase;letter-spacing:0.6px;}
-        .ps-sub{font-size:10px;color:#222;margin-top:2px;}
-        .ps-tag{font-size:9px;font-weight:bold;position:absolute;right:10px;top:8px;}
-        .ps-print-ts{font-size:8.5px;color:#444;position:absolute;left:10px;top:8px;}
+        .ps-wrapper{font-family:Arial,"Helvetica Neue",Helvetica,sans-serif;font-size:10.5px;line-height:1.32;color:#000;width:100%;max-width:194mm;margin:0 auto;border:1.5px solid #000;background:#fff;display:flex;flex-direction:column;overflow:hidden;}
+        .ps-head{text-align:center;border-bottom:1.5px solid #000;padding:7px 10px;position:relative;}
+        .ps-title{font-size:15px;font-weight:bold;text-transform:uppercase;letter-spacing:0.5px;}
+        .ps-sub{font-size:9.5px;color:#222;margin-top:2px;}
+        .ps-tag{font-size:8.5px;font-weight:bold;position:absolute;right:8px;top:7px;}
+        .ps-print-ts{font-size:8px;color:#444;position:absolute;left:8px;top:7px;}
         .ps-grid{display:grid;grid-template-columns:54% 46%;border-bottom:1.5px solid #000;}
-        .ps-col-l{border-right:1px solid #000;padding:0;}
-        .ps-party-blk{padding:7px 10px;}
+        .ps-col-l{border-right:1px solid #000;padding:0;min-width:0;}
+        .ps-party-blk{padding:6px 8px;overflow-wrap:break-word;}
         .ps-party-blk+.ps-party-blk{border-top:1px solid #000;}
-        .ps-party-blk .lbl{font-size:9px;color:#555;text-transform:uppercase;font-weight:bold;}
-        .ps-party-blk .name{font-size:12px;font-weight:bold;margin:1px 0;}
-        .ps-party-blk .extra{font-size:9.5px;color:#222;margin-top:2px;}
-        .ps-col-r{padding:0;}
-        .ps-meta-tbl{width:100%;border-collapse:collapse;font-size:10px;height:100%;}
-        .ps-meta-tbl td{padding:4px 7px;border-bottom:1px solid #000;vertical-align:top;}
+        .ps-party-blk .lbl{font-size:8.5px;color:#555;text-transform:uppercase;font-weight:bold;}
+        .ps-party-blk .name{font-size:11.5px;font-weight:bold;margin:1px 0;}
+        .ps-party-blk .extra{font-size:9px;color:#222;margin-top:2px;}
+        .ps-col-r{padding:0;min-width:0;}
+        .ps-meta-tbl{width:100%;table-layout:fixed;border-collapse:collapse;font-size:9.5px;height:100%;}
+        .ps-meta-tbl td{padding:3.5px 6px;border-bottom:1px solid #000;vertical-align:top;overflow-wrap:break-word;}
         .ps-meta-tbl tr:last-child td{border-bottom:none;}
         .ps-meta-tbl .mc{border-right:1px solid #000;width:50%;}
-        .ps-dispatch{display:grid;grid-template-columns:repeat(4,1fr);border-bottom:1.5px solid #000;background:#fafafa;font-size:9.5px;}
-        .ps-dispatch > div{padding:4px 7px;border-right:1px solid #000;}
+        .ps-dispatch{display:grid;grid-template-columns:repeat(4,1fr);border-bottom:1.5px solid #000;background:#fafafa;font-size:9px;}
+        .ps-dispatch > div{padding:4px 6px;border-right:1px solid #000;min-width:0;overflow-wrap:break-word;}
         .ps-dispatch > div:last-child{border-right:none;}
-        .ps-dispatch .lbl{font-size:8.2px;color:#555;text-transform:uppercase;font-weight:bold;}
+        .ps-dispatch .lbl{font-size:7.8px;color:#555;text-transform:uppercase;font-weight:bold;}
         .ps-dispatch .val{font-weight:bold;margin-top:1px;}
-        .ps-body{flex:1;display:flex;flex-direction:column;}
-        .ps-filler{flex:1;min-height:24px;}
-        .ps-table{width:100%;border-collapse:collapse;font-size:10.5px;border-bottom:1.5px solid #000;}
+        .ps-body{display:block;}
+        .ps-filler{display:none;}
+        .ps-table{width:100%;table-layout:fixed;border-collapse:collapse;font-size:10px;border-bottom:1.5px solid #000;}
         .ps-table thead{display:table-header-group;}
         .ps-table tfoot{display:table-row-group;}
         .ps-table tr{page-break-inside:avoid;break-inside:avoid;}
-        .ps-table th{background:#f2f2f2;border-bottom:1.5px solid #000;border-right:1px solid #000;padding:5.5px 6px;font-weight:bold;text-align:left;}
+        .ps-table th{background:#f2f2f2;border-bottom:1.5px solid #000;border-right:1px solid #000;padding:4.5px 5px;font-weight:bold;text-align:left;overflow-wrap:break-word;}
         .ps-table th:last-child,.ps-table td:last-child{border-right:none;}
-        .ps-table td{padding:5px 6px;border-bottom:1px solid #999;border-right:1px solid #000;vertical-align:middle;}
-        .ps-totals td{border-top:1.5px solid #000;border-bottom:none;font-weight:bold;background:#fafafa;padding:6px;}
+        .ps-table td{padding:4.5px 5px;border-bottom:1px solid #999;border-right:1px solid #000;vertical-align:middle;overflow-wrap:break-word;}
+        .ps-totals td{border-top:1.5px solid #000;border-bottom:none;font-weight:bold;background:#fafafa;padding:5px;}
         .tc{text-align:center !important;} .tr{text-align:right !important;}
-        .ps-bottom{margin-top:auto;}
-        .ps-summary-bar{display:grid;grid-template-columns:60% 40%;border-top:1.5px solid #000;font-size:9.5px;background:#fafafa;}
-        .ps-words{padding:6px 10px;border-right:1px solid #000;}
-        .ps-wt-sum{padding:6px 10px;display:flex;justify-content:space-between;align-items:center;gap:6px;text-align:center;}
-        .ps-wt-sum .lbl{font-size:8px;color:#555;text-transform:uppercase;font-weight:bold;}
-        .ps-wt-sum .val{font-size:10.5px;font-weight:bold;}
-        .ps-checklist{display:flex;flex-wrap:wrap;justify-content:space-between;gap:6px;padding:6px 10px;border-top:1px solid #000;font-size:9.5px;background:#fff;}
-        .ps-checklist .lbl{font-weight:bold;text-transform:uppercase;font-size:8.5px;color:#333;}
-        .ps-decl-box{padding:7px 10px;border-top:1.5px solid #000;font-size:8.5px;color:#222;line-height:1.45;}
-        .ps-decl-box .lbl{font-size:9px;font-weight:bold;text-transform:uppercase;margin-bottom:2px;}
+        .ps-bottom{page-break-inside:avoid;break-inside:avoid;}
+        .ps-summary-bar{display:grid;grid-template-columns:58% 42%;border-top:0;font-size:9px;background:#fafafa;}
+        .ps-words{padding:5px 8px;border-right:1px solid #000;overflow-wrap:break-word;}
+        .ps-wt-sum{padding:5px 8px;display:flex;justify-content:space-between;align-items:center;gap:4px;text-align:center;}
+        .ps-wt-sum .lbl{font-size:7.5px;color:#555;text-transform:uppercase;font-weight:bold;}
+        .ps-wt-sum .val{font-size:10px;font-weight:bold;}
+        .ps-checklist{display:flex;flex-wrap:wrap;justify-content:space-between;gap:5px;padding:5px 8px;border-top:1px solid #000;font-size:9px;background:#fff;}
+        .ps-checklist .lbl{font-weight:bold;text-transform:uppercase;font-size:8px;color:#333;}
+        .ps-decl-box{padding:6px 8px;border-top:1.5px solid #000;font-size:8.2px;color:#222;line-height:1.4;}
+        .ps-decl-box .lbl{font-size:8.5px;font-weight:bold;text-transform:uppercase;margin-bottom:2px;}
         .ps-sig{display:grid;grid-template-columns:1fr 1fr 1fr;border-top:1.5px solid #000;}
-        .ps-sig-box{padding:8px 10px;border-right:1px solid #000;font-size:9.5px;display:flex;flex-direction:column;justify-content:space-between;min-height:82px;}
+        .ps-sig-box{padding:7px 8px;border-right:1px solid #000;font-size:9px;display:flex;flex-direction:column;justify-content:space-between;min-height:76px;}
         .ps-sig-box:last-child{border-right:none;}
-        .ps-sig-line{border-top:1px solid #777;padding-top:3px;font-weight:bold;font-size:9.5px;}
-        .ps-note{text-align:center;font-size:9px;padding:4px;font-weight:bold;background:#fafafa;border-top:1px solid #000;}
-        .ps-sec-title{background:#fafafa;border-bottom:1px solid #000;padding:4px 7px;font-size:9.5px;font-weight:bold;text-transform:uppercase;letter-spacing:0.4px;}
-        @media print{@page{size:A4 portrait;margin:8mm;}body{padding:0;}.ps-wrapper{margin:0;max-width:100%;min-height:268mm;}
+        .ps-sig-line{border-top:1px solid #777;padding-top:3px;font-weight:bold;font-size:9px;}
+        .ps-note{text-align:center;font-size:8.5px;padding:3px;font-weight:bold;background:#fafafa;border-top:1px solid #000;}
+        .ps-sec-title{background:#fafafa;border-bottom:1px solid #000;padding:3.5px 6px;font-size:9px;font-weight:bold;text-transform:uppercase;letter-spacing:0.35px;}
+        @media print{@page{size:A4 portrait;margin:6mm;}body{padding:0;margin:0;}.ps-wrapper{margin:0;width:100%!important;max-width:100%!important;overflow:visible;}
         .ps-table{page-break-inside:auto;break-inside:auto;}
         .ps-table thead{display:table-header-group;}
         .ps-table tfoot{display:table-row-group;}
@@ -1080,6 +1091,8 @@ function printSelectedShipmentAll() {
 }
 
 function buildDocsAndBox(order, cnor, cnee, products, multiboxItems) {
+    products = Array.isArray(products) && products.length ? products : (order.products || []);
+    multiboxItems = Array.isArray(multiboxItems) && multiboxItems.length ? multiboxItems : (order.multibox || order.boxes || []);
     const rawAwb      = order.AWB_NUMBER || order.REFERENCE || 'N/A';
     const ref         = _esc(order.REFERENCE || 'N/A');
     const awb         = _esc(rawAwb);
@@ -1204,7 +1217,6 @@ function buildDocsAndBox(order, cnor, cnee, products, multiboxItems) {
                     <td class="tr">&#8377;${totalAmt.toFixed(2)}</td>
                 </tr></tfoot>
             </table>` : ''}
-            ${multiboxItems.length > 0 ? `
             <div class="ps-sec-title">Box / Dimension Details</div>
             <table class="ps-table">
                 <thead><tr>
@@ -1214,15 +1226,15 @@ function buildDocsAndBox(order, cnor, cnee, products, multiboxItems) {
                     <th class="tr">Vol. Wt (kg)</th>
                     <th class="tr">Chg. Wt (kg)</th>
                 </tr></thead>
-                <tbody>${boxRows}</tbody>
+                <tbody>${boxRows || `<tr><td colspan="5" class="tc" style="padding:8px;color:#666;">No box / dimension data (Order Wt: ${weight} kg)</td></tr>`}</tbody>
                 <tfoot><tr class="ps-totals">
-                    <td class="tc">TOTAL (${multiboxItems.length})</td>
-                    <td class="tr">${totalWt.toFixed(2)}</td>
+                    <td class="tc">TOTAL (${multiboxItems.length || pieces})</td>
+                    <td class="tr">${dispActual}</td>
                     <td class="tc">—</td>
                     <td class="tr">${totalVolWt.toFixed(2)}</td>
-                    <td class="tr">${totalChgWt.toFixed(2)}</td>
+                    <td class="tr">${dispChg}</td>
                 </tr></tfoot>
-            </table>` : ''}
+            </table>
             <div class="ps-filler"></div>
         </div>
         <div class="ps-bottom">

@@ -117,10 +117,10 @@ export async function downloadHtmlAsPdfWeb({ title, fullHtml, onReady, onFallbac
     const html2pdf = await _loadHtml2Pdf();
     await html2pdf()
       .set({
-        margin: [6, 6, 6, 6],
+        margin: [5, 5, 5, 5],
         filename: `${title}.pdf`,
         image: { type: 'jpeg', quality: 0.96 },
-        html2canvas: { scale: 2, useCORS: true, backgroundColor: '#ffffff', windowWidth: 794 },
+        html2canvas: { scale: 2, useCORS: true, backgroundColor: '#ffffff', windowWidth: 748 },
         jsPDF: { unit: 'mm', format: 'a4', orientation: 'portrait' },
         pagebreak: { mode: ['css', 'legacy'], avoid: ['tr', '.ps-bottom'] },
       })
