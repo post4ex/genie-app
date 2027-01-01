@@ -27,6 +27,16 @@ const _isNewerVersion = (candidate, current) => {
 // Updates History / Changelog Timeline
 const UPDATE_HISTORY = [
   {
+    version: 'v1.2.145',
+    date: '01 Jan 2027',
+    type: 'OTA Update',
+    tagColor: '#3b82f6',
+    tagBg: '#dbeafe',
+    changes: [
+      "feat(status): add OffLoad & Out for Pickup statuses and reuse BarcodeScanModal in uploader [ota]",
+    ],
+  },
+  {
     version: 'v1.2.144',
     date: '31 Dec 2026',
     type: 'OTA Update',

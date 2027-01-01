@@ -5,6 +5,13 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ---
 
+## [1.2.145] — 2027-01-01
+
+### OTA Update
+- feat(status): add OffLoad & Out for Pickup statuses and reuse BarcodeScanModal in uploader [ota]
+
+---
+
 ## [1.2.144] — 2026-12-31
 
 ### OTA Update
