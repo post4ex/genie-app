@@ -27,6 +27,16 @@ const _isNewerVersion = (candidate, current) => {
 // Updates History / Changelog Timeline
 const UPDATE_HISTORY = [
   {
+    version: 'v1.2.146',
+    date: '01 Jan 2027',
+    type: 'OTA Update',
+    tagColor: '#3b82f6',
+    tagBg: '#dbeafe',
+    changes: [
+      "fix(docgen,pdf): improve packing slip print pagination and PDF margins [ota]",
+    ],
+  },
+  {
     version: 'v1.2.145',
     date: '01 Jan 2027',
     type: 'OTA Update',

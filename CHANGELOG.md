@@ -5,6 +5,13 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ---
 
+## [1.2.146] — 2027-01-01
+
+### OTA Update
+- fix(docgen,pdf): improve packing slip print pagination and PDF margins [ota]
+
+---
+
 ## [1.2.145] — 2027-01-01
 
 ### OTA Update
