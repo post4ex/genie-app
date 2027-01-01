@@ -27,6 +27,16 @@ const _isNewerVersion = (candidate, current) => {
 // Updates History / Changelog Timeline
 const UPDATE_HISTORY = [
   {
+    version: 'v1.2.147',
+    date: '01 Jan 2027',
+    type: 'OTA Update',
+    tagColor: '#3b82f6',
+    tagBg: '#dbeafe',
+    changes: [
+      "fix(docgen,pdf,orders): tighten packing slip A4 layout, dedupe address, fallback box/product data [ota]",
+    ],
+  },
+  {
     version: 'v1.2.146',
     date: '01 Jan 2027',
     type: 'OTA Update',

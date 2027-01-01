@@ -5,6 +5,13 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ---
 
+## [1.2.147] — 2027-01-01
+
+### OTA Update
+- fix(docgen,pdf,orders): tighten packing slip A4 layout, dedupe address, fallback box/product data [ota]
+
+---
+
 ## [1.2.146] — 2027-01-01
 
 ### OTA Update
