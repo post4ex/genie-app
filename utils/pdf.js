@@ -110,16 +110,19 @@ export async function downloadHtmlAsPdfWeb({ title, fullHtml, onReady, onFallbac
     });
     const frameDoc = iframe.contentDocument;
     if (!frameDoc || !frameDoc.body) throw new Error('Document render failed');
+    frameDoc.body.style.padding = '0';
+    frameDoc.body.style.margin = '0';
+    frameDoc.body.style.background = '#ffffff';
     if (onReady) await onReady(frameDoc);
     const html2pdf = await _loadHtml2Pdf();
     await html2pdf()
       .set({
-        margin: 0,
+        margin: [6, 6, 6, 6],
         filename: `${title}.pdf`,
         image: { type: 'jpeg', quality: 0.96 },
         html2canvas: { scale: 2, useCORS: true, backgroundColor: '#ffffff', windowWidth: 794 },
         jsPDF: { unit: 'mm', format: 'a4', orientation: 'portrait' },
-        pagebreak: { mode: ['css', 'legacy'] },
+        pagebreak: { mode: ['css', 'legacy'], avoid: ['tr', '.ps-bottom'] },
       })
       .from(frameDoc.body)
       .save();
