@@ -5,6 +5,13 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ---
 
+## [1.2.150] — 2027-01-01
+
+### Native & OTA Release
+- fix(android): add react-native-worklets peer dep required by react-native-reanimated 4.7
+
+---
+
 ## [1.2.149] — 2027-01-01
 
 ### Native & OTA Release

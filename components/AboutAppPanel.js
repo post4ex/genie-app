@@ -27,6 +27,16 @@ const _isNewerVersion = (candidate, current) => {
 // Updates History / Changelog Timeline
 const UPDATE_HISTORY = [
   {
+    version: 'v1.2.150',
+    date: '01 Jan 2027',
+    type: 'Native & OTA Release',
+    tagColor: '#16a34a',
+    tagBg: '#dcfce7',
+    changes: [
+      "fix(android): add react-native-worklets peer dep required by react-native-reanimated 4.7",
+    ],
+  },
+  {
     version: 'v1.2.149',
     date: '01 Jan 2027',
     type: 'Native & OTA Release',
