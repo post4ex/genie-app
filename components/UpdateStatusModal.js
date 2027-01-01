@@ -54,6 +54,22 @@ const SUBSTATUS_OPTIONS = {
     'Arrived at Destination Hub',
     'Transit Delay'
   ],
+  'OffLoad': [
+    'Offloaded — Space / Capacity Full',
+    'Offloaded — Weight / Payload Limit',
+    'Offloaded — Connection / Cutoff Missed',
+    'Offloaded — Vehicle / Aircraft Breakdown',
+    'Offloaded — Packaging / Cargo Damaged',
+    'Offloaded — Repacking / Relabeling Required',
+    'Offloaded — Docs / E-Way Bill Hold',
+    'Offloaded — Security / X-Ray Hold',
+    'Offloaded — Customs / Regulatory Hold',
+    'Offloaded — Misrouted / Wrong Bay',
+    'Offloaded — Weather / Operational Delay',
+    'Offloaded — Partial / Short-Landed Pieces',
+    'Offloaded — Shipper / Admin Recall',
+    'Offloaded — Awaiting Next Dispatch'
+  ],
   'Out for Delivery': [
     'Loaded on Delivery Vehicle',
     'Out for Delivery (Attempt 1)',
@@ -130,23 +146,45 @@ const SUBSTATUS_OPTIONS = {
     'Space Confirmed',
     'Awaiting Handover to Hub'
   ],
+  'Out for Pickup': [
+    'Pickup Executive Assigned',
+    'Out for Pickup — En Route to Shipper',
+    'Out for Pickup (Attempt 1)',
+    'Out for Pickup (Re-attempt)',
+    'Arriving at Shipper Location',
+    'Arrived at Shipper Premises',
+    'Out for Pickup — Delayed En Route',
+    'At Shipper — Waiting for Docs / Packing',
+    'Loading Consignment',
+    'Order Pickup Successful — Picked Up / Handed Over'
+  ],
   'Order Pickup': [
     'Pickup Scheduled',
     'En Route to Pickup',
     'Pickup Rescheduled',
-    'Pickup Attempted (Failed)',
-    'Picked Up / Received'
+    'Order Pickup Failed — Attempted',
+    'Order Pickup Failed — Pickup Delayed',
+    'Order Pickup Failed — Shipment Not Ready',
+    'Order Pickup Failed — Docs / Invoice Pending',
+    'Order Pickup Failed — Shipper Premises Closed',
+    'Order Pickup Failed — Shipper Phone Unreachable',
+    'Order Pickup Failed — Vehicle Capacity Full',
+    'Order Pickup Failed — Window / Cutoff Missed',
+    'Order Pickup Failed — Cancelled by Shipper',
+    'Order Pickup Successful — Picked Up / Received'
   ]
 };
 
 const PRIMARY_STATUS_LIST = [
   'In Transit',
+  'OffLoad',
   'Out for Delivery',
   'Delivered',
   'Delivery Exception',
   'RTO Initiated',
   'Order Booked',
-  'Order Pickup'
+  'Order Pickup',
+  'Out for Pickup'
 ];
 
 const RELATION_OPTIONS = [

@@ -32,7 +32,9 @@ const STATE_CONFIG = {
   delivered:      { label: 'Delivered',        bg: '#9C2007', icon: '✅' },
   outfordelivery: { label: 'Out for Delivery', bg: '#2563eb', icon: '🚚' },
   intransit:      { label: 'In Transit',       bg: '#d97706', icon: '📦' },
+  offload:        { label: 'OffLoad',          bg: '#92400e', icon: '📤' },
   exception:      { label: 'Exception',        bg: '#dc2626', icon: '⚠️' },
+  outforpickup:   { label: 'Out for Pickup',   bg: '#0891b2', icon: '🚐' },
   pending:        { label: 'Pending / Booked', bg: '#6b7280', icon: '🕐' },
 };
 

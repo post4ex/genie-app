@@ -72,10 +72,12 @@ const STATE_CONFIG = {
   rto:             { label: 'RTO',              bg: '#fee2e2', color: '#b91c1c' },
   outfordelivery:  { label: 'Out for Delivery', bg: '#dbeafe', color: '#1d4ed8' },
   exception:       { label: 'Exception',        bg: '#ffedd5', color: '#c2410c' },
+  offload:         { label: 'OffLoad',          bg: '#fef3c7', color: '#92400e' },
   intransit:       { label: 'In Transit',       bg: '#fef3c7', color: '#b45309' },
   pending:         { label: 'Pending',          bg: '#f1f5f9', color: '#475569' },
   booked:          { label: 'Booked',           bg: '#e0e7ff', color: '#3730a3' },
   pickup:          { label: 'Pickup',           bg: '#f3e8ff', color: '#6b21a8' },
+  outforpickup:    { label: 'Out for Pickup',   bg: '#cffafe', color: '#0e7490' },
   deleted:         { label: 'Deleted',          bg: '#fee2e2', color: '#b91c1c' },
 };
 
@@ -139,8 +141,10 @@ const STATUS_OPTIONS = [
   { value: 'delivered', label: 'Delivered' },
   { value: 'outfordelivery', label: 'Out for Delivery' },
   { value: 'intransit', label: 'In Transit' },
+  { value: 'offload', label: 'OffLoad' },
   { value: 'exception', label: 'Exception' },
   { value: 'pending', label: 'Pending' },
+  { value: 'outforpickup', label: 'Out for Pickup' },
 ];
 const PAY_OPTIONS = [
   { value: 'ALL', label: 'All Payment Modes' },

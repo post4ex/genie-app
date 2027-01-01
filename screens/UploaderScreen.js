@@ -16,7 +16,7 @@ import * as Print from 'expo-print';
 import * as DocumentPicker from 'expo-document-picker';
 import { manipulateAsync, SaveFormat } from 'expo-image-manipulator';
 import { Buffer } from 'buffer';
-import { CameraView, scanFromURLAsync, useCameraPermissions } from 'expo-camera';
+import { CameraView, scanFromURLAsync } from 'expo-camera';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import PdfPageImageModule from 'expo-pdf-page-image';
 import { FilterImage } from 'react-native-svg/filter-image';
@@ -31,6 +31,7 @@ import SearchBar from '../components/SearchBar';
 import SegmentedToggle from '../components/SegmentedToggle';
 import ListItem from '../components/ListItem';
 import PackagingsPane from '../components/PackagingsPane';
+import BarcodeScanModal from '../components/BarcodeScanModal';
 import { GradientGlyph } from '../components/icons';
 import { COLORS } from '../styles/theme';
 import { UploadViewer, resolveUploadUri, isPdfUpload, downloadUploadNative, shareUploadNative } from '../utils/upload-viewer';
@@ -248,8 +249,6 @@ function UploaderScreen({
   const [cameraFocusMode, setCameraFocusMode] = useState('off');
   const [cameraFlash, setCameraFlash] = useState('off');
   const [nativeScanVisible, setNativeScanVisible] = useState(false);
-  const [scanPaused, setScanPaused] = useState(false);
-  const [scanPermission, requestScanPermission] = useCameraPermissions();
 
   // ── Refs ──────────────────────────────────────────────────────────────────
   const webInputRef = useRef(null);
@@ -262,9 +261,9 @@ function UploaderScreen({
   const webVideoRef = useRef(null);
   const nativeCameraRef = useRef(null);
   const nativeProcessingRef = useRef(null);
+  const nativeProcessingSizeRef = useRef({ width: 1024, height: 1024 });
   const streamRef = useRef(null);
   const pdfPageUrisRef = useRef(new Set());
-  const lastScanRef = useRef(0);
   const previewZoomRef = useRef({ scale: 1, tx: 0, ty: 0 });
   const modalZoomRef = useRef({ scale: 1, tx: 0, ty: 0 });
   const previewGestureRef = useRef({ mode: 'none', startDist: 0, startScale: 1, startX: 0, startY: 0, baseTx: 0, baseTy: 0, holdTimer: null, moved: false, startTime: 0, selStartX: 0, selStartY: 0 });
@@ -441,7 +440,11 @@ function UploaderScreen({
         const uri = await dataUrlToCacheUri(currentImage);
         const size = await new Promise((resolve, reject) => Image.getSize(uri, (width, height) => resolve({ width, height }), reject));
         const scale = Math.min(1024 / size.width, 1024 / size.height, 1);
-        if (active) setNativeProcessingSize({ width: Math.max(1, Math.round(size.width * scale)), height: Math.max(1, Math.round(size.height * scale)) });
+        const nextSize = { width: Math.max(1, Math.round(size.width * scale)), height: Math.max(1, Math.round(size.height * scale)) };
+        if (active) {
+          nativeProcessingSizeRef.current = nextSize;
+          setNativeProcessingSize(nextSize);
+        }
       } catch (_) {}
     })();
     return () => { active = false; };
@@ -938,6 +941,14 @@ function UploaderScreen({
         { originX: sx, originY: sy, width: sw, height: sh },
       );
       if (cropped) {
+        try {
+          const croppedUri = await dataUrlToCacheUri(cropped);
+          const croppedSize = await new Promise((resolve, reject) => Image.getSize(croppedUri, (width, height) => resolve({ width, height }), reject));
+          const scale = Math.min(1024 / croppedSize.width, 1024 / croppedSize.height, 1);
+          const nextSize = { width: Math.max(1, Math.round(croppedSize.width * scale)), height: Math.max(1, Math.round(croppedSize.height * scale)) };
+          nativeProcessingSizeRef.current = nextSize;
+          setNativeProcessingSize(nextSize);
+        } catch (_) {}
         setImageQueue((queue) => queue.map((item, index) => (index === imageIndex ? cropped : item)));
         setRotation(0);
         setNativeCropVisible(false);
@@ -1317,23 +1328,8 @@ function UploaderScreen({
     openNativeScanner();
   };
 
-  const openNativeScanner = async () => {
-    if (!scanPermission?.granted) {
-      const perm = await requestScanPermission();
-      if (!perm.granted) { Alert.alert('Camera permission required', 'Enable camera access to scan barcodes and QR codes.'); return; }
-    }
-    lastScanRef.current = 0;
-    setScanPaused(false);
+  const openNativeScanner = () => {
     setNativeScanVisible(true);
-  };
-
-  const onNativeBarcode = ({ data }) => {
-    const now = Date.now();
-    if (!data || now - lastScanRef.current < 1500) return;
-    lastScanRef.current = now;
-    setScanPaused(true);
-    setNativeScanVisible(false);
-    applyScanResult(String(data).trim());
   };
 
   const runOCR = async () => {
@@ -1650,11 +1646,27 @@ function UploaderScreen({
         let captureRefFunc = null;
         try { captureRefFunc = require('react-native-view-shot').captureRef; } catch (_) {}
         if (hasFilter && nativeProcessingRef.current && !isPdfItem && captureRefFunc) {
-          await new Promise((resolve) => setTimeout(resolve, 25));
+          let exactSize = nativeProcessingSizeRef.current;
+          try {
+            const uri = await dataUrlToCacheUri(dataUrl);
+            const size = await new Promise((resolve, reject) => Image.getSize(uri, (width, height) => resolve({ width, height }), reject));
+            const scale = Math.min(maxDim / size.width, maxDim / size.height, 1);
+            exactSize = { width: Math.max(1, Math.round(size.width * scale)), height: Math.max(1, Math.round(size.height * scale)) };
+          } catch (_) {}
+          if (
+            exactSize.width !== nativeProcessingSizeRef.current.width ||
+            exactSize.height !== nativeProcessingSizeRef.current.height
+          ) {
+            nativeProcessingSizeRef.current = exactSize;
+            setNativeProcessingSize(exactSize);
+            await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(resolve, 40))));
+          } else {
+            await new Promise((resolve) => setTimeout(resolve, 25));
+          }
           const filteredBase64 = await captureRefFunc(nativeProcessingRef.current, {
             format: 'jpg', quality: 0.78, result: 'base64',
-            width: Math.min(nativeProcessingSize.width || maxDim, maxDim),
-            height: Math.min(nativeProcessingSize.height || maxDim, maxDim),
+            width: Math.min(exactSize.width || maxDim, maxDim),
+            height: Math.min(exactSize.height || maxDim, maxDim),
           });
           if (filteredBase64) {
             const approxBytes = filteredBase64.length * 0.75;
@@ -2847,8 +2859,8 @@ function UploaderScreen({
 
             {Platform.OS === 'web' ? React.createElement('img', { ref: webImageRef, src: currentImage || '', style: { display: 'none' } }) : null}
             {Platform.OS !== 'web' && currentImage && !isPdfItem ? (
-              <View ref={nativeProcessingRef} pointerEvents="none" style={[styles.nativeProcessingStage, { width: nativeProcessingSize.width, height: nativeProcessingSize.height }]}>
-                <FilterImage source={{ uri: currentImage }} style={styles.nativeProcessingImage} resizeMode="contain" filters={nativeFilters} />
+              <View ref={nativeProcessingRef} collapsable={false} pointerEvents="none" style={[styles.nativeProcessingStage, { width: nativeProcessingSize.width, height: nativeProcessingSize.height }]}>
+                <FilterImage source={{ uri: currentImage }} style={styles.nativeProcessingImage} resizeMode="cover" filters={nativeFilters} />
               </View>
             ) : null}
 
@@ -2945,23 +2957,13 @@ function UploaderScreen({
       {nativeCameraActive && Platform.OS !== 'web' ? renderNativeCameraModal() : null}
       {nativeCropVisible && Platform.OS !== 'web' ? renderNativeCropModal() : null}
 
-      {nativeScanVisible ? (
-      <Modal visible={nativeScanVisible} animationType="slide" statusBarTranslucent onRequestClose={() => setNativeScanVisible(false)}>
-        <View style={[styles.scanModal, { paddingTop: Math.max(insets.top, 12), paddingBottom: Math.max(insets.bottom, 16) }]}>
-          <View style={styles.scanHeader}>
-            <Text style={styles.scanTitle}>Scan barcode / QR</Text>
-            <TouchableOpacity onPress={() => setNativeScanVisible(false)}><Text style={styles.scanClose}>✕ Close</Text></TouchableOpacity>
-          </View>
-          <CameraView
-            style={styles.scanner}
-            facing="back"
-            barcodeScannerSettings={{ barcodeTypes: NATIVE_BARCODE_TYPES }}
-            onBarcodeScanned={scanPaused ? undefined : onNativeBarcode}
-          />
-          <Text style={styles.scanHint}>Point the camera at a barcode or QR code. It fills the selected task row, matches an order, or filters the list.</Text>
-        </View>
-      </Modal>
-      ) : null}
+      <BarcodeScanModal
+        visible={nativeScanVisible}
+        title="Scan Barcode / QR"
+        hint="Align barcode or QR code within the frame"
+        onClose={() => setNativeScanVisible(false)}
+        onScan={(data) => applyScanResult(String(data || '').trim())}
+      />
 
       {ocrResultModal ? (
         <Modal visible animationType="none" transparent statusBarTranslucent hardwareAccelerated onRequestClose={() => setOcrResultModal(null)}>
@@ -3232,12 +3234,6 @@ const styles = StyleSheet.create({
   modal: { flex: 1, backgroundColor: 'rgba(2,6,23,0.9)', padding: 16, justifyContent: 'center' },
   close: { color: '#fff', fontSize: 14, fontWeight: '800', alignSelf: 'flex-end', padding: 8 },
   largePreview: { width: '100%', height: '80%' },
-  scanModal: { flex: 1, backgroundColor: '#020617' },
-  scanHeader: { minHeight: 52, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 14, backgroundColor: '#0f172a', borderBottomWidth: 1, borderBottomColor: '#334155' },
-  scanTitle: { color: '#f8fafc', fontSize: 15, fontWeight: '800' },
-  scanClose: { color: '#e2e8f0', fontSize: 13, fontWeight: '700', padding: 4 },
-  scanner: { flex: 1 },
-  scanHint: { color: '#94a3b8', fontSize: 11, textAlign: 'center', padding: 12, lineHeight: 16 },
 });
 
 export default React.memo(UploaderScreen);

@@ -28,15 +28,18 @@ export default function BarcodeScanModal({
   onClose,
   onScan,
   title = 'Scan Barcode',
+  hint = 'Point camera at the 12-digit E-Way barcode',
 }) {
   const [permission, requestPermission] = useCameraPermissions();
   const [scanLine, setScanLine] = useState(LINE_MIN);
   const [scanError, setScanError] = useState('');
   const webVideoRef = useRef(null);
   const webStopRef = useRef(null);
+  const hasScannedRef = useRef(false);
 
   useEffect(() => {
     if (!visible) return;
+    hasScannedRef.current = false;
     setScanError('');
     if (!IS_WEB && permission && !permission.granted) {
       requestPermission();
@@ -85,8 +88,10 @@ export default function BarcodeScanModal({
   };
 
   const handleNativeBarcodeScanned = (res) => {
+    if (hasScannedRef.current) return;
     const code = res?.data || res?.raw;
     if (code) {
+      hasScannedRef.current = true;
       if (onScan) onScan(String(code).trim());
       handleClose();
     }
@@ -153,7 +158,7 @@ export default function BarcodeScanModal({
 
           {scanError ? <Text style={styles.errorText}>{scanError}</Text> : null}
 
-          <Text style={styles.hintText}>Point camera at the 12-digit E-Way barcode</Text>
+          <Text style={styles.hintText}>{hint}</Text>
 
           <View style={{ marginTop: 12 }}>
             <Button variant="secondary" size="md" label="Cancel" onPress={handleClose} />
