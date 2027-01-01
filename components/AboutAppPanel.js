@@ -27,6 +27,16 @@ const _isNewerVersion = (candidate, current) => {
 // Updates History / Changelog Timeline
 const UPDATE_HISTORY = [
   {
+    version: 'v1.2.149',
+    date: '01 Jan 2027',
+    type: 'Native & OTA Release',
+    tagColor: '#16a34a',
+    tagBg: '#dcfce7',
+    changes: [
+      "feat(deps,uploader): add native Expo/RN deps and bake crop+filter on WebView canvas",
+    ],
+  },
+  {
     version: 'v1.2.148',
     date: '01 Jan 2027',
     type: 'OTA Update',

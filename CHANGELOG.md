@@ -5,6 +5,13 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ---
 
+## [1.2.149] — 2027-01-01
+
+### Native & OTA Release
+- feat(deps,uploader): add native Expo/RN deps and bake crop+filter on WebView canvas
+
+---
+
 ## [1.2.148] — 2027-01-01
 
 ### OTA Update
