@@ -5,6 +5,13 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ---
 
+## [1.2.148] — 2027-01-01
+
+### OTA Update
+- fix(uploader): wait for exact FilterImage layout before captureRef to avoid white border [ota]
+
+---
+
 ## [1.2.147] — 2027-01-01
 
 ### OTA Update

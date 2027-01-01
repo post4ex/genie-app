@@ -27,6 +27,16 @@ const _isNewerVersion = (candidate, current) => {
 // Updates History / Changelog Timeline
 const UPDATE_HISTORY = [
   {
+    version: 'v1.2.148',
+    date: '01 Jan 2027',
+    type: 'OTA Update',
+    tagColor: '#3b82f6',
+    tagBg: '#dbeafe',
+    changes: [
+      "fix(uploader): wait for exact FilterImage layout before captureRef to avoid white border [ota]",
+    ],
+  },
+  {
     version: 'v1.2.147',
     date: '01 Jan 2027',
     type: 'OTA Update',
