@@ -23,7 +23,8 @@
       "googleServicesFile": "./google-services.json",
       "versionCode": 168,
       "permissions": [
-        "android.permission.POST_NOTIFICATIONS"
+        "android.permission.POST_NOTIFICATIONS",
+        "android.permission.READ_CONTACTS"
       ],
       "softwareKeyboardLayoutMode": "resize"
     },
@@ -63,7 +64,15 @@
           "color": "#9C2007"
         }
       ],
-      "./plugins/withGenieLiveSync"
+      [
+        "expo-contacts",
+        {
+          "contactsPermission": "Allow Genie to access your contacts."
+        }
+      ],
+      "./plugins/withGenieLiveSync",
+      "expo-secure-store",
+      "expo-audio"
     ],
     "updates": {
       "enabled": true,

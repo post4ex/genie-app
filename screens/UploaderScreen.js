@@ -225,7 +225,6 @@ function UploaderScreen({
   const [deletingUpload, setDeletingUpload] = useState(false);
   const [deletedUploadIds, setDeletedUploadIds] = useState(() => new Set());
   const [submitStates, setSubmitStates] = useState({});
-  const [nativeProcessingSize, setNativeProcessingSize] = useState({ width: 1024, height: 1024 });
 
   // Web cropper (Cropper.js inline) + native crop modal
   const [cropMode, setCropMode] = useState(false);
@@ -260,9 +259,7 @@ function UploaderScreen({
   const webImageRef = useRef(null);
   const webVideoRef = useRef(null);
   const nativeCameraRef = useRef(null);
-  const nativeProcessingRef = useRef(null);
-  const nativeProcessingSizeRef = useRef({ width: 1024, height: 1024 });
-  const nativeProcessingLayoutRef = useRef({ width: 0, height: 0 });
+  const cropBakeResolverRef = useRef(null);
   const streamRef = useRef(null);
   const pdfPageUrisRef = useRef(new Set());
   const previewZoomRef = useRef({ scale: 1, tx: 0, ty: 0 });
@@ -432,24 +429,6 @@ function UploaderScreen({
     setSelectedOrder(initialOrder);
     reply(`Ready. Uploading for: ${initialOrder.AWB_NUMBER || initialOrder.REFERENCE}`);
   }, [initialOrderRefKey, initialType, defaultType, launchKey, modalMode]);
-
-  useEffect(() => {
-    let active = true;
-    if (Platform.OS === 'web' || !currentImage || isPdfItem) return undefined;
-    (async () => {
-      try {
-        const uri = await dataUrlToCacheUri(currentImage);
-        const size = await new Promise((resolve, reject) => Image.getSize(uri, (width, height) => resolve({ width, height }), reject));
-        const scale = Math.min(1024 / size.width, 1024 / size.height, 1);
-        const nextSize = { width: Math.max(1, Math.round(size.width * scale)), height: Math.max(1, Math.round(size.height * scale)) };
-        if (active) {
-          nativeProcessingSizeRef.current = nextSize;
-          setNativeProcessingSize(nextSize);
-        }
-      } catch (_) {}
-    })();
-    return () => { active = false; };
-  }, [currentImage, isPdfItem]);
 
   // ── Web libraries (uploader.html script order) ────────────────────────────
   const loadWebScript = (src, globalName) => new Promise((resolve, reject) => {
@@ -848,8 +827,8 @@ function UploaderScreen({
     if (!uri) return '';
     try {
       const src = String(uri).startsWith('data:') ? await dataUrlToCacheUri(uri) : uri;
-      const result = await manipulateAsync(src, [{ resize: { width: 900 } }], {
-        compress: 0.7,
+      const result = await manipulateAsync(src, [{ resize: { width: 1400 } }], {
+        compress: 0.85,
         format: SaveFormat.JPEG,
         base64: true,
       });
@@ -921,36 +900,59 @@ function UploaderScreen({
     if (cropBusy || !cropImageUri) return;
     setCropBusy(true);
     try {
-      const norm = cropNormRectRef.current || { nx: 0.025, ny: 0.025, nw: 0.95, nh: 0.95 };
-      let natW = cropSourceSizeRef.current?.width || 0;
-      let natH = cropSourceSizeRef.current?.height || 0;
-      if (!natW || !natH) {
-        const src = cropImageUri.startsWith('data:') ? await dataUrlToCacheUri(cropImageUri) : cropImageUri;
-        const size = await new Promise((resolve) => {
-          Image.getSize(src, (width, height) => resolve({ width, height }), () => resolve({ width: 800, height: 800 }));
+      const targetKB = modalMode ? 100 : 200;
+      const maxDim = modalMode ? 1024 : 2048;
+      let cropped = null;
+
+      // Exact web parity (confirmCropHandler): bake crop + CSS filter directly
+      // on the HTML5 <canvas> inside the cropper WebView. No offscreen
+      // FilterImage / captureRef white-canvas or DPR mismatch possible.
+      if (NativeWebView && cropWebRef.current && nativeCropHtml) {
+        const baked = await new Promise((resolve) => {
+          const timer = setTimeout(() => {
+            if (cropBakeResolverRef.current) {
+              cropBakeResolverRef.current = null;
+              resolve(null);
+            }
+          }, 5000);
+          cropBakeResolverRef.current = (payload) => {
+            clearTimeout(timer);
+            cropBakeResolverRef.current = null;
+            resolve(payload);
+          };
+          cropWebRef.current.injectJavaScript('window.__bakeCrop && window.__bakeCrop(); true;');
         });
-        natW = size.width || 800;
-        natH = size.height || 800;
+        if (baked?.dataUrl) {
+          cropped = await processNativeImage(baked.dataUrl, 0, false, targetKB, maxDim);
+        }
       }
-      const sx = Math.max(0, Math.min(natW - 10, Math.floor(norm.nx * natW)));
-      const sy = Math.max(0, Math.min(natH - 10, Math.floor(norm.ny * natH)));
-      const sw = Math.max(10, Math.min(natW - sx, Math.floor(norm.nw * natW)));
-      const sh = Math.max(10, Math.min(natH - sy, Math.floor(norm.nh * natH)));
-      console.log('[NativeCrop]', { norm, natW, natH, sx, sy, sw, sh });
-      const cropped = await processNativeImage(
-        cropImageUri, 0, false, modalMode ? 100 : 200, modalMode ? 1024 : 2048,
-        { originX: sx, originY: sy, width: sw, height: sh },
-      );
+
+      if (!cropped) {
+        const norm = cropNormRectRef.current || { nx: 0.025, ny: 0.025, nw: 0.95, nh: 0.95 };
+        let natW = cropSourceSizeRef.current?.width || 0;
+        let natH = cropSourceSizeRef.current?.height || 0;
+        if (!natW || !natH) {
+          const src = cropImageUri.startsWith('data:') ? await dataUrlToCacheUri(cropImageUri) : cropImageUri;
+          const size = await new Promise((resolve) => {
+            Image.getSize(src, (width, height) => resolve({ width, height }), () => resolve({ width: 800, height: 800 }));
+          });
+          natW = size.width || 800;
+          natH = size.height || 800;
+        }
+        const sx = Math.max(0, Math.min(natW - 10, Math.floor(norm.nx * natW)));
+        const sy = Math.max(0, Math.min(natH - 10, Math.floor(norm.ny * natH)));
+        const sw = Math.max(10, Math.min(natW - sx, Math.floor(norm.nw * natW)));
+        const sh = Math.max(10, Math.min(natH - sy, Math.floor(norm.nh * natH)));
+        cropped = await processNativeImage(
+          cropImageUri, 0, false, targetKB, maxDim,
+          { originX: sx, originY: sy, width: sw, height: sh },
+        );
+      }
+
       if (cropped) {
-        try {
-          const croppedUri = await dataUrlToCacheUri(cropped);
-          const croppedSize = await new Promise((resolve, reject) => Image.getSize(croppedUri, (width, height) => resolve({ width, height }), reject));
-          const scale = Math.min(1024 / croppedSize.width, 1024 / croppedSize.height, 1);
-          const nextSize = { width: Math.max(1, Math.round(croppedSize.width * scale)), height: Math.max(1, Math.round(croppedSize.height * scale)) };
-          nativeProcessingSizeRef.current = nextSize;
-          setNativeProcessingSize(nextSize);
-        } catch (_) {}
         setImageQueue((queue) => queue.map((item, index) => (index === imageIndex ? cropped : item)));
+        // Filter is now baked into the cropped JPEG (web parity).
+        setEnhancements({ brightness: 0, contrast: 0, sharpen: false, greyscale: false, bw: false });
         setRotation(0);
         setNativeCropVisible(false);
         setIsPreviewing(true);
@@ -1639,56 +1641,11 @@ function UploaderScreen({
       if (Platform.OS !== 'web') {
         const targetKB = modalMode ? 100 : 200;
         const maxDim = modalMode ? 1024 : 2048;
-        const hasFilter = !!(enhancements.greyscale || enhancements.bw || Number(enhancements.brightness) || Number(enhancements.contrast));
-        if (!rotation && !hasFilter && String(dataUrl).startsWith('data:image/jpeg;base64,')) {
+        // Exact web parity: Pick only rotates and compresses (filters were
+        // already baked on the cropper canvas).
+        if (!rotation && String(dataUrl).startsWith('data:image/jpeg;base64,')) {
           const approxBytes = (String(dataUrl).split(',')[1] || '').length * 0.75;
           if (approxBytes > 0 && approxBytes <= targetKB * 1024) return dataUrl;
-        }
-        let captureRefFunc = null;
-        try { captureRefFunc = require('react-native-view-shot').captureRef; } catch (_) {}
-        if (hasFilter && nativeProcessingRef.current && !isPdfItem && captureRefFunc) {
-          // Keep the offscreen FilterImage stage at exact aspect ratio (max 1024)
-          // and NEVER pass a larger width/height to captureRef than the actual
-          // laid-out view (otherwise Android allocates a larger white bitmap and
-          // draws the smaller view into the top-left corner).
-          const stageMax = Math.min(maxDim, 1024);
-          let exactSize = nativeProcessingSizeRef.current;
-          try {
-            const uri = await dataUrlToCacheUri(dataUrl);
-            const size = await new Promise((resolve, reject) => Image.getSize(uri, (width, height) => resolve({ width, height }), reject));
-            const scale = Math.min(stageMax / size.width, stageMax / size.height, 1);
-            exactSize = { width: Math.max(1, Math.round(size.width * scale)), height: Math.max(1, Math.round(size.height * scale)) };
-          } catch (_) {}
-          if (
-            exactSize.width !== nativeProcessingSizeRef.current.width ||
-            exactSize.height !== nativeProcessingSizeRef.current.height
-          ) {
-            nativeProcessingSizeRef.current = exactSize;
-            setNativeProcessingSize(exactSize);
-          }
-          // Wait until Android/iOS actually lays out nativeProcessingRef at exactSize.
-          let layoutMatched = false;
-          for (let attempt = 0; attempt < 10; attempt += 1) {
-            const laid = nativeProcessingLayoutRef.current;
-            if (Math.abs(laid.width - exactSize.width) <= 2 && Math.abs(laid.height - exactSize.height) <= 2) {
-              layoutMatched = true;
-              break;
-            }
-            await new Promise((resolve) => requestAnimationFrame(() => setTimeout(resolve, 25)));
-          }
-          if (layoutMatched) {
-            await new Promise((resolve) => setTimeout(resolve, 30));
-            const filteredBase64 = await captureRefFunc(nativeProcessingRef.current, {
-              format: 'jpg', quality: 0.85, result: 'base64',
-            });
-            if (filteredBase64) {
-              const approxBytes = filteredBase64.length * 0.75;
-              if (!rotation && approxBytes <= targetKB * 1024 * 1.15) {
-                return `data:image/jpeg;base64,${filteredBase64}`;
-              }
-              return await processNativeImage(`data:image/jpeg;base64,${filteredBase64}`, rotation, false, targetKB, maxDim);
-            }
-          }
         }
         return await processNativeImage(dataUrl, rotation, false, targetKB, maxDim);
       }
@@ -2482,6 +2439,10 @@ function UploaderScreen({
                       nw: Number(payload.nw) || 0.95,
                       nh: Number(payload.nh) || 0.95,
                     };
+                  } else if (payload?.type === 'bakedCrop') {
+                    if (cropBakeResolverRef.current) cropBakeResolverRef.current(payload);
+                  } else if (payload?.type === 'bakeError') {
+                    if (cropBakeResolverRef.current) cropBakeResolverRef.current(null);
                   }
                 } catch (_) {}
               }}
@@ -2872,20 +2833,6 @@ function UploaderScreen({
             ) : null}
 
             {Platform.OS === 'web' ? React.createElement('img', { ref: webImageRef, src: currentImage || '', style: { display: 'none' } }) : null}
-            {Platform.OS !== 'web' && currentImage && !isPdfItem ? (
-              <View
-                ref={nativeProcessingRef}
-                collapsable={false}
-                pointerEvents="none"
-                onLayout={(e) => {
-                  const { width, height } = e.nativeEvent.layout;
-                  nativeProcessingLayoutRef.current = { width: Math.round(width), height: Math.round(height) };
-                }}
-                style={[styles.nativeProcessingStage, { width: nativeProcessingSize.width, height: nativeProcessingSize.height }]}
-              >
-                <FilterImage source={{ uri: currentImage }} style={styles.nativeProcessingImage} resizeMode="cover" filters={nativeFilters} />
-              </View>
-            ) : null}
 
             <View style={[styles.statusBar, statusError && styles.statusBarError]}>
               <Text style={[styles.statusBarText, statusError && styles.statusBarErrorText]}>{status}</Text>
@@ -3235,8 +3182,6 @@ const styles = StyleSheet.create({
   cameraOverlayText: { color: '#fff', fontSize: 11, fontWeight: '700', textAlign: 'center', marginBottom: 6 },
   inlineCaptureBtn: { borderRadius: 20, paddingHorizontal: 18, paddingVertical: 9, backgroundColor: '#9C2007' },
   inlineCaptureText: { color: '#fff', fontSize: 12, fontWeight: '800' },
-  nativeProcessingStage: { position: 'absolute', left: -10000, top: 0, backgroundColor: '#fff', overflow: 'hidden' },
-  nativeProcessingImage: { width: '100%', height: '100%' },
 
   // Native utilities / enhancement panel
   utilityRow: { flexDirection: 'row', flexWrap: 'nowrap', gap: 8, justifyContent: 'space-between', alignItems: 'center', marginTop: 10 },

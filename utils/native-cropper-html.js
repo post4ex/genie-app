@@ -99,6 +99,45 @@ export function buildNativeCropperHtml(imageUri, initialFilterCss = '') {
     img.style.filter = css || 'none';
   };
 
+  window.__bakeCrop = function () {
+    if (!window.ReactNativeWebView) return;
+    try {
+      if (!bounds || !rect || !img.naturalWidth || !img.naturalHeight) {
+        window.ReactNativeWebView.postMessage(JSON.stringify({ type: 'bakeError', message: 'Image not ready' }));
+        return;
+      }
+      var nx = Math.max(0, Math.min(1, (rect.x - bounds.x) / bounds.w));
+      var ny = Math.max(0, Math.min(1, (rect.y - bounds.y) / bounds.h));
+      var nw = Math.max(0.02, Math.min(1 - nx, rect.w / bounds.w));
+      var nh = Math.max(0.02, Math.min(1 - ny, rect.h / bounds.h));
+      var sx = Math.max(0, Math.min(bounds.natW - 2, Math.floor(nx * bounds.natW)));
+      var sy = Math.max(0, Math.min(bounds.natH - 2, Math.floor(ny * bounds.natH)));
+      var sw = Math.max(2, Math.min(bounds.natW - sx, Math.floor(nw * bounds.natW)));
+      var sh = Math.max(2, Math.min(bounds.natH - sy, Math.floor(nh * bounds.natH)));
+      var canvas = document.createElement('canvas');
+      canvas.width = sw;
+      canvas.height = sh;
+      var ctx = canvas.getContext('2d');
+      var cssFilter = img.style.filter || 'none';
+      if (ctx && ctx.filter !== undefined && cssFilter !== 'none') {
+        ctx.filter = cssFilter;
+      }
+      ctx.drawImage(img, sx, sy, sw, sh, 0, 0, sw, sh);
+      var dataUrl = canvas.toDataURL('image/jpeg', 0.92);
+      window.ReactNativeWebView.postMessage(JSON.stringify({
+        type: 'bakedCrop',
+        dataUrl: dataUrl,
+        width: sw,
+        height: sh
+      }));
+    } catch (err) {
+      window.ReactNativeWebView.postMessage(JSON.stringify({
+        type: 'bakeError',
+        message: String(err && err.message || err || 'Crop bake failed')
+      }));
+    }
+  };
+
   function postRect() {
     if (!bounds || !rect || !window.ReactNativeWebView) return;
     var nx = Math.max(0, Math.min(1, (rect.x - bounds.x) / bounds.w));
