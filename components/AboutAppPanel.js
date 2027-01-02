@@ -27,6 +27,16 @@ const _isNewerVersion = (candidate, current) => {
 // Updates History / Changelog Timeline
 const UPDATE_HISTORY = [
   {
+    version: 'v1.2.151',
+    date: '02 Jan 2027',
+    type: 'OTA Update',
+    tagColor: '#3b82f6',
+    tagBg: '#dbeafe',
+    changes: [
+      "feat(notifs,docgen): sync app badge count with unread notifications and update packing slip layout [ota]",
+    ],
+  },
+  {
     version: 'v1.2.150',
     date: '01 Jan 2027',
     type: 'Native & OTA Release',

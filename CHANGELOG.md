@@ -5,6 +5,13 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ---
 
+## [1.2.151] — 2027-01-02
+
+### OTA Update
+- feat(notifs,docgen): sync app badge count with unread notifications and update packing slip layout [ota]
+
+---
+
 ## [1.2.150] — 2027-01-01
 
 ### Native & OTA Release
