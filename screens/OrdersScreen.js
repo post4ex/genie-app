@@ -12,10 +12,12 @@ import { getSheet, deleteFromSheet } from '../core/storage';
 import { fmtDate, parseDate } from '../utils/formatIST';
 import * as docgen from '../utils/docgen.js';
 import * as Print from 'expo-print';
+import * as ExpoLinking from 'expo-linking';
 import { UploadViewer, resolveUploadUri, isPdfUpload, downloadUploadNative, shareUploadNative } from '../utils/upload-viewer';
 import UploaderScreen from './UploaderScreen';
 import { useToast } from '../components/Toast';
 import { shareViewAsImage } from '../utils/capture';
+import { extractTrackingContacts } from '../utils/track-contacts';
 import UpdateStatusModal from '../components/UpdateStatusModal';
 import AssignCarrierModal from '../components/AssignCarrierModal';
 import TraceModal from '../components/TraceModal';
@@ -193,6 +195,8 @@ function OrdersScreen({
   const [assignDateTarget, setAssignDateTarget] = useState(null);
   const [notifyModal, setNotifyModal] = useState(null);
   const [notifySel, setNotifySel] = useState({ consignor: true, consignee: true, client: false, groups: false });
+  const [extraNotifySel, setExtraNotifySel] = useState({});
+  const [callModal, setCallModal] = useState(null);
   const [bundleDocsSel, setBundleDocsSel] = useState({ details: true, receipt: true, tracking: true, pod: false, uploads: false });
   const [bundleFrightZero, setBundleFrightZero] = useState(false);
   const [notifySending, setNotifySending] = useState(false);
@@ -494,16 +498,20 @@ function OrdersScreen({
       groups: !hasParties && !targets.client.contact && Boolean(targets.groups?.contact),
     });
     setNotifySending(false);
-    setNotifyModal({ channel, title, order, targets, onConfirm, docOptions: extraOpts?.docOptions || null, docSectionTitle: extraOpts?.docSectionTitle || 'PDF DOCUMENTS TO INCLUDE', allowEmptyDocs: !!extraOpts?.allowEmptyDocs, showFrightZero: !!extraOpts?.showFrightZero });
+    setExtraNotifySel({});
+    setNotifyModal({ channel, title, order, targets, onConfirm, extraRecipients: extraOpts?.extraRecipients || [], docOptions: extraOpts?.docOptions || null, docSectionTitle: extraOpts?.docSectionTitle || 'PDF DOCUMENTS TO INCLUDE', allowEmptyDocs: !!extraOpts?.allowEmptyDocs, showFrightZero: !!extraOpts?.showFrightZero });
   };
 
   const confirmNotifyPrompt = async () => {
     if (!notifyModal || notifySending) return;
-    const { targets, onConfirm, channel, docOptions, allowEmptyDocs } = notifyModal;
+    const { targets, onConfirm, channel, docOptions, allowEmptyDocs, extraRecipients } = notifyModal;
     const picked = ['consignor', 'consignee', 'client', 'groups']
       .filter((k) => notifySel[k] && targets[k]?.contact)
       .flatMap((k) => String(targets[k].contact).split(',').map((x) => x.trim()).filter(Boolean));
-    const unique = [...new Set(picked)];
+    const pickedExtra = Array.isArray(extraRecipients)
+      ? extraRecipients.filter((c) => extraNotifySel[c.waNumber]).map((c) => c.waNumber)
+      : [];
+    const unique = [...new Set([...picked, ...pickedExtra])];
     if (!unique.length) {
       toast('Select Recipient', `Select at least one ${channel === 'mail' ? 'email' : 'WhatsApp'} recipient.`);
       return;
@@ -979,16 +987,53 @@ function OrdersScreen({
     );
   };
 
+  const dialPhone = async (rawPhone) => {
+    const num = String(rawPhone || '').replace(/[^\d+]/g, '');
+    if (!num) {
+      toast('Invalid Number', 'Phone number is missing.');
+      return;
+    }
+    const url = `tel:${num}`;
+    setCallModal(null);
+    try {
+      await ExpoLinking.openURL(url);
+    } catch (_) {
+      try {
+        await Linking.openURL(url);
+      } catch (__) {
+        try { Clipboard.setString(num); } catch (___) {}
+        toast('Dialer Unavailable', `Copied ${num} to clipboard.`);
+      }
+    }
+  };
+
+  const callShipmentBranches = (o) => {
+    const movs = (liveTracking?.movements && liveTracking.movements.length)
+      ? liveTracking.movements
+      : (liveTracking?.shipment?.movements || o?.movements || []);
+    const contacts = extractTrackingContacts(movs);
+    if (!contacts.length) {
+      toast('No Contacts', 'No branch or feeder phone numbers found in tracking.');
+      return;
+    }
+    setCallModal({ title: o.AWB_NUMBER || o.REFERENCE, contacts });
+  };
+
   const waShipmentTracking = (o) => {
     const s = liveTracking?.shipment || {};
     const sc = STATE_CONFIG[normalizeShipmentState(s.state)] || STATE_CONFIG.intransit;
     const ups = uploadsMap[o.REFERENCE] || uploadsMap[o.AWB_NUMBER] || [];
     const hasPod = ups.some((u) => String(u.UPLOAD_TYPE || '').toUpperCase() === 'POD');
+    const movs = (liveTracking?.movements && liveTracking.movements.length)
+      ? liveTracking.movements
+      : (liveTracking?.shipment?.movements || o?.movements || []);
+    const feederMobiles = extractTrackingContacts(movs).filter((c) => c.type === 'mobile' && c.waNumber);
     const docOptions = [
       { key: 'tracking_image', label: 'Tracking Image (PNG)' },
+      { key: 'details',        label: 'Shipment Details (PDF)' },
       ...(hasPod ? [{ key: 'pod', label: 'Include POD' }] : []),
     ];
-    setBundleDocsSel({ tracking_image: true, pod: hasPod });
+    setBundleDocsSel({ tracking_image: true, details: false, pod: hasPod });
     openNotifyPrompt(
       'wa',
       `WhatsApp Tracking · ${o.AWB_NUMBER || o.REFERENCE}`,
@@ -1002,6 +1047,7 @@ function OrdersScreen({
             audience: 'b2b',
             template: 'SHIPMENT_TRACKING',
             include_tracking_image: docs.includes('tracking_image'),
+            include_details: docs.includes('details'),
             include_pod: docs.includes('pod'),
             template_vars: {
               status: sc.label + (s.status_raw ? ` — ${s.status_raw}` : ''),
@@ -1013,7 +1059,7 @@ function OrdersScreen({
           toast('✅ Tracking queued', (res.sent_to || []).join(', ') || 'Queued');
         } catch (e) { toast('❌ WhatsApp failed', e.message); }
       },
-      { docSectionTitle: 'ATTACHMENTS TO INCLUDE', docOptions, allowEmptyDocs: true },
+      { docSectionTitle: 'ATTACHMENTS TO INCLUDE', docOptions, extraRecipients: feederMobiles, allowEmptyDocs: true },
     );
   };
 
@@ -2014,6 +2060,7 @@ function OrdersScreen({
                 { l: 'Destination', v: shipment.carrier_destination },
                 { l: 'Info', v: shipment.additional_info, full: true },
               ].filter(row => row.v !== null && row.v !== undefined && row.v !== '')}
+              onCall={() => callShipmentBranches(o)}
               onMail={() => mailShipmentTracking(o)}
               onWhatsApp={() => waShipmentTracking(o)}
               onRefresh={() => fetchTrackingHistory(o.REFERENCE, true)}
@@ -2242,6 +2289,54 @@ return (
     </Modal>
     ) : null}
 
+    {callModal ? (
+      <Modal visible animationType="none" transparent statusBarTranslucent hardwareAccelerated onRequestClose={() => setCallModal(null)}>
+        <View style={styles.chargesOverlay}>
+          <TouchableOpacity style={styles.chargesBackdrop} activeOpacity={1} onPress={() => setCallModal(null)} />
+          <View style={[styles.chargesCard, { maxWidth: 420, maxHeight: '78%' }]}>
+            <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}>
+              <View>
+                <Text style={styles.chargesTitle}>Call Branch / Feeder</Text>
+                <Text style={styles.chargesSub}>{callModal.title} · {callModal.contacts.length} contact(s)</Text>
+              </View>
+              <TouchableOpacity onPress={() => setCallModal(null)} style={{ padding: 6 }}>
+                <Icon name="close" size={18} color="#64748b" />
+              </TouchableOpacity>
+            </View>
+            <ScrollView contentContainerStyle={{ gap: 8 }}>
+              {callModal.contacts.map((c, idx) => {
+                const isMob = c.type === 'mobile';
+                return (
+                  <TouchableOpacity
+                    key={`${c.phone}-${idx}`}
+                    onPress={() => dialPhone(c.phone)}
+                    style={{
+                      flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10,
+                      paddingHorizontal: 12, paddingVertical: 10, borderRadius: 12, borderWidth: 1,
+                      borderColor: '#e2e8f0', backgroundColor: '#f8fafc',
+                    }}
+                  >
+                    <View style={{ flex: 1 }}>
+                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                        <Text style={{ fontSize: 12.5, fontWeight: '800', color: '#0f172a' }} numberOfLines={1}>{c.name || 'Contact'}</Text>
+                        <View style={{ paddingHorizontal: 6, paddingVertical: 2, borderRadius: 5, backgroundColor: isMob ? '#dcfce7' : '#fef3c7' }}>
+                          <Text style={{ fontSize: 9.5, fontWeight: '800', color: isMob ? '#15803d' : '#b45309' }}>{isMob ? 'Mobile' : 'Landline'}</Text>
+                        </View>
+                      </View>
+                      <Text style={{ fontSize: 11, color: '#64748b', marginTop: 1 }} numberOfLines={1}>{c.branch || c.location || ''}</Text>
+                      <Text style={{ fontSize: 12, fontWeight: '700', color: '#2563eb', marginTop: 2 }}>{c.display}</Text>
+                    </View>
+                    <View style={{ paddingHorizontal: 12, paddingVertical: 7, borderRadius: 8, backgroundColor: '#2563eb' }}>
+                      <Text style={{ fontSize: 11.5, fontWeight: '800', color: '#fff' }}>Call</Text>
+                    </View>
+                  </TouchableOpacity>
+                );
+              })}
+            </ScrollView>
+          </View>
+        </View>
+      </Modal>
+    ) : null}
     {notifyModal ? (
       <Modal visible animationType="none" transparent statusBarTranslucent hardwareAccelerated onRequestClose={() => !notifySending && setNotifyModal(null)}>
         <View style={styles.chargesOverlay}>
@@ -2314,6 +2409,40 @@ return (
                   );
                 })}
               </View>
+              {Array.isArray(notifyModal.extraRecipients) && notifyModal.extraRecipients.length ? (
+                <View style={{ borderTopWidth: 1, borderTopColor: '#e2e8f0', paddingTop: 10, gap: 6 }}>
+                  <Text style={{ fontSize: 10, fontWeight: '800', color: '#64748b', letterSpacing: 0.6 }}>TRACKING BRANCHES / FEEDER (MOBILE)</Text>
+                  <ScrollView style={{ maxHeight: 150 }} contentContainerStyle={{ gap: 6 }}>
+                    {notifyModal.extraRecipients.map((c) => {
+                      const on = !!extraNotifySel[c.waNumber];
+                      return (
+                        <TouchableOpacity
+                          key={c.waNumber}
+                          disabled={notifySending}
+                          onPress={() => setExtraNotifySel((p) => ({ ...p, [c.waNumber]: !p[c.waNumber] }))}
+                          style={{
+                            flexDirection: 'row', alignItems: 'center', gap: 10,
+                            paddingHorizontal: 10, paddingVertical: 8, borderRadius: 10, borderWidth: 1,
+                            borderColor: on ? '#16a34a' : '#e2e8f0',
+                            backgroundColor: on ? '#f0fdf4' : '#f8fafc',
+                          }}
+                        >
+                          <View style={{ width: 16, height: 16, borderRadius: 4, borderWidth: 1.5, borderColor: on ? '#16a34a' : '#94a3b8', backgroundColor: on ? '#16a34a' : '#fff', alignItems: 'center', justifyContent: 'center' }}>
+                            {on ? <Icon name="check" size={10} color="#fff" /> : null}
+                          </View>
+                          <View style={{ flex: 1 }}>
+                            <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
+                              <Text style={{ fontSize: 12, fontWeight: '800', color: '#0f172a', flex: 1 }} numberOfLines={1}>{c.branch || 'Branch'}</Text>
+                              <Text style={{ fontSize: 11, fontWeight: '700', color: '#16a34a' }}>{c.display}</Text>
+                            </View>
+                            <Text style={{ fontSize: 10.5, color: '#64748b' }} numberOfLines={1}>{c.name || 'Contact'} · Mobile</Text>
+                          </View>
+                        </TouchableOpacity>
+                      );
+                    })}
+                  </ScrollView>
+                </View>
+              ) : null}
               {Array.isArray(notifyModal.docOptions) && notifyModal.docOptions.length ? (
                 <View style={{ borderTopWidth: 1, borderTopColor: '#e2e8f0', paddingTop: 10, gap: 8 }}>
                   <Text style={{ fontSize: 10, fontWeight: '800', color: '#64748b', letterSpacing: 0.6 }}>{notifyModal.docSectionTitle || 'PDF DOCUMENTS TO INCLUDE'}</Text>

@@ -210,6 +210,7 @@ export default function TrackingPane({
   splitByType = false,
   historyTitle = 'Scans and Movements',
   loading = false,
+  onCall,
   onMail,
   onWhatsApp,
   onRefresh,
@@ -289,6 +290,7 @@ export default function TrackingPane({
           actions={[
             { icon: 'shareImage', label: 'Share as image', onPress: shareAsImage },
             ...(onRefresh ? [{ icon: 'refresh', label: 'Refresh live tracking', onPress: onRefresh }] : []),
+            ...(onCall ? [{ icon: 'phone', label: 'Call branch / feeder', onPress: onCall }] : []),
             ...(onMail ? [{ icon: 'envelope', label: 'Email tracking', onPress: onMail }] : []),
             ...(onWhatsApp ? [{ icon: 'whatsapp', label: 'WhatsApp tracking', onPress: onWhatsApp }] : []),
             ...(onViewPod ? [{ icon: 'eye', label: podLabel, onPress: onViewPod }] : []),

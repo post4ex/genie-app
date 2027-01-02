@@ -556,6 +556,8 @@ export default memo(function BookOrderScreen({
   const [userMadeInitialModeChoice, setUserMadeInitialModeChoice] = useState(false);
   // Race guard for async pincode lookup in Add Contact
   const acPinLatest = useRef('');
+  // Tracks last auto-appended " - <CITY>" suffix on Add Contact name input
+  const acAutoNameSuffix = useRef('');
 
   // Add Contact modal (Web: book-order-add-contact.js)
   const [buyCostVisible, setBuyCostVisible] = useState(false); // Manager+ carrier cost breakdown
@@ -2390,6 +2392,7 @@ export default memo(function BookOrderScreen({
     }
     setAddContactType(type);
     setAcEditingContact(contactToEdit || null);
+    acAutoNameSuffix.current = '';
     setAddContactVisible(true);
     if (contactToEdit) {
       const isGlb = String(contactToEdit.GLOBAL || '').toUpperCase() === 'Y'
@@ -2463,6 +2466,23 @@ export default memo(function BookOrderScreen({
     }
   };
 
+  const stripAcAutoNameSuffix = (nameVal) => {
+    const suffix = acAutoNameSuffix.current;
+    if (!suffix) return nameVal;
+    acAutoNameSuffix.current = '';
+    return nameVal.endsWith(suffix) ? nameVal.slice(0, -suffix.length) : nameVal;
+  };
+
+  const applyAcNameDestinationSuffix = (nameVal, city) => {
+    const base = stripAcAutoNameSuffix(nameVal).trim();
+    const cleanCity = String(city || '').trim().toUpperCase();
+    if (!base || !cleanCity) return base;
+    const suffix = ` - ${cleanCity}`;
+    if (base.toUpperCase().endsWith(suffix)) return base;
+    acAutoNameSuffix.current = suffix;
+    return `${base}${suffix}`;
+  };
+
   const handleAcPincodeChange = async (pin) => {
     acPinLatest.current = pin;
     setAcForm(f => ({ ...f, pincode: pin }));
@@ -2474,6 +2494,9 @@ export default memo(function BookOrderScreen({
       if (r && r.found) {
         const isFromFallback = r.EXPRESS_TAT === null || r.EXPRESS_TAT === undefined;
         const manualZone = isFromFallback || !r.ZONE;
+        if (!acEditingContact) {
+          setAcForm(f => ({ ...f, name: applyAcNameDestinationSuffix(f.name, r.CITY) }));
+        }
         setAcPinResult({
           found: true,
           city: r.CITY || '',
@@ -2490,6 +2513,9 @@ export default memo(function BookOrderScreen({
         });
         setAcPinStatus(manualZone ? '⚠' : '✔');
       } else {
+        if (!acEditingContact && acAutoNameSuffix.current) {
+          setAcForm(f => ({ ...f, name: stripAcAutoNameSuffix(f.name) }));
+        }
         setAcPinResult({
           found: false,
           city: '',
@@ -2507,6 +2533,9 @@ export default memo(function BookOrderScreen({
         setAcPinStatus('✖');
       }
     } else {
+      if (!acEditingContact && acAutoNameSuffix.current) {
+        setAcForm(f => ({ ...f, name: stripAcAutoNameSuffix(f.name) }));
+      }
       setAcPinResult(null);
       setAcPinStatus('');
     }
@@ -4782,7 +4811,13 @@ export default memo(function BookOrderScreen({
                     placeholder="Full name"
                     placeholderTextColor="#94a3b8"
                     value={acForm.name}
-                    onChangeText={(t) => setAcForm(f => ({ ...f, name: uppercaseText(t) }))}
+                    onChangeText={(t) => {
+                      const next = uppercaseText(t);
+                      if (acAutoNameSuffix.current && !next.endsWith(acAutoNameSuffix.current)) {
+                        acAutoNameSuffix.current = '';
+                      }
+                      setAcForm(f => ({ ...f, name: next }));
+                    }}
                     returnKeyType="next"
                     blurOnSubmit={false}
                     onSubmitEditing={() => acMobileInputRef.current?.focus?.()}

@@ -453,6 +453,7 @@ function AdminScreen({
   const [form, setForm] = useState({});
   const [showForm, setShowForm] = useState(false);
   const [editingRates, setEditingRates] = useState(false);
+  const b2b2cAutoNameSuffix = useRef('');
   const [rateMode, setRateMode] = useState('VIEW'); // 'VIEW' or 'EDIT'
   const [savedRateRows, setSavedRateRows] = useState([]);
   const [rateRows, setRateRows] = useState([]);
@@ -1417,7 +1418,24 @@ function AdminScreen({
     } else if (['EMAIL'].includes(name)) {
       normalized = value;
     }
-    setForm(current => ({ ...current, [name]: normalized }));
+    if (activeTile === 'b2b2c' && name === 'NAME') {
+      if (b2b2cAutoNameSuffix.current && !String(normalized || '').endsWith(b2b2cAutoNameSuffix.current)) {
+        b2b2cAutoNameSuffix.current = '';
+      }
+    }
+    const isB2b2cAdd = activeTile === 'b2b2c' && !selected;
+    const stripB2b2cSuffix = (val) => {
+      const sfx = b2b2cAutoNameSuffix.current;
+      if (!sfx) return String(val || '');
+      b2b2cAutoNameSuffix.current = '';
+      const str = String(val || '');
+      return str.endsWith(sfx) ? str.slice(0, -sfx.length) : str;
+    };
+    if (isB2b2cAdd && name === 'PINCODE' && value.length < 6 && b2b2cAutoNameSuffix.current) {
+      setForm(current => ({ ...current, [name]: normalized, NAME: stripB2b2cSuffix(current.NAME) }));
+    } else {
+      setForm(current => ({ ...current, [name]: normalized }));
+    }
     const pinFields = {
       branches: { pin: 'BRANCH_PINCODE', city: 'BRANCH_CITY', state: 'BRANCH_STATE', stateCode: 'CODE_STATE', gst: 'GST_CODE' },
       staff: { pin: 'PINCODE', city: 'CITY', state: 'STATE', stateCode: 'CODE_STATE', gst: 'GST_CODE' },
@@ -1429,14 +1447,35 @@ function AdminScreen({
       try {
         const result = await searchPin(value);
         if (result?.found) {
-          setForm(current => ({
-            ...current,
-            [pinFields.city]: result.CITY || '',
-            [pinFields.state]: result.STATE_NAME || result.STATE || '',
-            ...(pinFields.stateCode ? { [pinFields.stateCode]: result.STATE_CODE || '' } : {}),
-            ...(pinFields.gst ? { [pinFields.gst]: result.GST_CODE || '' } : {}),
-            ...(activeTile === 'b2b2c' ? { ZONE: result.ZONE || current.ZONE || '', ODA: result.ODA || current.ODA || '' } : {}),
-          }));
+          setForm(current => {
+            let nextName = current.NAME;
+            if (isB2b2cAdd) {
+              const base = stripB2b2cSuffix(current.NAME).trim();
+              const cleanCity = String(result.CITY || '').trim();
+              if (base && cleanCity) {
+                const suffix = ` - ${cleanCity}`;
+                if (!base.toUpperCase().endsWith(suffix.toUpperCase())) {
+                  nextName = `${base}${suffix}`;
+                  b2b2cAutoNameSuffix.current = suffix;
+                } else {
+                  nextName = base;
+                }
+              } else {
+                nextName = base;
+              }
+            }
+            return {
+              ...current,
+              ...(isB2b2cAdd ? { NAME: nextName } : {}),
+              [pinFields.city]: result.CITY || '',
+              [pinFields.state]: result.STATE_NAME || result.STATE || '',
+              ...(pinFields.stateCode ? { [pinFields.stateCode]: result.STATE_CODE || '' } : {}),
+              ...(pinFields.gst ? { [pinFields.gst]: result.GST_CODE || '' } : {}),
+              ...(activeTile === 'b2b2c' ? { ZONE: result.ZONE || current.ZONE || '', ODA: result.ODA || current.ODA || '' } : {}),
+            };
+          });
+        } else if (isB2b2cAdd && b2b2cAutoNameSuffix.current) {
+          setForm(current => ({ ...current, NAME: stripB2b2cSuffix(current.NAME) }));
         }
       } catch (_) {}
     }
