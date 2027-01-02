@@ -72,6 +72,7 @@ export async function configureNativeNotifications() {
             importance: Notifications.AndroidImportance?.HIGH ?? 4,
             sound: 'default',
             enableVibrate: true,
+            showBadge: true,
           });
         } catch (_) {
           // Expo Go on some Android/ChromeOS builds rejects channel creation; keep permissions intact.
@@ -90,7 +91,21 @@ export async function configureNativeNotifications() {
   return _configurePromise;
 }
 
-export async function presentNativeNotification(notification) {
+export async function setAppBadgeCount(count) {
+  if (Platform.OS === 'web') return false;
+  try {
+    const Notifications = getNotificationsModule();
+    if (!Notifications || typeof Notifications.setBadgeCountAsync !== 'function') return false;
+    const safeCount = Math.max(0, Math.floor(Number(count) || 0));
+    await Notifications.setBadgeCountAsync(safeCount);
+    return true;
+  } catch (error) {
+    console.warn('[Notifications] Badge update failed:', error?.message || error);
+    return false;
+  }
+}
+
+export async function presentNativeNotification(notification, badgeCount) {
   if (Platform.OS === 'web') return false;
   try {
     const Notifications = getNotificationsModule();
@@ -101,17 +116,21 @@ export async function presentNativeNotification(notification) {
 
     const level = String(notification?.LEVEL || notification?.type || 'INFO').toUpperCase();
     const title = level === 'CRITICAL' ? 'Genie critical alert' : `Genie ${level.toLowerCase()}`;
-    await Notifications.scheduleNotificationAsync({
-      content: {
-        title,
-        body: String(notification?.MESSAGE || notification?.message || 'New Genie notification'),
-        data: {
-          notifId: notification?.NOTIF_ID || notification?.id || '',
-          reference: notification?.REFERENCE || notification?.reference || '',
-          awb: notification?.AWB_NUMBER || notification?.awb || '',
-          tileId: notification?.TILE_ID || notification?.tileId || '',
-        },
+    const content = {
+      title,
+      body: String(notification?.MESSAGE || notification?.message || 'New Genie notification'),
+      data: {
+        notifId: notification?.NOTIF_ID || notification?.id || '',
+        reference: notification?.REFERENCE || notification?.reference || '',
+        awb: notification?.AWB_NUMBER || notification?.awb || '',
+        tileId: notification?.TILE_ID || notification?.tileId || '',
       },
+    };
+    if (typeof badgeCount === 'number' && Number.isFinite(badgeCount)) {
+      content.badge = Math.max(0, Math.floor(badgeCount));
+    }
+    await Notifications.scheduleNotificationAsync({
+      content,
       trigger: null,
     });
     return true;
@@ -171,6 +190,7 @@ export async function dismissAllNativeNotifications() {
     if (Notifications) {
       await Notifications.dismissAllNotificationsAsync?.();
       await Notifications.cancelAllScheduledNotificationsAsync?.();
+      await Notifications.setBadgeCountAsync?.(0);
     }
   } catch (_) {}
   if (Platform.OS === 'android') {

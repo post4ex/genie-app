@@ -544,8 +544,18 @@ function _psChecklistHtml() {
 
 function getPackingSlipStyles() {
     return `<style>
-        .ps-wrapper *{box-sizing:border-box;}
-        .ps-wrapper{font-family:Arial,"Helvetica Neue",Helvetica,sans-serif;font-size:10.5px;line-height:1.32;color:#000;width:100%;max-width:194mm;margin:0 auto;border:1.5px solid #000;background:#fff;display:flex;flex-direction:column;overflow:hidden;}
+        .ps-wrapper,.ps-wrapper *{box-sizing:border-box;}
+        .ps-wrapper{font-family:Arial,"Helvetica Neue",Helvetica,sans-serif;font-size:10.5px;line-height:1.32;color:#000;width:calc(100% - 2px);max-width:198mm;min-height:280mm;margin:0 auto;border:1.5px solid #000;background:#fff;display:block;}
+        .ps-page-tbl{width:100%;height:280mm;border-collapse:collapse;table-layout:fixed;}
+        .ps-page-tbl > thead{display:table-header-group;}
+        .ps-page-tbl > tfoot{display:table-footer-group;}
+        .ps-page-tbl > thead > tr > td,.ps-page-tbl > tbody > tr > td,.ps-page-tbl > tfoot > tr > td{padding:0;border:none;vertical-align:top;}
+        .ps-page-tbl > tbody > tr.ps-bottom-row > td{vertical-align:bottom;height:1px;}
+        .ps-page-hdr-inner{display:flex;justify-content:space-between;align-items:center;border-bottom:1.5px solid #000;padding:5px 8px;background:#fff;}
+        .ps-page-hdr-meta{font-size:8.5px;color:#333;text-align:right;line-height:1.35;}
+        .ps-page-hdr-title{font-size:14px;font-weight:bold;text-transform:uppercase;letter-spacing:0.4px;}
+        .ps-page-hdr-sub{font-size:9px;color:#222;margin-top:1px;}
+        .ps-page-ftr-inner{display:flex;justify-content:space-between;align-items:center;border-top:1px solid #000;padding:3px 8px;font-size:8.5px;font-weight:bold;background:#fafafa;}
         .ps-head{text-align:center;border-bottom:1.5px solid #000;padding:7px 10px;position:relative;}
         .ps-title{font-size:15px;font-weight:bold;text-transform:uppercase;letter-spacing:0.5px;}
         .ps-sub{font-size:9.5px;color:#222;margin-top:2px;}
@@ -558,6 +568,12 @@ function getPackingSlipStyles() {
         .ps-party-blk .lbl{font-size:8.5px;color:#555;text-transform:uppercase;font-weight:bold;}
         .ps-party-blk .name{font-size:11.5px;font-weight:bold;margin:1px 0;}
         .ps-party-blk .extra{font-size:9px;color:#222;margin-top:2px;}
+        .ps-party-blk.ps-shipper{font-size:8.8px;line-height:1.28;}
+        .ps-party-blk.ps-shipper .name{font-size:10.5px;}
+        .ps-party-blk.ps-shipper .extra{font-size:8.2px;}
+        .ps-party-blk.ps-consignee{font-size:11.5px;line-height:1.38;}
+        .ps-party-blk.ps-consignee .name{font-size:13.5px;}
+        .ps-party-blk.ps-consignee .extra{font-size:10px;}
         .ps-col-r{padding:0;min-width:0;}
         .ps-meta-tbl{width:100%;table-layout:fixed;border-collapse:collapse;font-size:9.5px;height:100%;}
         .ps-meta-tbl td{padding:3.5px 6px;border-bottom:1px solid #000;vertical-align:top;overflow-wrap:break-word;}
@@ -579,7 +595,7 @@ function getPackingSlipStyles() {
         .ps-table td{padding:4.5px 5px;border-bottom:1px solid #999;border-right:1px solid #000;vertical-align:middle;overflow-wrap:break-word;}
         .ps-totals td{border-top:1.5px solid #000;border-bottom:none;font-weight:bold;background:#fafafa;padding:5px;}
         .tc{text-align:center !important;} .tr{text-align:right !important;}
-        .ps-bottom{page-break-inside:avoid;break-inside:avoid;}
+        .ps-bottom{page-break-inside:avoid;break-inside:avoid;border-top:1.5px solid #000;}
         .ps-summary-bar{display:grid;grid-template-columns:58% 42%;border-top:0;font-size:9px;background:#fafafa;}
         .ps-words{padding:5px 8px;border-right:1px solid #000;overflow-wrap:break-word;}
         .ps-wt-sum{padding:5px 8px;display:flex;justify-content:space-between;align-items:center;gap:4px;text-align:center;}
@@ -595,13 +611,48 @@ function getPackingSlipStyles() {
         .ps-sig-line{border-top:1px solid #777;padding-top:3px;font-weight:bold;font-size:9px;}
         .ps-note{text-align:center;font-size:8.5px;padding:3px;font-weight:bold;background:#fafafa;border-top:1px solid #000;}
         .ps-sec-title{background:#fafafa;border-bottom:1px solid #000;padding:3.5px 6px;font-size:9px;font-weight:bold;text-transform:uppercase;letter-spacing:0.35px;}
-        @media print{@page{size:A4 portrait;margin:6mm;}body{padding:0;margin:0;}.ps-wrapper{margin:0;width:100%!important;max-width:100%!important;overflow:visible;}
+        @media print{@page{margin:6mm;@bottom-right{content:"Page " counter(page) " of " counter(pages);font-size:8px;font-family:Arial,sans-serif;color:#444;}}html,body{height:100%;padding:0;margin:0;}.ps-wrapper{margin:0 auto;width:calc(100% - 2px)!important;max-width:calc(100% - 2px)!important;min-height:calc(100% - 2px);height:calc(100% - 2px);overflow:visible;}.ps-page-tbl{height:100%;}
+        .ps-page-tbl > thead{display:table-header-group;}
+        .ps-page-tbl > tfoot{display:table-footer-group;}
         .ps-table{page-break-inside:auto;break-inside:auto;}
         .ps-table thead{display:table-header-group;}
         .ps-table tfoot{display:table-row-group;}
         .ps-table tr{page-break-inside:avoid;break-inside:avoid;}
         .ps-sec-title{page-break-after:avoid;break-after:avoid;}
-        .ps-bottom{page-break-inside:avoid;break-inside:avoid;}}
+        .ps-bottom{page-break-inside:avoid;break-inside:avoid;border-top:1.5px solid #000;}}
+        .ps-page-hdr-inner .ps-hdr-bc{width:290px!important;min-width:220px!important;}
+        .ps-page-hdr-inner .ps-hdr-bc svg{width:290px!important;height:58px!important;}
+        @media print and (max-width:165mm){
+        .ps-page-hdr-inner .ps-hdr-bc{width:190px!important;min-width:150px!important;}
+        .ps-page-hdr-inner .ps-hdr-bc svg{width:190px!important;height:40px!important;}
+        .ps-wrapper{font-size:8px!important;line-height:1.22!important;}
+        .ps-page-hdr-inner{padding:3px 5px!important;}
+        .ps-page-hdr-title{font-size:11px!important;}
+        .ps-page-hdr-sub,.ps-page-hdr-meta{font-size:7px!important;}
+        .ps-party-blk{padding:4px 5px!important;}
+        .ps-party-blk .name{font-size:9px!important;}
+        .ps-party-blk .extra,.ps-party-blk .lbl{font-size:7px!important;}
+        .ps-party-blk.ps-shipper{font-size:7px!important;}
+        .ps-party-blk.ps-shipper .name{font-size:8px!important;}
+        .ps-party-blk.ps-consignee{font-size:9px!important;}
+        .ps-party-blk.ps-consignee .name{font-size:10.5px!important;}
+        .ps-meta-tbl{font-size:7.5px!important;}
+        .ps-meta-tbl td{padding:2px 4px!important;}
+        .ps-dispatch{font-size:7px!important;}
+        .ps-dispatch > div{padding:2.5px 4px!important;}
+        .ps-dispatch .lbl{font-size:6.2px!important;}
+        .ps-sec-title{padding:2px 4px!important;font-size:7.5px!important;}
+        .ps-table{font-size:7.5px!important;}
+        .ps-table th,.ps-table td{padding:2.5px 3px!important;}
+        .ps-summary-bar{font-size:7.5px!important;}
+        .ps-words,.ps-wt-sum{padding:3px 5px!important;}
+        .ps-wt-sum .val{font-size:8px!important;}
+        .ps-checklist{padding:3px 5px!important;font-size:7px!important;gap:3px!important;}
+        .ps-decl-box{padding:4px 5px!important;font-size:6.5px!important;line-height:1.25!important;}
+        .ps-sig-box{padding:4px 5px!important;min-height:46px!important;font-size:7.5px!important;}
+        .ps-sig-line{font-size:7px!important;}
+        .ps-page-ftr-inner{padding:2px 5px!important;font-size:7px!important;}
+        }
     </style>`;
 }
 
@@ -658,13 +709,13 @@ function buildDocs(order, cnor, cnee, products) {
         </div>
         <div class="ps-grid">
             <div class="ps-col-l">
-                <div class="ps-party-blk">
+                <div class="ps-party-blk ps-shipper">
                     <div class="lbl">From (Shipper)</div>
                     <div class="name">${cnorName}</div>
                     <div>${cnorAddr}</div>
                     <div class="extra"><b>Mob:</b> ${cnorMobile}${cnorExtra ? ' · ' + cnorExtra : ''}</div>
                 </div>
-                <div class="ps-party-blk">
+                <div class="ps-party-blk ps-consignee">
                     <div class="lbl">To (Consignee)</div>
                     <div class="name">${cneeName}</div>
                     <div>${cneeAddr}</div>
@@ -805,13 +856,13 @@ function buildMultibox(order, cnor, cnee, products, multiboxItems) {
         </div>
         <div class="ps-grid">
             <div class="ps-col-l">
-                <div class="ps-party-blk">
+                <div class="ps-party-blk ps-shipper">
                     <div class="lbl">From (Shipper)</div>
                     <div class="name">${cnorName}</div>
                     <div>${cnorAddr}</div>
                     <div class="extra"><b>Mob:</b> ${cnorMobile}${cnorExtra ? ' · ' + cnorExtra : ''}</div>
                 </div>
-                <div class="ps-party-blk">
+                <div class="ps-party-blk ps-consignee">
                     <div class="lbl">To (Consignee)</div>
                     <div class="name">${cneeName}</div>
                     <div>${cneeAddr}</div>
@@ -1151,23 +1202,41 @@ function buildDocsAndBox(order, cnor, cnee, products, multiboxItems) {
     const dispActual = multiboxItems.length > 0 ? totalWt.toFixed(2) : weight;
     const dispChg = multiboxItems.length > 0 ? totalChgWt.toFixed(2) : weight;
 
+    const docTitle = isDec ? 'DELIVERY CHALLAN' : 'PACKING SLIP';
+    const docTag = isDec ? 'DECLARATION' : 'ORIGINAL COPY';
+
     const combined = `${getPackingSlipStyles()}
     <div class="ps-wrapper">
-        <div class="ps-head">
-            <div class="ps-print-ts">Printed: ${printedAt}</div>
-            <div class="ps-title">${isDec ? 'PACKAGING LIST CUM DECLARATION' : 'PACKING SLIP'}</div>
-            <div class="ps-sub">${carrierName} · ${modeName} · Branch: ${branchCode}</div>
-            <div class="ps-tag">(${isDec ? 'DECLARATION' : 'ORIGINAL COPY'})</div>
-        </div>
+      <table class="ps-page-tbl">
+        <thead><tr><td>
+          <div class="ps-page-hdr-inner">
+            <div class="ps-hdr-bc" style="width:290px;min-width:220px;flex-shrink:0;">
+              ${buildCode128Svg(rawAwb, 'docs-box-barcode').replace('<svg ', '<svg style="display:block;width:290px;height:58px;" ')}
+            </div>
+            <div class="ps-page-hdr-meta">
+              <div class="ps-page-hdr-title">${docTitle}</div>
+              <b>AWB:</b> ${awb} &nbsp;|&nbsp; <b>Ref:</b> ${ref}<br>
+              <b>Date:</b> ${orderDate} &nbsp;|&nbsp; (${docTag}) &nbsp;|&nbsp; Printed: ${printedAt}
+            </div>
+          </div>
+        </td></tr></thead>
+        <tfoot><tr><td>
+          <div class="ps-page-ftr-inner">
+            <span>AWB: ${awb} · Ref: ${ref}</span>
+            <span>This is a Computer Generated Document</span>
+            <span>Branch: ${branchCode}</span>
+          </div>
+        </td></tr></tfoot>
+        <tbody><tr><td>
         <div class="ps-grid">
             <div class="ps-col-l">
-                <div class="ps-party-blk">
+                <div class="ps-party-blk ps-shipper">
                     <div class="lbl">From (Shipper)</div>
                     <div class="name">${cnorName}</div>
                     <div>${cnorAddr}</div>
                     <div class="extra"><b>Mob:</b> ${cnorMobile}${cnorExtra ? ' · ' + cnorExtra : ''}</div>
                 </div>
-                <div class="ps-party-blk">
+                <div class="ps-party-blk ps-consignee">
                     <div class="lbl">To (Consignee)</div>
                     <div class="name">${cneeName}</div>
                     <div>${cneeAddr}</div>
@@ -1189,16 +1258,15 @@ function buildDocsAndBox(order, cnor, cnee, products, multiboxItems) {
                         <td><b>Weight (kg)</b><br>${weight}</td>
                     </tr>
                     <tr>
-                        <td colspan="2" class="tc" style="padding:4px 6px;">${buildCode128Svg(rawAwb, 'docs-box-barcode')}</td>
+                        <td class="mc"><b>Carrier / Mode</b><br>${carrierName} / ${modeName}</td>
+                        <td><b>Branch</b><br>${branchCode}</td>
+                    </tr>
+                    <tr>
+                        <td class="mc"><b>Route</b><br>${routeText}</td>
+                        <td><b>Vehicle / Run Sheet</b><br>______________</td>
                     </tr>
                 </table>
             </div>
-        </div>
-        <div class="ps-dispatch">
-            <div><div class="lbl">Carrier / Mode</div><div class="val">${carrierName} / ${modeName}</div></div>
-            <div><div class="lbl">Route</div><div class="val">${routeText}</div></div>
-            <div><div class="lbl">Branch</div><div class="val">${branchCode}</div></div>
-            <div><div class="lbl">Vehicle / Run Sheet</div><div class="val">______________</div></div>
         </div>
         <div class="ps-body">
             ${products.length > 0 ? `
@@ -1235,8 +1303,9 @@ function buildDocsAndBox(order, cnor, cnee, products, multiboxItems) {
                     <td class="tr">${dispChg}</td>
                 </tr></tfoot>
             </table>
-            <div class="ps-filler"></div>
         </div>
+        </td></tr>
+        <tr class="ps-bottom-row"><td>
         <div class="ps-bottom">
             <div class="ps-summary-bar">
                 <div class="ps-words"><b>Declared Value (in words):</b> INR Indian Rupees ${_esc(_psNumToWords(totalAmt))} Only</div>
@@ -1284,8 +1353,9 @@ function buildDocsAndBox(order, cnor, cnee, products, multiboxItems) {
                     <div class="ps-sig-line">Checked By / Auth. Signatory</div>
                 </div>`}
             </div>
-            <div class="ps-note">This is a Computer Generated Document</div>
         </div>
+        </td></tr></tbody>
+      </table>
     </div>`;
 
     return combined;

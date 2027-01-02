@@ -40,6 +40,7 @@ import {
   dismissAllNativeNotifications,
   presentNativeNotification,
   registerPushTokenWithServer,
+  setAppBadgeCount,
   setupPushWakeListener,
   setupNotificationTapListener,
   startNativeLiveSync,
@@ -872,7 +873,9 @@ function MainApp() {
       const list = Object.values(raw || {})
         .sort((a, b) => (Number(b.TIMESTAMP) || 0) - (Number(a.TIMESTAMP) || 0));
       setNotifications(list);
-      setUnreadCount(list.filter(n => !n.IS_READ).length);
+      const nextUnread = list.filter(n => !n.IS_READ).length;
+      setUnreadCount(nextUnread);
+      setAppBadgeCount(nextUnread).catch(() => {});
     } catch (e) {
       console.warn('[Notif] loadNotifications:', e.message);
     }
@@ -1144,6 +1147,7 @@ function MainApp() {
     setTrackResult(null);
     setNotifications([]);
     setUnreadCount(0);
+    setAppBadgeCount(0).catch(() => {});
     setNotifModalVisible(false);
     setUploaderLaunch(null);
     setSyncStatus('idle');
