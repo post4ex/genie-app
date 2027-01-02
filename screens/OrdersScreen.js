@@ -193,6 +193,8 @@ function OrdersScreen({
   const [assignDateTarget, setAssignDateTarget] = useState(null);
   const [notifyModal, setNotifyModal] = useState(null);
   const [notifySel, setNotifySel] = useState({ consignor: true, consignee: true, client: false, groups: false });
+  const [bundleDocsSel, setBundleDocsSel] = useState({ details: true, receipt: true, tracking: true, pod: false, uploads: false });
+  const [bundleFrightZero, setBundleFrightZero] = useState(false);
   const [notifySending, setNotifySending] = useState(false);
   const [assignTransitDate, setAssignTransitDate] = useState('');
   const [assignSaving, setAssignSaving] = useState(false);
@@ -471,7 +473,7 @@ function OrdersScreen({
     };
   };
 
-  const openNotifyPrompt = (channel, title, order, onConfirm) => {
+  const openNotifyPrompt = (channel, title, order, onConfirm, extraOpts = null) => {
     if (!order) return;
     const targets = resolveNotifyTargets(order, channel);
     const hasAny = Boolean(targets.consignor.contact || targets.consignee.contact || targets.client.contact || targets.groups?.contact);
@@ -492,12 +494,12 @@ function OrdersScreen({
       groups: !hasParties && !targets.client.contact && Boolean(targets.groups?.contact),
     });
     setNotifySending(false);
-    setNotifyModal({ channel, title, order, targets, onConfirm });
+    setNotifyModal({ channel, title, order, targets, onConfirm, docOptions: extraOpts?.docOptions || null, docSectionTitle: extraOpts?.docSectionTitle || 'PDF DOCUMENTS TO INCLUDE', allowEmptyDocs: !!extraOpts?.allowEmptyDocs, showFrightZero: !!extraOpts?.showFrightZero });
   };
 
   const confirmNotifyPrompt = async () => {
     if (!notifyModal || notifySending) return;
-    const { targets, onConfirm, channel } = notifyModal;
+    const { targets, onConfirm, channel, docOptions, allowEmptyDocs } = notifyModal;
     const picked = ['consignor', 'consignee', 'client', 'groups']
       .filter((k) => notifySel[k] && targets[k]?.contact)
       .flatMap((k) => String(targets[k].contact).split(',').map((x) => x.trim()).filter(Boolean));
@@ -506,9 +508,16 @@ function OrdersScreen({
       toast('Select Recipient', `Select at least one ${channel === 'mail' ? 'email' : 'WhatsApp'} recipient.`);
       return;
     }
+    const pickedDocs = Array.isArray(docOptions)
+      ? docOptions.filter((d) => !d.disabled && bundleDocsSel[d.key]).map((d) => d.key)
+      : null;
+    if (Array.isArray(docOptions) && !allowEmptyDocs && !pickedDocs.length) {
+      toast('Select Document', 'Select at least one PDF document to include.');
+      return;
+    }
     setNotifySending(true);
     try {
-      await onConfirm(unique.join(','));
+      await onConfirm(unique.join(','), pickedDocs ? { docs: pickedDocs, fright_zero: bundleFrightZero } : undefined);
       setNotifyModal(null);
     } finally {
       setNotifySending(false);
@@ -936,43 +945,143 @@ function OrdersScreen({
     });
   };
 
-  const waShipment = (o) => waOrder(o, { template: 'SHIPMENT_DETAIL' }, 'WhatsApp Shipment');
+  const waShipment = (o) => {
+    const ups = uploadsMap[o.REFERENCE] || [];
+    const hasPod = ups.some((u) => String(u.UPLOAD_TYPE || '').toUpperCase() === 'POD');
+    const hasOtherUploads = ups.some((u) => String(u.UPLOAD_TYPE || '').toUpperCase() !== 'POD');
+    setBundleDocsSel({ details: true, receipt: true, tracking: true, pod: hasPod, uploads: false });
+    setBundleFrightZero(false);
+    openNotifyPrompt(
+      'wa',
+      `WhatsApp PDF Bundle · ${o.AWB_NUMBER || o.REFERENCE}`,
+      o,
+      async (toCsv, meta) => {
+        try {
+          const res = await apiCall('/api/waOrderBundle', {
+            reference: o.REFERENCE,
+            to: toCsv,
+            docs: meta?.docs || ['details', 'receipt', 'tracking', 'pod'],
+            fright_zero: !!meta?.fright_zero,
+          });
+          toast('✅ WhatsApp PDF sent', `${(res.included || []).join(', ') || 'Bundle'} → ${(res.sent_to || []).join(', ')}`);
+        } catch (e) { toast('❌ WhatsApp failed', e.message); }
+      },
+      {
+        showFrightZero: true,
+        docOptions: [
+          { key: 'details',  label: 'Details' },
+          { key: 'receipt',  label: 'Receipt' },
+          { key: 'tracking', label: 'Tracking' },
+          { key: 'pod',      label: 'POD', disabled: !hasPod },
+          { key: 'uploads',  label: 'Uploads', disabled: !hasOtherUploads },
+        ],
+      },
+    );
+  };
 
   const waShipmentTracking = (o) => {
     const s = liveTracking?.shipment || {};
-    const movs = liveTracking?.movements || [];
     const sc = STATE_CONFIG[normalizeShipmentState(s.state)] || STATE_CONFIG.intransit;
-    const movText = movs.slice(0, 10).map(m => `  ${[m.date, m.time].filter(Boolean).join(' ')} | ${m.location || ''} | ${m.activity || ''}`).join('\n') || 'No history';
-    return waOrder(o, {
-      template: 'SHIPMENT_TRACKING',
-      template_vars: {
-        status: sc.label + (s.status_raw ? ` — ${s.status_raw}` : ''),
-        origin_line: s.carrier_origin ? `Origin: ${s.carrier_origin}\n` : '',
-        dest_line: s.carrier_destination ? `Dest: ${s.carrier_destination}\n` : '',
-        movements: movText,
+    const ups = uploadsMap[o.REFERENCE] || uploadsMap[o.AWB_NUMBER] || [];
+    const hasPod = ups.some((u) => String(u.UPLOAD_TYPE || '').toUpperCase() === 'POD');
+    const docOptions = [
+      { key: 'tracking_image', label: 'Tracking Image (PNG)' },
+      ...(hasPod ? [{ key: 'pod', label: 'Include POD' }] : []),
+    ];
+    setBundleDocsSel({ tracking_image: true, pod: hasPod });
+    openNotifyPrompt(
+      'wa',
+      `WhatsApp Tracking · ${o.AWB_NUMBER || o.REFERENCE}`,
+      o,
+      async (toCsv, meta) => {
+        const docs = meta?.docs || ['tracking_image'];
+        try {
+          const res = await apiCall('/api/waOrder', {
+            reference: o.REFERENCE,
+            to: toCsv,
+            audience: 'b2b',
+            template: 'SHIPMENT_TRACKING',
+            include_tracking_image: docs.includes('tracking_image'),
+            include_pod: docs.includes('pod'),
+            template_vars: {
+              status: sc.label + (s.status_raw ? ` — ${s.status_raw}` : ''),
+              origin_line: s.carrier_origin ? `Origin: ${s.carrier_origin}\n` : '',
+              dest_line: s.carrier_destination ? `Dest: ${s.carrier_destination}\n` : '',
+              movements: '',
+            },
+          });
+          toast('✅ Tracking queued', (res.sent_to || []).join(', ') || 'Queued');
+        } catch (e) { toast('❌ WhatsApp failed', e.message); }
       },
-    }, 'WhatsApp Tracking');
+      { docSectionTitle: 'ATTACHMENTS TO INCLUDE', docOptions, allowEmptyDocs: true },
+    );
   };
 
   const waShipmentUploads = (o) => {
     const ups = uploadsMap[o.REFERENCE] || uploadsMap[o.AWB_NUMBER] || [];
-    const uploadTypes = [...new Set(ups.map(u => u.UPLOAD_TYPE).filter(Boolean))].join(', ') || 'None';
-    const fileUrls = ups.filter(u => u.FILE_URL).map(u => ({
-      url: u.FILE_URL, caption: `${u.UPLOAD_TYPE} — ${o.AWB_NUMBER || o.REFERENCE}`, filename: u.FILE_URL.split('/').pop(),
-    }));
-    return waOrder(o, { template: 'SHIPMENT_UPLOADS', template_vars: { upload_types: uploadTypes }, file_urls: fileUrls }, 'WhatsApp Uploads');
+    const availableTypes = [...new Set(ups.filter((u) => u.FILE_URL).map((u) => String(u.UPLOAD_TYPE || '').trim()).filter(Boolean))];
+    const initSel = {};
+    availableTypes.forEach((t) => { initSel[t] = true; });
+    setBundleDocsSel(initSel);
+    const docOptions = availableTypes.map((t) => ({ key: t, label: t === 'Reciept' ? 'Receipt' : t }));
+    openNotifyPrompt(
+      'wa',
+      `WhatsApp Uploads · ${o.AWB_NUMBER || o.REFERENCE}`,
+      o,
+      async (toCsv, meta) => {
+        const selected = meta?.docs || availableTypes;
+        const fileUrls = ups
+          .filter((u) => u.FILE_URL && selected.includes(String(u.UPLOAD_TYPE || '').trim()))
+          .map((u) => ({
+            url: u.FILE_URL,
+            caption: `${u.UPLOAD_TYPE} — ${o.AWB_NUMBER || o.REFERENCE}`,
+            filename: u.FILE_URL.split('/').pop(),
+          }));
+        const uploadTypes = selected.map((t) => (t === 'Reciept' ? 'Receipt' : t)).join(', ') || 'None';
+        try {
+          const res = await apiCall('/api/waOrder', {
+            reference: o.REFERENCE,
+            to: toCsv,
+            audience: 'b2b',
+            template: 'SHIPMENT_UPLOADS',
+            template_vars: { upload_types: uploadTypes },
+            file_urls: fileUrls,
+          });
+          toast('✅ Uploads queued', (res.sent_to || []).join(', ') || 'Queued');
+        } catch (e) { toast('❌ WhatsApp failed', e.message); }
+      },
+      { docSectionTitle: 'UPLOADS TO INCLUDE', docOptions, allowEmptyDocs: true },
+    );
   };
 
-  // Per-doc WhatsApp (web _waSelectedShipmentDoc parity — 'Reciept' is the backend typo)
+  // Per-doc WhatsApp — generates & sends separate backend PDF via /api/waOrderBundle
   const waDoc = (o, docType) => {
-    const typeMap = { 'Receipt': 'Reciept', 'POD': 'POD', 'Label': null, 'Office Copy': null, 'Docs + Box': null };
-    const uploadType = typeMap[docType];
-    const ups = uploadsMap[o.REFERENCE] || uploadsMap[o.AWB_NUMBER] || [];
-    const relevant = uploadType ? ups.filter(u => u.UPLOAD_TYPE === uploadType && u.FILE_URL) : [];
-    return waOrder(o, {
-      template: 'SHIPMENT_DETAIL',
-      file_urls: relevant.map(u => ({ url: u.FILE_URL, caption: `${docType} — ${o.AWB_NUMBER || o.REFERENCE}`, filename: u.FILE_URL.split('/').pop() })),
-    }, `WhatsApp ${docType}`);
+    const docMap = {
+      'Label':       { title: 'Shipping Label', docs: ['label'],              fz: false },
+      'Receipt':     { title: 'Receipt',        docs: ['receipt'],            fz: true  },
+      'POD':         { title: 'POD',            docs: ['pod'],                fz: false },
+      'Office Copy': { title: 'Office Copy',    docs: ['details', 'receipt'], fz: false },
+      'Docs + Box':  { title: 'Docs + Box',     docs: ['details', 'uploads'], fz: false },
+    };
+    const cfg = docMap[docType] || { title: docType, docs: ['details'], fz: false };
+    setBundleFrightZero(false);
+    openNotifyPrompt(
+      'wa',
+      `WhatsApp ${cfg.title} · ${o.AWB_NUMBER || o.REFERENCE}`,
+      o,
+      async (toCsv, meta) => {
+        try {
+          const res = await apiCall('/api/waOrderBundle', {
+            reference: o.REFERENCE,
+            to: toCsv,
+            docs: cfg.docs,
+            fright_zero: !!meta?.fright_zero,
+          });
+          toast(`✅ ${cfg.title} sent`, `${(res.included || []).join(', ') || 'PDF'} → ${(res.sent_to || []).join(', ')}`);
+        } catch (e) { toast('❌ WhatsApp failed', e.message); }
+      },
+      cfg.fz ? { showFrightZero: true } : null,
+    );
   };
 
   const removeOrderFromLocalReplica = async (reference) => {
@@ -2205,6 +2314,47 @@ return (
                   );
                 })}
               </View>
+              {Array.isArray(notifyModal.docOptions) && notifyModal.docOptions.length ? (
+                <View style={{ borderTopWidth: 1, borderTopColor: '#e2e8f0', paddingTop: 10, gap: 8 }}>
+                  <Text style={{ fontSize: 10, fontWeight: '800', color: '#64748b', letterSpacing: 0.6 }}>{notifyModal.docSectionTitle || 'PDF DOCUMENTS TO INCLUDE'}</Text>
+                  <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
+                    {notifyModal.docOptions.map((d) => {
+                      const on = !d.disabled && !!bundleDocsSel[d.key];
+                      return (
+                        <TouchableOpacity
+                          key={d.key}
+                          disabled={!!d.disabled || notifySending}
+                          onPress={() => setBundleDocsSel((p) => ({ ...p, [d.key]: !p[d.key] }))}
+                          style={{
+                            flexDirection: 'row', alignItems: 'center', gap: 6,
+                            paddingHorizontal: 10, paddingVertical: 7, borderRadius: 8, borderWidth: 1,
+                            borderColor: on ? '#16a34a' : '#e2e8f0',
+                            backgroundColor: on ? '#f0fdf4' : '#f8fafc',
+                            opacity: d.disabled ? 0.45 : 1,
+                          }}
+                        >
+                          <View style={{ width: 15, height: 15, borderRadius: 4, borderWidth: 1.5, borderColor: on ? '#16a34a' : '#94a3b8', backgroundColor: on ? '#16a34a' : '#fff', alignItems: 'center', justifyContent: 'center' }}>
+                            {on ? <Icon name="check" size={10} color="#fff" /> : null}
+                          </View>
+                          <Text style={{ fontSize: 11.5, fontWeight: '700', color: '#0f172a' }}>{d.label}</Text>
+                        </TouchableOpacity>
+                      );
+                    })}
+                  </View>
+                  {notifyModal.showFrightZero ? (
+                    <TouchableOpacity
+                      disabled={notifySending}
+                      onPress={() => setBundleFrightZero((v) => !v)}
+                      style={{ flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 10, paddingVertical: 7, borderRadius: 8, borderWidth: 1, borderColor: bundleFrightZero ? '#2563eb' : '#e2e8f0', backgroundColor: bundleFrightZero ? '#eff6ff' : '#f8fafc' }}
+                    >
+                      <View style={{ width: 15, height: 15, borderRadius: 4, borderWidth: 1.5, borderColor: bundleFrightZero ? '#2563eb' : '#94a3b8', backgroundColor: bundleFrightZero ? '#2563eb' : '#fff', alignItems: 'center', justifyContent: 'center' }}>
+                        {bundleFrightZero ? <Icon name="check" size={10} color="#fff" /> : null}
+                      </View>
+                      <Text style={{ fontSize: 11.5, fontWeight: '600', color: '#334155' }}>Hide Freight Charges on Receipt (FrightZero)</Text>
+                    </TouchableOpacity>
+                  ) : null}
+                </View>
+              ) : null}
               <View style={{ flexDirection: 'row', gap: 10, marginTop: 6 }}>
                 <Button variant="secondary" size="md" label="Cancel" disabled={notifySending} onPress={() => setNotifyModal(null)} style={{ flex: 1 }} />
                 <Button
