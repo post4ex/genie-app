@@ -5,6 +5,13 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ---
 
+## [1.2.153] — 2027-01-02
+
+### OTA Update
+- feat(tracking,b2b2c): add track-contacts extractor, call action, and auto city suffix on new contacts [ota]
+
+---
+
 ## [1.2.152] — 2027-01-02
 
 ### OTA Update

@@ -27,6 +27,16 @@ const _isNewerVersion = (candidate, current) => {
 // Updates History / Changelog Timeline
 const UPDATE_HISTORY = [
   {
+    version: 'v1.2.153',
+    date: '02 Jan 2027',
+    type: 'OTA Update',
+    tagColor: '#3b82f6',
+    tagBg: '#dbeafe',
+    changes: [
+      "feat(tracking,b2b2c): add track-contacts extractor, call action, and auto city suffix on new contacts [ota]",
+    ],
+  },
+  {
     version: 'v1.2.152',
     date: '02 Jan 2027',
     type: 'OTA Update',

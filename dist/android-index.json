@@ -1,13 +1,13 @@
 {
-  "id": "90f1d6a3-4800-5183-8618-aa3924dda565",
-  "createdAt": "2027-01-02T18:56:44.000Z",
+  "id": "3104b275-b345-5136-a091-91befbb7e172",
+  "createdAt": "2027-01-02T20:42:48.000Z",
   "runtimeVersion": "58.0.0",
   "launchAsset": {
-    "hash": "Qt5giCqj7xYnA8cFbloNopMCznQ2H2hJEafqtzCkoNU",
-    "key": "88783588794e4d234c1f0d3a2b08767a",
+    "hash": "wr3rH-D8mp0H1f8erPAS11vvQmcoyuwSRy3C8yUFTmQ",
+    "key": "b4285be612a852731c6e25e083780e31",
     "contentType": "application/javascript",
     "fileExtension": ".bundle",
-    "url": "https://raw.githubusercontent.com/post4ex/genie-app/main/dist/_expo/static/js/android/index-88783588794e4d234c1f0d3a2b08767a.hbc"
+    "url": "https://raw.githubusercontent.com/post4ex/genie-app/main/dist/_expo/static/js/android/index-b4285be612a852731c6e25e083780e31.hbc"
   },
   "assets": [
     {
@@ -450,7 +450,7 @@
     "expoClient": {
       "name": "Genie",
       "slug": "genie",
-      "version": "1.2.152",
+      "version": "1.2.153",
       "orientation": "portrait",
       "icon": "./assets/icon.png",
       "userInterfaceStyle": "dark",
@@ -469,7 +469,7 @@
         },
         "package": "com.post4ex.geniereact",
         "googleServicesFile": "./google-services.json",
-        "versionCode": 172,
+        "versionCode": 173,
         "permissions": [
           "android.permission.POST_NOTIFICATIONS",
           "android.permission.READ_CONTACTS"
