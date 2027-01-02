@@ -5,6 +5,13 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ---
 
+## [1.2.152] — 2027-01-02
+
+### OTA Update
+- feat(orders): add WhatsApp PDF bundle selector modal and FrightZero option [ota]
+
+---
+
 ## [1.2.151] — 2027-01-02
 
 ### OTA Update

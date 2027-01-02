@@ -27,6 +27,16 @@ const _isNewerVersion = (candidate, current) => {
 // Updates History / Changelog Timeline
 const UPDATE_HISTORY = [
   {
+    version: 'v1.2.152',
+    date: '02 Jan 2027',
+    type: 'OTA Update',
+    tagColor: '#3b82f6',
+    tagBg: '#dbeafe',
+    changes: [
+      "feat(orders): add WhatsApp PDF bundle selector modal and FrightZero option [ota]",
+    ],
+  },
+  {
     version: 'v1.2.151',
     date: '02 Jan 2027',
     type: 'OTA Update',
